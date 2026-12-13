@@ -25,7 +25,7 @@
 				"text": "Number of koi",
 				"type": "slider",
 				"min": 1,
-				"max": 6,
+				"max": 12,
 				"step": 1,
 				"fraction": false,
 				"precision": 0,
@@ -86,11 +86,16 @@
 				"precision": 0,
 				"value": 100
 			},
-			"glow": {
+			"glowintensity": {
 				"order": 7,
-				"text": "Body glow",
-				"type": "bool",
-				"value": true
+				"text": "Body glow (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
 			},
 			"wakebright": {
 				"order": 8,
@@ -191,8 +196,19 @@
 				"precision": 0,
 				"value": 90
 			},
-			"showpanel": {
+			"fpscap": {
 				"order": 17,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"showpanel": {
+				"order": 18,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false

@@ -6,7 +6,8 @@
 <title>Chroma Koi</title>
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #gl { background: #000; }
   #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
     border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
     text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
@@ -26,12 +27,16 @@
   .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
   .btns button:hover { background: #2c2c2c; }
   .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
 </style>
 </head>
 <body>
+<canvas id="gl"></canvas>
 <canvas id="c"></canvas>
 <div id="gear" title="Settings (H)">⚙</div>
 <div id="panel"></div>
+<div id="fps"></div>
 <script>
 (() => {
   'use strict';
@@ -40,13 +45,13 @@
   /*DEFS*/
   const DEFS = [
     { g: 'Koi' },
-    { key: 'fishCount',  we: 'fishcount',  label: 'Number of koi',        min: 1,  max: 6,   step: 1, def: 1 },
+    { key: 'fishCount',  we: 'fishcount',  label: 'Number of koi',        min: 1,  max: 12,  step: 1, def: 1 },
     { key: 'fishSize',   we: 'fishsize',   label: 'Koi size',             min: 40, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'swimSpeed',  we: 'swimspeed',  label: 'Swim speed',           min: 20, max: 300, step: 1, def: 100, unit: '%' },
     { key: 'turning',    we: 'turning',    label: 'Turning / wandering',  min: 20, max: 250, step: 1, def: 100, unit: '%' },
     { key: 'undulation', we: 'undulation', label: 'Body swing',           min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { key: 'colorSpeed', we: 'colorspeed', label: 'Colour change speed',  min: 0,  max: 400, step: 1, def: 100, unit: '%' },
-    { key: 'glow',       we: 'glow',       label: 'Body glow',            type: 'bool', def: true },
+    { key: 'glow',       we: 'glowintensity', label: 'Body glow',         min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { g: 'Wake' },
     { key: 'wakeBright', we: 'wakebright', label: 'Wake brightness',     min: 0,  max: 100, step: 1, def: 55, unit: '%' },
     { key: 'wakeAngle',  we: 'wakeangle',  label: 'Wake spread angle',   min: 5,  max: 45,  step: 1, def: 28, unit: '°' },
@@ -58,14 +63,16 @@
     { key: 'wake',       we: 'wake',       label: 'Soft colour trail',     min: 0,  max: 100, step: 1, def: 0, unit: '%' },
     { g: 'Display' },
     { key: 'brightness', we: 'brightness', label: 'Overall brightness',   min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',     min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
     { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
   ];
   /*END*/
 
+  const MAX_FISH = DEFS.find(d => d.key === 'fishCount').max;
   const S = {};
   DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
   let fpsLimit = 0;
-  const STORE = 'chromakoi.settings.v4';
+  const STORE = 'chromakoi.settings.v5';   // v5: glow changed from on/off to an intensity in %
   try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
 
@@ -78,8 +85,164 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
+  // Wake glow: stepped falloff [width multiplier, brightness multiplier], widest+dimmest first, crest last
+  const WAKE_LAYERS = [[6, 0.1], [4, 0.18], [2.4, 0.32], [1.5, 0.6], [1, 1]];
+  const NL = WAKE_LAYERS.length;
+  const VSTRIDE = 5;   // floats per WebGL wake vertex
+
+  // ---------------- WebGL2 wake renderer ----------------
+  // All wake lines of all koi are drawn in ONE draw call: each line is a triangle strip (strips joined by
+  // degenerate triangles). The fragment shader computes the stepped glow falloff (WAKE_LAYERS) and the HSL
+  // colour per pixel, with 1px analytic anti-aliasing at every step edge. Blending is MAX ("brightest
+  // wins", like canvas 'lighten', but native on the GPU): a line folding onto itself never adds light
+  // twice, and where lines cross the brighter one shows.
+  function createWakeGL(cv) {
+    if (params.get('gl') === '0') return null;
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false,
+                                         premultipliedAlpha: true, preserveDrawingBuffer: false });
+    if (!gl) return null;
+    const LWs = WAKE_LAYERS.map(l => l[0].toFixed(3)).join(','), LMs = WAKE_LAYERS.map(l => l[1].toFixed(3)).join(',');
+    const VS = `#version 300 es
+      layout(location = 0) in vec2 aPos; layout(location = 1) in float aW; layout(location = 2) in float aL;
+      layout(location = 3) in float aH;
+      uniform vec2 uRes; out float vW; out float vL; out float vH;
+      void main() {
+        vW = aW; vL = aL; vH = aH;
+        gl_Position = vec4(aPos.x / uRes.x * 2.0 - 1.0, 1.0 - aPos.y / uRes.y * 2.0, 0.0, 1.0);
+      }`;
+    // vW: distance from the line centre in half-widths (hw); vL: brightness (HSL lightness, %); vH: hue
+    const FS = `#version 300 es
+      precision highp float;
+      in float vW; in float vL; in float vH; uniform float uSat; uniform float uBright; out vec4 o;
+      const float LW[${NL}] = float[${NL}](${LWs});
+      const float LM[${NL}] = float[${NL}](${LMs});
+      vec3 hsl(float h, float s, float l) {              // same formula as hslRGB() in JS
+        vec3 k = mod(vec3(0.0, 8.0, 4.0) + h / 30.0, 12.0);
+        return l - s * min(l, 1.0 - l) * clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
+      }
+      void main() {
+        float d = abs(vW), fw = max(fwidth(vW), 1e-4), h = mod(vH, 360.0);
+        vec3 c = vec3(0.0), prev = vec3(0.0);
+        for (int k = 0; k < ${NL}; k++) {                // each layer adds what it has over the wider one
+          vec3 cur = hsl(h, uSat, vL * LM[k] / 100.0);
+          c += clamp((LW[k] - d) / fw + 0.5, 0.0, 1.0) * (cur - prev);
+          prev = cur;
+        }
+        o = vec4(c * uBright, 1.0);
+      }`;
+    // soft colour trail: the blurred low-res 2D trail canvas, stretched over the screen
+    const TVS = `#version 300 es
+      const vec2 P[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
+      out vec2 vUV;
+      void main() { vec2 p = P[gl_VertexID]; vUV = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }`;
+    const TFS = `#version 300 es
+      precision mediump float; in vec2 vUV; uniform sampler2D uTex; out vec4 o;
+      void main() { o = vec4(texture(uTex, vUV).rgb, 1.0); }`;
+
+    const compile = (vs, fs) => {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    };
+    let prog, tprog, vao, buf, tex, uRes, uSat, uBright, ok = false;
+    function setup() {                                    // (re)creates every GPU resource
+      prog = compile(VS, FS); tprog = compile(TVS, TFS);
+      uRes = gl.getUniformLocation(prog, 'uRes'); uSat = gl.getUniformLocation(prog, 'uSat');
+      uBright = gl.getUniformLocation(prog, 'uBright');
+      vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+      buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, VSTRIDE * 4, 0);
+      for (let i = 1; i <= 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 1, gl.FLOAT, false, VSTRIDE * 4, 4 + i * 4); }
+      gl.bindVertexArray(null);
+      tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      ok = true;
+    }
+    // a 24/7 wallpaper will see GPU resets (driver updates, sleep): fall back to canvas until restored
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); ok = false; });
+    cv.addEventListener('webglcontextrestored', () => { try { setup(); } catch (e) { console.warn(e); } });
+    try { setup(); } catch (e) { console.warn('WebGL wake disabled:', e); return null; }
+
+    // vertex data: x, y, w (across, in half-widths), L, hue; reused between frames
+    let data = new Float32Array(1 << 16), nv = 0;
+    const put = (x, y, w, L, h) => {
+      if ((nv + 1) * VSTRIDE > data.length) { const d = new Float32Array(data.length * 2); d.set(data); data = d; }
+      const o = nv++ * VSTRIDE;
+      data[o] = x; data[o + 1] = y; data[o + 2] = w; data[o + 3] = L; data[o + 4] = h;
+    };
+    // one line -> triangle strip. The centre line follows the same curve the canvas version draws:
+    // quadratic segments through the midpoints of the smoothed points, sampled at their middle and end.
+    function addLine(r) {
+      const n = r.length; if (n < 2) return;
+      computeNormals(r);
+      const base = 360 * Math.floor(r[0].h / 360);      // keeps hue values small for float precision
+      const LW0 = WAKE_LAYERS[0][0];
+      let first = true;
+      const emit = (x, y, nx, ny, hw, L, h) => {
+        const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
+        const hp = hw * LW0 + 1, wE = hp / Math.max(hw, 1e-3), hh = h - base;   // +1px for anti-aliasing
+        const lx = x + nx * hp, ly = y + ny * hp;
+        if (first && nv > 0) {                            // degenerate triangles join this strip to the last
+          const o = (nv - 1) * VSTRIDE; put(data[o], data[o + 1], data[o + 2], data[o + 3], data[o + 4]);
+          put(lx, ly, wE, L, hh);
+        }
+        first = false;
+        put(lx, ly, wE, L, hh); put(x - nx * hp, y - ny * hp, -wE, L, hh);
+      };
+      const at = (a, wa, b, wb, c, wc) => emit(
+        a.x * wa + b.x * wb + c.x * wc, a.y * wa + b.y * wb + c.y * wc,
+        a.nx * wa + b.nx * wb + c.nx * wc, a.ny * wa + b.ny * wb + c.ny * wc,
+        a.hw * wa + b.hw * wb + c.hw * wc, a.L * wa + b.L * wb + c.L * wc, a.h * wa + b.h * wb + c.h * wc);
+      const p0 = r[0]; emit(p0.x, p0.y, p0.nx, p0.ny, p0.hw, p0.L, p0.h);
+      // curve i runs from (i == 1 ? r[0] : mid(a, b)) via control b to mid(b, c). As weights on a, b, c:
+      // at t = 0.5 (w0 = 0.25, w1 = 0.5, w2 = 0.25) and at t = 1 (the end point, mid(b, c))
+      for (let i = 1; i < n - 1; i++) {
+        const a = r[i - 1], b = r[i], c = r[i + 1];
+        if (i === 1) at(a, 0.25, b, 0.625, c, 0.125); else at(a, 0.125, b, 0.75, c, 0.125);
+        at(a, 0, b, 0.5, c, 0.5);
+      }
+      const pn = r[n - 1]; emit(pn.x, pn.y, pn.nx, pn.ny, pn.hw, pn.L, pn.h);
+    }
+
+    return {
+      get ok() { return ok && !gl.isContextLost(); },
+      resize(w, h) { cv.width = w; cv.height = h; },
+      draw(lines, trailSrc) {
+        gl.viewport(0, 0, cv.width, cv.height);
+        gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        gl.blendEquation(gl.MAX);                         // brightest wins (wake and trail), like 'lighten'
+        nv = 0;
+        for (const r of lines) addLine(r);
+        if (nv) {
+          gl.useProgram(prog); gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, nv * VSTRIDE), gl.STREAM_DRAW);
+          gl.uniform2f(uRes, cv.width, cv.height); gl.uniform1f(uSat, S.wakeColor / 100); gl.uniform1f(uBright, S.brightness / 100);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, nv);
+          gl.bindVertexArray(null);
+        }
+        if (trailSrc) {                                   // soft trail over the wake
+          gl.useProgram(tprog); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, trailSrc);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+      }
+    };
+  }
+
+  // Two stacked canvases: #gl (WebGL2: black background, wake and soft trail) under #c (2D: koi bodies and
+  // their glow, transparent elsewhere). Without WebGL2, #c is opaque and draws everything (canvas fallback).
+  const wakeGL = createWakeGL(document.getElementById('gl'));
   const canvas = document.getElementById('c');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: !!wakeGL });
   // low-res buffers for the optional soft colour wake
   const trailCanvas = document.createElement('canvas'), tctx = trailCanvas.getContext('2d', { alpha: false });
   const blurCanvas = document.createElement('canvas'), bctx = blurCanvas.getContext('2d', { alpha: false });
@@ -91,20 +254,47 @@
     W = Math.max(1, Math.round(window.innerWidth * dpr));
     H = Math.max(1, Math.round(window.innerHeight * dpr));
     canvas.width = W; canvas.height = H;
+    if (wakeGL) wakeGL.resize(W, H);
     trailCanvas.width = blurCanvas.width = Math.max(1, Math.round(W * TRAIL_SCALE));
     trailCanvas.height = blurCanvas.height = Math.max(1, Math.round(H * TRAIL_SCALE));
     unit = Math.min(W, H);
     fishes.forEach(f => f.rebuild());
+    render(); // resizing clears the canvas; redraw at once so a paused wallpaper doesn't go blank
   }
 
   const TAU = Math.PI * 2;
   const wrapAngle = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const hsl = (h, s, l, a = 1) => `hsla(${((h % 360) + 360) % 360},${s}%,${l}%,${a})`;
+  // HSL -> rgba string with the overall brightness folded in (exactly what a CSS brightness() filter does,
+  // but without an extra full-screen filter pass every frame). All blending used here is linear or max,
+  // so scaling every colour is identical to scaling the finished frame.
+  const hslRGB = (h, s, l) => {   // -> [r, g, b] in 0..255 (unrounded), brightness applied
+    h = ((h % 360) + 360) % 360; s /= 100; l /= 100;
+    const A = s * Math.min(l, 1 - l), m = 255 * S.brightness / 100;
+    const f = n => { const k = (n + h / 30) % 12; return (l - A * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * m; };
+    return [f(0), f(8), f(4)];
+  };
+  const hsl = (h, s, l, a = 1) => {
+    const c = hslRGB(h, s, l);
+    return `rgba(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])},${a})`;
+  };
 
   // body half-width profile from head (0) to tail peduncle (1)
   const PROFILE = [0.8, 0.89, 0.96, 1.0, 0.98, 0.94, 0.87, 0.78, 0.68, 0.57, 0.46, 0.36, 0.28, 0.21, 0.17, 0.15];
   const N = PROFILE.length;
+  // head outline from snout tip (k = K) to the widest point (k = 1): position along the head (s, 0..1) and
+  // half-width relative to the body's head width. Constant, so computed once.
+  const HEAD = (() => {
+    const K = 28, eyeS = 0.4, out = []; let prev = 0;   // eyeS: eye position (0 = widest point, 1 = snout)
+    const bump = s => 1 + 0.045 * Math.exp(-Math.pow((s - eyeS) / 0.13, 2)); // eye bulge
+    for (let k = K; k >= 1; k--) {
+      const s = Math.sin((k / K) * Math.PI / 2);         // denser samples near the snout -> round tip
+      let w = Math.pow(Math.max(0, 1 - Math.pow(s, 1.85)), 0.52) * bump(s);
+      if (out.length) w = Math.max(w, prev); prev = w;  // width never shrinks towards the body -> no neck
+      out.push({ s, w });
+    }
+    return out;
+  })();
 
   // ---------------- boat-style wake ----------------
   // Each emission remembers where the koi was; its points then travel sideways away from that path.
@@ -119,32 +309,104 @@
   // each wave line travels outward at its own speed, so the lines drift apart with distance
   const tierSpeed = T => Math.max(0.15, 1 - T.rank * 0.17 * S.wakeSep / 100);
 
-  // draw a polyline as a single filled ribbon (variable width) with a gradient along it
-  function ribbon(c, pts, wMul, lMul, sat) {
-    const n = pts.length; if (n < 2) return;
-    let maxL = 0; for (const q of pts) maxL = Math.max(maxL, q.L);
-    if (maxL * lMul < 0.4) return;
-    const Lp = pts.map(q => ({ x: q.x + q.nx * q.hw * wMul, y: q.y + q.ny * q.hw * wMul }));
-    const Rp = pts.map(q => ({ x: q.x - q.nx * q.hw * wMul, y: q.y - q.ny * q.hw * wMul }));
-    c.beginPath();
-    c.moveTo(Lp[0].x, Lp[0].y);
-    for (let i = 1; i < n - 1; i++) c.quadraticCurveTo(Lp[i].x, Lp[i].y, (Lp[i].x + Lp[i + 1].x) / 2, (Lp[i].y + Lp[i + 1].y) / 2);
-    c.lineTo(Lp[n - 1].x, Lp[n - 1].y);
-    c.lineTo(Rp[n - 1].x, Rp[n - 1].y);
-    for (let i = n - 2; i >= 1; i--) c.quadraticCurveTo(Rp[i].x, Rp[i].y, (Rp[i].x + Rp[i - 1].x) / 2, (Rp[i].y + Rp[i - 1].y) / 2);
-    c.lineTo(Rp[0].x, Rp[0].y);
-    c.closePath();
-    const A = pts[0], B = pts[n - 1], dx = B.x - A.x, dy = B.y - A.y, d2 = dx * dx + dy * dy;
-    if (d2 < 1) { c.fillStyle = hsl(A.h, sat, A.L * lMul); c.fill(); return; }
-    const g = c.createLinearGradient(A.x, A.y, B.x, B.y);
-    let lastT = -1;
-    for (const q of pts) {
-      let t = clamp(((q.x - A.x) * dx + (q.y - A.y) * dy) / d2, 0, 1);
-      if (t <= lastT) continue;
-      g.addColorStop(t, hsl(q.h, sat, q.L * lMul)); lastT = t;
+  const RIBBON_STOPS = 8, STOP_TOL = 0.5;   // max colour stops per wake section; allowed error (HSL lightness units)
+  const WAKE_STEP = 2;
+
+  // Prepares a wake section for drawing: gradient axis, colour stops and bounding box.
+  // Stops: start with both ends, then repeatedly add a stop at the point where straight-line blending
+  // between the current stops is furthest off, until every point is within STOP_TOL (or RIBBON_STOPS
+  // stops are used). Few stops, placed exactly where the brightness curve bends; gradients with many
+  // stops are expensive for the browser. Each stop keeps the cumulative colour of every glow layer,
+  // so drawing a layer needs no colour maths.
+  function prepSection(pts, sat) {
+    const n = pts.length, A = pts[0], B = pts[n - 1];
+    const dx = B.x - A.x, dy = B.y - A.y, d2 = dx * dx + dy * dy;
+    let maxL = 0, maxHW = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const t = new Array(n), hueW = 0.25 * sat / 100;   // hue error weight (hue matters less when desaturated)
+    for (let i = 0; i < n; i++) {
+      const q = pts[i];
+      if (q.L > maxL) maxL = q.L; if (q.hw > maxHW) maxHW = q.hw;
+      if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y;
+      const ti = d2 < 1 ? 0 : clamp(((q.x - A.x) * dx + (q.y - A.y) * dy) / d2, 0, 1);
+      t[i] = i ? Math.max(ti, t[i - 1]) : ti;          // gradient position along the chord, kept monotonic
     }
-    if (lastT < 1) g.addColorStop(1, hsl(B.h, sat, B.L * lMul));
+    const sel = [0, n - 1];
+    if (d2 >= 1) {
+      while (sel.length < RIBBON_STOPS) {
+        let best = -1, bestErr = STOP_TOL;
+        for (let s = 0; s < sel.length - 1; s++) {
+          const a = sel[s], b = sel[s + 1], ta = t[a], tb = t[b], span = tb - ta;
+          for (let i = a + 1; i < b; i++) {
+            const u = span > 1e-6 ? (t[i] - ta) / span : 0;
+            const err = Math.abs(pts[i].L - (pts[a].L + (pts[b].L - pts[a].L) * u))
+                      + Math.abs(pts[i].h - (pts[a].h + (pts[b].h - pts[a].h) * u)) * hueW;
+            if (err > bestErr) { bestErr = err; best = i; }
+          }
+        }
+        if (best < 0) break;
+        sel.push(best); sel.sort((a, b) => a - b);
+      }
+    }
+    const stops = []; let lastT = -1;
+    for (const i of (d2 < 1 ? [0] : sel)) {             // degenerate section: one flat colour
+      if (t[i] <= lastT) continue; lastT = t[i];
+      const q = pts[i], cols = [];
+      for (let k = 0; k < NL; k++) cols.push(hslRGB(q.h, sat, q.L * WAKE_LAYERS[k][1]));
+      stops.push({ t: t[i], cols });
+    }
+    const pad = maxHW * WAKE_LAYERS[0][0];
+    return { pts, maxL, stops, A, B, off: x1 + pad < 0 || y1 + pad < 0 || x0 - pad > W || y0 - pad > H };
+  }
+
+  // Draws glow layer k of a section as ONE filled ribbon with a gradient along it (canvas fallback).
+  // Drawn with 'lighten': the nested layers of one line give exactly the stepped falloff.
+  function ribbon(c, sec, k) {
+    const pts = sec.pts, n = pts.length, wMul = WAKE_LAYERS[k][0];
+    let lx = pts[0].x + pts[0].nx * pts[0].hw * wMul, ly = pts[0].y + pts[0].ny * pts[0].hw * wMul;
+    c.beginPath(); c.moveTo(lx, ly);
+    for (let i = 1; i < n; i++) {                       // left edge, forward
+      const q = pts[i], x = q.x + q.nx * q.hw * wMul, y = q.y + q.ny * q.hw * wMul;
+      if (i < n - 1) { const r = pts[i + 1], o = r.hw * wMul; c.quadraticCurveTo(x, y, (x + r.x + r.nx * o) / 2, (y + r.y + r.ny * o) / 2); }
+      else c.lineTo(x, y);
+    }
+    for (let i = n - 1; i >= 0; i--) {                  // right edge, backward
+      const q = pts[i], x = q.x - q.nx * q.hw * wMul, y = q.y - q.ny * q.hw * wMul;
+      if (i === n - 1 || i === 0) c.lineTo(x, y);
+      else { const r = pts[i - 1], o = r.hw * wMul; c.quadraticCurveTo(x, y, (x + r.x - r.nx * o) / 2, (y + r.y - r.ny * o) / 2); }
+    }
+    c.closePath();
+    const col = cols => { const a = cols[k]; return `rgb(${Math.round(a[0])},${Math.round(a[1])},${Math.round(a[2])})`; };
+    const st = sec.stops;
+    if (st.length === 1) { c.fillStyle = col(st[0].cols); c.fill(); return; }
+    const g = c.createLinearGradient(sec.A.x, sec.A.y, sec.B.x, sec.B.y);
+    for (const s of st) g.addColorStop(s.t, col(s.cols));
     c.fillStyle = g; c.fill();
+  }
+
+  // unit normal (nx, ny) and tangent (tx, ty) for every point of a polyline, in place
+  function computeNormals(r) {
+    const m = r.length;
+    for (let i = 0; i < m; i++) {
+      const a = r[Math.max(0, i - 1)], b = r[Math.min(m - 1, i + 1)];
+      const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1;
+      const q = r[i]; q.nx = -dy / l; q.ny = dx / l; q.tx = dx / l; q.ty = dy / l;
+    }
+  }
+
+  // canvas fallback: turn one wake line into drawable sections (see prepSection)
+  function lineSections(line, sat, out) {
+    // after smoothing the line is gentle enough to draw from every WAKE_STEP-th point
+    const r = line.filter((q, i) => i % WAKE_STEP === 0 || i === line.length - 1), m = r.length;
+    computeNormals(r);
+    // split only where the line bends more than ~53° (so the gradient axis still follows it); neighbours
+    // share their end point exactly (with additive drawing an overlap would show as a bright blip)
+    let s0 = 0;
+    while (s0 < m - 1) {
+      let e = s0 + 1;
+      while (e < m - 1 && r[e].tx * r[s0].tx + r[e].ty * r[s0].ty > 0.6) e++;
+      out.push(prepSection(r.slice(s0, e + 1), sat));
+      s0 = e;
+    }
   }
 
   // [1,2,1] smoothing of a polyline (endpoints fixed), applied in place
@@ -255,12 +517,13 @@
       // the soft colour trail is drawn from the wake points themselves (see drawWake), so it needs nothing here
     }
 
-    drawWater(c) {
-      const life = S.wakeLife, br = S.wakeBright / 100, sat = S.wakeColor;
+    // builds this koi's wake lines: smoothed crest points with brightness L, hue h and half-width hw
+    // (drawn for all koi together: WebGL in wakeGL.draw, or the canvas fallback in drawWater)
+    collectLines(out) {
+      const life = S.wakeLife, br = S.wakeBright / 100;
       const n = this.wake.length; if (br <= 0 || n < 3) return;
       const baseW = this.len * 0.009 * S.wakeWidth / 100;
       const gapMax = this.len * 0.3;
-      c.lineCap = 'round'; c.lineJoin = 'round';
       for (let k = 0; k < Math.min(S.wakeLines, TIERS.length); k++) {
         const T = TIERS[k], spd = tierSpeed(T);
         for (const side of [1, -1]) {
@@ -278,30 +541,12 @@
           if (run.length > 2) runs.push(run);
           for (const r of runs) {
             smoothLine(r, 8);
-            const m = r.length;
-            // per-point brightness, half-width and normal
-            for (let i = 0; i < m; i++) {
-              const q = r[i], f = q.age / life;
+            for (const q of r) {                        // per-point brightness and half-width
+              const f = q.age / life;
               q.L = 72 * br * Math.pow(Math.max(0, 1 - f), 1.6) * Math.pow(Math.min(1, q.ta / T.fadeIn), 1.5) * T.b;
               q.hw = baseW * (1 + 2.5 * f) * 0.5;
-              const a = r[Math.max(0, i - 1)], b = r[Math.min(m - 1, i + 1)];
-              const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1;
-              q.nx = -dy / l; q.ny = dx / l; q.tx = dx / l; q.ty = dy / l;
             }
-            // split into long, gently curving sections; each is drawn as ONE filled ribbon
-            // with a smooth gradient, overlapping its neighbour so no joins are visible
-            let s0 = 0;
-            while (s0 < m - 1) {
-              let e = s0 + 1;
-              while (e < m - 1 && e - s0 < 48 && r[e].tx * r[s0].tx + r[e].ty * r[s0].ty > 0.6) e++;
-              const sec = r.slice(s0, Math.min(m, e + 2));
-              ribbon(c, sec, 6, 0.1, sat);    // soft glow, stepped falloff
-              ribbon(c, sec, 4, 0.18, sat);
-              ribbon(c, sec, 2.4, 0.32, sat);
-              ribbon(c, sec, 1.5, 0.6, sat);
-              ribbon(c, sec, 1, 1, sat);      // crest
-              s0 = e;
-            }
+            out.push(r);
           }
         }
       }
@@ -330,7 +575,8 @@
       }
     }
 
-    draw(c) {
+    // body geometry for this frame (shared by drawGlow and draw)
+    pose() {
       // swimming wave: travels from head to tail and grows toward the tail,
       // so the head stays calm and the tail does the work
       const sp0 = this.p, p = [], amp = this.len * 0.07 * (S.undulation / 100), k = TAU * 0.75 / (N - 1);
@@ -347,51 +593,58 @@
         dir.push({ x: dx, y: dy }); nor.push({ x: -dy, y: dx });
       }
       const w = PROFILE.map(v => v * this.maxW);
-      const head = p[0], tail = p[N - 1];
-      const hHead = this.hueAt(0), hTail = this.hueAt(N - 1), hMid = this.hueAt(N / 2);
+      this.g = { p, dir, nor, w, head: p[0], tail: p[N - 1],
+        hHead: this.hueAt(0), hTail: this.hueAt(N - 1), hMid: this.hueAt(N / 2) };
+    }
 
-      // one continuous outline from snout to tail: the rounded head is sampled as part of the same curve,
-      // so there is no seam (or "neck") between head and body
+    // one continuous outline from snout to tail: the rounded head is sampled as part of the same curve,
+    // so there is no seam (or "neck") between head and body
+    bodyPath(c, scale, capScale = 1) {
+      const { p, dir, nor, w, head } = this.g;
       const capLen = w[0] * 1.9;
-      const eyeS = 0.4;                                   // eye position on the head (0 = widest point, 1 = snout)
-      const bump = (sPos) => 1 + 0.045 * Math.exp(-Math.pow((sPos - eyeS) / 0.13, 2)); // eye bulge
-      const outline = (scale, capScale) => {
-        const L = [], R = [], n0 = nor[0], f0 = dir[0], K = 28; let headPrev = 0;
-        for (let k = K; k >= 1; k--) {                    // snout -> widest point of head
-          const sPos = Math.sin((k / K) * Math.PI / 2); // denser samples near the snout -> round tip
-          let wd = w[0] * scale * Math.pow(Math.max(0, 1 - Math.pow(sPos, 1.85)), 0.52) * bump(sPos);
-          if (L.length) wd = Math.max(wd, headPrev); headPrev = wd;   // width never shrinks towards the body -> no neck
-          const cx = head.x + f0.x * capLen * capScale * sPos, cy = head.y + f0.y * capLen * capScale * sPos;
-          L.push({ x: cx + n0.x * wd, y: cy + n0.y * wd }); R.push({ x: cx - n0.x * wd, y: cy - n0.y * wd });
-        }
-        for (let i = 0; i < N; i++) {
-          const wd = w[i] * scale;
-          L.push({ x: p[i].x + nor[i].x * wd, y: p[i].y + nor[i].y * wd });
-          R.push({ x: p[i].x - nor[i].x * wd, y: p[i].y - nor[i].y * wd });
-        }
-        return { L, R };
-      };
-      const bodyPath = (scale, capScale = 1) => {
-        const { L, R } = outline(scale, capScale), M = L.length;
-        c.beginPath();
-        c.moveTo((L[0].x + R[0].x) / 2, (L[0].y + R[0].y) / 2);       // snout tip
-        for (let i = 0; i < M - 1; i++) c.quadraticCurveTo(L[i].x, L[i].y, (L[i].x + L[i + 1].x) / 2, (L[i].y + L[i + 1].y) / 2);
-        c.lineTo(L[M - 1].x, L[M - 1].y);
-        c.lineTo(R[M - 1].x, R[M - 1].y);
-        for (let i = M - 2; i >= 0; i--) c.quadraticCurveTo(R[i + 1].x, R[i + 1].y, (R[i].x + R[i + 1].x) / 2, (R[i].y + R[i + 1].y) / 2);
-        c.quadraticCurveTo(R[0].x, R[0].y, (L[0].x + R[0].x) / 2, (L[0].y + R[0].y) / 2);
-        c.closePath();
-      };
-      const along = (l, a) => {
-        const g = c.createLinearGradient(head.x + dir[0].x * w[0], head.y + dir[0].y * w[0], tail.x, tail.y);
-        g.addColorStop(0, hsl(hHead, 100, l, a)); g.addColorStop(0.5, hsl(hMid, 100, l, a)); g.addColorStop(1, hsl(hTail, 100, l, a));
-        return g;
-      };
+      const L = [], R = [], n0 = nor[0], f0 = dir[0];
+      for (let k = 0; k < HEAD.length; k++) {             // snout -> widest point of head (shape precomputed)
+        const { s: sPos, w: hw } = HEAD[k], wd = w[0] * scale * hw;
+        const cx = head.x + f0.x * capLen * capScale * sPos, cy = head.y + f0.y * capLen * capScale * sPos;
+        L.push({ x: cx + n0.x * wd, y: cy + n0.y * wd }); R.push({ x: cx - n0.x * wd, y: cy - n0.y * wd });
+      }
+      for (let i = 0; i < N; i++) {
+        const wd = w[i] * scale;
+        L.push({ x: p[i].x + nor[i].x * wd, y: p[i].y + nor[i].y * wd });
+        R.push({ x: p[i].x - nor[i].x * wd, y: p[i].y - nor[i].y * wd });
+      }
+      const M = L.length;
+      c.beginPath();
+      c.moveTo((L[0].x + R[0].x) / 2, (L[0].y + R[0].y) / 2);         // snout tip
+      for (let i = 0; i < M - 1; i++) c.quadraticCurveTo(L[i].x, L[i].y, (L[i].x + L[i + 1].x) / 2, (L[i].y + L[i + 1].y) / 2);
+      c.lineTo(L[M - 1].x, L[M - 1].y);
+      c.lineTo(R[M - 1].x, R[M - 1].y);
+      for (let i = M - 2; i >= 0; i--) c.quadraticCurveTo(R[i + 1].x, R[i + 1].y, (R[i].x + R[i + 1].x) / 2, (R[i].y + R[i + 1].y) / 2);
+      c.quadraticCurveTo(R[0].x, R[0].y, (L[0].x + R[0].x) / 2, (L[0].y + R[0].y) / 2);
+      c.closePath();
+    }
 
-      // glow halo
-      if (S.glow) {
+    // colour gradient along the body, head -> tail
+    along(c, l, a) {
+      const { dir, w, head, tail, hHead, hMid, hTail } = this.g;
+      const g = c.createLinearGradient(head.x + dir[0].x * w[0], head.y + dir[0].y * w[0], tail.x, tail.y);
+      g.addColorStop(0, hsl(hHead, 100, l, a)); g.addColorStop(0.5, hsl(hMid, 100, l, a)); g.addColorStop(1, hsl(hTail, 100, l, a));
+      return g;
+    }
+
+    draw(c) {
+      this.pose();
+      const { p, dir, nor, w, tail, hTail, hMid } = this.g;
+      const bodyPath = (scale, capScale) => this.bodyPath(c, scale, capScale);
+      const along = (l, a) => this.along(c, l, a);
+
+      // glow halo. shadowBlur measured cheapest (Chrome blurs large shadows at reduced resolution
+      // internally); a hand-made low-res glow canvas cost ~5x more GPU time and more CPU.
+      // Intensity: up to 100% it scales the glow's opacity; above that the glow also grows wider.
+      const gk = S.glow / 100;
+      if (gk > 0) {
         bodyPath(1); c.save();
-        c.shadowColor = hsl(hMid, 100, 55, 0.7); c.shadowBlur = this.len * 0.11;
+        c.shadowColor = hsl(hMid, 100, 55, Math.min(1, 0.7 * gk)); c.shadowBlur = this.len * 0.11 * Math.max(1, Math.sqrt(gk));
         c.fillStyle = along(46, 1); c.fill(); c.restore();
       }
 
@@ -478,42 +731,66 @@
   // ---------------- scene ----------------
   let fishes = [];
   function setFishCount(n) {
-    n = clamp(n | 0, 1, 6);
+    n = clamp(n | 0, 1, MAX_FISH);
     while (fishes.length < n) fishes.push(new Fish());
     while (fishes.length > n) fishes.pop();
   }
   function step(dt) {
     for (const f of fishes) f.update(dt);
   }
+  // CANVAS FALLBACK (no WebGL2, lost GPU context, or ?gl=0); looks the same as the WebGL wake.
+  // 'lighten' (brightest wins) matches the WebGL MAX blend, but canvas can't do it natively: this path
+  // costs about twice as much per shape as additive drawing would. Fine as a rarely used fallback.
+  // Skipped: sections fully off-screen, and layers dimmer than ~1 brightness level.
+  function drawWater(c, lines) {
+    const secs = [];
+    for (const l of lines) lineSections(l, S.wakeColor, secs);
+    c.globalCompositeOperation = 'lighten';
+    for (const s of secs) {
+      if (s.off) continue;
+      for (let k = 0; k < NL; k++) if (s.maxL * WAKE_LAYERS[k][1] >= 0.4) ribbon(c, s, k);
+    }
+    c.globalCompositeOperation = 'source-over';
+  }
+
+  // optional soft colour trail: drawn small, blurred; returns the blurred low-res canvas
+  function renderTrail() {
+    tctx.globalCompositeOperation = 'source-over';
+    tctx.setTransform(1, 0, 0, 1, 0, 0);
+    tctx.fillStyle = '#000'; tctx.fillRect(0, 0, trailCanvas.width, trailCanvas.height);
+    tctx.setTransform(TRAIL_SCALE, 0, 0, TRAIL_SCALE, 0, 0);
+    tctx.globalCompositeOperation = 'lighten';
+    for (const f of fishes) f.drawWake(tctx);
+    bctx.filter = `blur(${Math.max(0.5, unit * 0.005 * TRAIL_SCALE).toFixed(2)}px)`;
+    bctx.fillStyle = '#000'; bctx.fillRect(0, 0, blurCanvas.width, blurCanvas.height);
+    bctx.drawImage(trailCanvas, 0, 0); bctx.filter = 'none';
+    return blurCanvas;
+  }
+
   function render() {
+    const lines = [];
+    for (const f of fishes) f.collectLines(lines);
+    const trail = S.wake > 0 ? renderTrail() : null;
     ctx.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-
-    if (S.wake > 0) {
-      tctx.globalCompositeOperation = 'source-over';
-      tctx.setTransform(1, 0, 0, 1, 0, 0);
-      tctx.fillStyle = '#000'; tctx.fillRect(0, 0, trailCanvas.width, trailCanvas.height);
-      tctx.setTransform(TRAIL_SCALE, 0, 0, TRAIL_SCALE, 0, 0);
-      tctx.globalCompositeOperation = 'lighten';
-      for (const f of fishes) f.drawWake(tctx);
-      bctx.filter = `blur(${Math.max(0.5, unit * 0.005 * TRAIL_SCALE).toFixed(2)}px)`;
-      bctx.fillStyle = '#000'; bctx.fillRect(0, 0, blurCanvas.width, blurCanvas.height);
-      bctx.drawImage(trailCanvas, 0, 0); bctx.filter = 'none';
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.drawImage(blurCanvas, 0, 0, W, H);
-      ctx.globalCompositeOperation = 'source-over';
+    if (wakeGL && wakeGL.ok) {
+      wakeGL.draw(lines, trail);                  // black background, wake and trail on the WebGL canvas
+      ctx.clearRect(0, 0, W, H);                  // the 2D canvas above only holds the koi
+    } else {                                      // canvas fallback: everything on the 2D canvas
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+      drawWater(ctx, lines);
+      if (trail) {
+        ctx.globalCompositeOperation = 'lighten';   // one full-screen max blend: trail and wake never stack
+        ctx.drawImage(trail, 0, 0, W, H);
+        ctx.globalCompositeOperation = 'source-over';
+      }
     }
-    ctx.globalCompositeOperation = 'lighten'; // opaque strokes + max blend: no stacking, black stays black
-    for (const f of fishes) f.drawWater(ctx);
-    ctx.globalCompositeOperation = 'source-over';
     for (const f of fishes) f.draw(ctx);
   }
 
   function applySetting(key) {
     if (key === 'fishCount') setFishCount(S.fishCount);
     else if (key === 'fishSize') fishes.forEach(f => f.rebuild());
-    else if (key === 'brightness') canvas.style.filter = S.brightness < 99.9 ? `brightness(${S.brightness / 100})` : 'none';
     else if (key === 'showPanel') updateGear();
   }
 
@@ -582,6 +859,7 @@
   // ---------------- Wallpaper Engine hooks ----------------
   window.wallpaperPropertyListener = {
     applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
       inWE = true;
       for (const d of DEFS) {
         if (!d.key || !p[d.we]) continue;
@@ -591,35 +869,66 @@
       syncInputs(); updateGear();
     },
     applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
-    setPaused(paused) { running = !paused; if (running) { last = performance.now(); requestAnimationFrame(loop); } }
+    setPaused(paused) { running = !paused; if (running) start(); }
   };
 
   // ---------------- main loop ----------------
-  let last = performance.now(), running = true, acc = 0;
+  // Exactly one animation loop may exist: start() is a no-op while a frame is already requested
+  // (Wallpaper Engine may call setPaused(false) repeatedly).
+  // Frame cap: we draw on every k-th screen refresh, so frames stay perfectly evenly spaced (a time-based
+  // cap would drop a frame every few seconds on e.g. a 60.05 Hz screen, which shows as a hitch).
+  // k is picked so the rate is as close to the cap as possible, preferring the smoother side:
+  // 60 fps cap -> 60 Hz: 60, 120 Hz: 60, 144 Hz: 72, 165 Hz: 55, 240 Hz: 60.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
   function loop(now) {
+    rafId = 0;
     if (!running) return;
-    requestAnimationFrame(loop);
-    let elapsed = (now - last) / 1000;
-    if (fpsLimit > 0) {
-      acc += elapsed; last = now;
-      if (acc < 1 / fpsLimit - 0.002) return;
-      elapsed = acc; acc = 0;
-    } else last = now;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;   // running estimate of the screen refresh
+    const cap = fpsLimit > 0 ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;                                 // skipped refresh: nothing is drawn
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
     step(Math.min(elapsed, 0.05));
     render();
+    if (statsOn) stats(now, performance.now() - t0);
   }
+
+  // ---------------- dev FPS counter: on by default in a browser, F toggles it. Wallpaper Engine switches it off
+  // on load (static text is bad for OLEDs); there ?fps=1 forces it on, or F if the settings gear is allowed ----
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  // browsers stop animation frames in hidden tabs; restart cleanly when visible again
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
 
   window.addEventListener('resize', resize);
   resize();
   if (params.get('fish')) S.fishCount = parseInt(params.get('fish'), 10);
   setFishCount(S.fishCount);
-  applySetting('brightness');
   buildPanel(); updateGear();
   const warm = parseFloat(params.get('warmup') || '0');
   for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
   render();
   window.__ck = { step, render, S, applySetting, fishes: () => fishes };
-  if (!params.has('still')) requestAnimationFrame(loop);
+  setStats(true);
+  start();
 })();
 </script>
 </body>
