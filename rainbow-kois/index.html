@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chroma Koi</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8fd; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #6ec; margin: 0; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Koi' },
+    { key: 'fishCount',  we: 'fishcount',  label: 'Number of koi',        min: 1,  max: 6,   step: 1, def: 1 },
+    { key: 'fishSize',   we: 'fishsize',   label: 'Koi size',             min: 40, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'swimSpeed',  we: 'swimspeed',  label: 'Swim speed',           min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'turning',    we: 'turning',    label: 'Turning / wandering',  min: 20, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'undulation', we: 'undulation', label: 'Body swing',           min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'colorSpeed', we: 'colorspeed', label: 'Colour change speed',  min: 0,  max: 400, step: 1, def: 100, unit: '%' },
+    { key: 'glow',       we: 'glow',       label: 'Body glow',            type: 'bool', def: true },
+    { g: 'Wake' },
+    { key: 'wakeBright', we: 'wakebright', label: 'Wake brightness',     min: 0,  max: 100, step: 1, def: 55, unit: '%' },
+    { key: 'wakeAngle',  we: 'wakeangle',  label: 'Wake spread angle',   min: 5,  max: 45,  step: 1, def: 28, unit: '°' },
+    { key: 'wakeLife',   we: 'wakelife',   label: 'Wake length',         min: 1,  max: 15,  step: 0.5, def: 8, unit: ' s' },
+    { key: 'wakeLines',  we: 'wakelines',  label: 'Wave lines per side', min: 1,  max: 3,   step: 1, def: 3 },
+    { key: 'wakeSep',    we: 'wakesep',    label: 'Wave lines drift apart', min: 0, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'wakeWidth',  we: 'wakewidth',  label: 'Wave line width',     min: 30, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'wakeColor',  we: 'wakecolor',  label: 'Wake colour',         min: 0,  max: 100, step: 1, def: 35, unit: '%' },
+    { key: 'wake',       we: 'wake',       label: 'Soft colour trail',     min: 0,  max: 100, step: 1, def: 0, unit: '%' },
+    { g: 'Display' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness',   min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'chromakoi.settings.v4';
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  // low-res buffers for the optional soft colour wake
+  const trailCanvas = document.createElement('canvas'), tctx = trailCanvas.getContext('2d', { alpha: false });
+  const blurCanvas = document.createElement('canvas'), bctx = blurCanvas.getContext('2d', { alpha: false });
+  const TRAIL_SCALE = 0.25;
+
+  let W = 0, H = 0, unit = 1;
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = Math.max(1, Math.round(window.innerWidth * dpr));
+    H = Math.max(1, Math.round(window.innerHeight * dpr));
+    canvas.width = W; canvas.height = H;
+    trailCanvas.width = blurCanvas.width = Math.max(1, Math.round(W * TRAIL_SCALE));
+    trailCanvas.height = blurCanvas.height = Math.max(1, Math.round(H * TRAIL_SCALE));
+    unit = Math.min(W, H);
+    fishes.forEach(f => f.rebuild());
+  }
+
+  const TAU = Math.PI * 2;
+  const wrapAngle = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const hsl = (h, s, l, a = 1) => `hsla(${((h % 360) + 360) % 360},${s}%,${l}%,${a})`;
+
+  // body half-width profile from head (0) to tail peduncle (1)
+  const PROFILE = [0.8, 0.89, 0.96, 1.0, 0.98, 0.94, 0.87, 0.78, 0.68, 0.57, 0.46, 0.36, 0.28, 0.21, 0.17, 0.15];
+  const N = PROFILE.length;
+
+  // ---------------- boat-style wake ----------------
+  // Each emission remembers where the koi was; its points then travel sideways away from that path.
+  // Because the koi keeps moving forward, the points form two diverging lines: a V that parts the water.
+  const TIERS = [ // where along the body each wave line starts, its brightness, and its speed rank
+    { j: 1,  b: 1.0,  off: 1.05, rank: 0, fadeIn: 0.45, start: 0.85 },  // bow wave from the shoulders (fastest, outermost)
+    { j: 13, b: 0.6,  off: 1.1,  rank: 2, fadeIn: 1.0, start: 0.5 },  // stern wave from the tail root (slowest)
+    { j: 7,  b: 0.35, off: 1.0,  rank: 1, fadeIn: 0.8, start: 0.5 }   // faint mid-body wave
+  ];
+  const DECEL = 0.18;
+  const spreadAt = age => (1 - Math.exp(-age * DECEL)) / DECEL; // waves slow down as they spread
+  // each wave line travels outward at its own speed, so the lines drift apart with distance
+  const tierSpeed = T => Math.max(0.15, 1 - T.rank * 0.17 * S.wakeSep / 100);
+
+  // draw a polyline as a single filled ribbon (variable width) with a gradient along it
+  function ribbon(c, pts, wMul, lMul, sat) {
+    const n = pts.length; if (n < 2) return;
+    let maxL = 0; for (const q of pts) maxL = Math.max(maxL, q.L);
+    if (maxL * lMul < 0.4) return;
+    const Lp = pts.map(q => ({ x: q.x + q.nx * q.hw * wMul, y: q.y + q.ny * q.hw * wMul }));
+    const Rp = pts.map(q => ({ x: q.x - q.nx * q.hw * wMul, y: q.y - q.ny * q.hw * wMul }));
+    c.beginPath();
+    c.moveTo(Lp[0].x, Lp[0].y);
+    for (let i = 1; i < n - 1; i++) c.quadraticCurveTo(Lp[i].x, Lp[i].y, (Lp[i].x + Lp[i + 1].x) / 2, (Lp[i].y + Lp[i + 1].y) / 2);
+    c.lineTo(Lp[n - 1].x, Lp[n - 1].y);
+    c.lineTo(Rp[n - 1].x, Rp[n - 1].y);
+    for (let i = n - 2; i >= 1; i--) c.quadraticCurveTo(Rp[i].x, Rp[i].y, (Rp[i].x + Rp[i - 1].x) / 2, (Rp[i].y + Rp[i - 1].y) / 2);
+    c.lineTo(Rp[0].x, Rp[0].y);
+    c.closePath();
+    const A = pts[0], B = pts[n - 1], dx = B.x - A.x, dy = B.y - A.y, d2 = dx * dx + dy * dy;
+    if (d2 < 1) { c.fillStyle = hsl(A.h, sat, A.L * lMul); c.fill(); return; }
+    const g = c.createLinearGradient(A.x, A.y, B.x, B.y);
+    let lastT = -1;
+    for (const q of pts) {
+      let t = clamp(((q.x - A.x) * dx + (q.y - A.y) * dy) / d2, 0, 1);
+      if (t <= lastT) continue;
+      g.addColorStop(t, hsl(q.h, sat, q.L * lMul)); lastT = t;
+    }
+    if (lastT < 1) g.addColorStop(1, hsl(B.h, sat, B.L * lMul));
+    c.fillStyle = g; c.fill();
+  }
+
+  // [1,2,1] smoothing of a polyline (endpoints fixed), applied in place
+  function smoothLine(pts, passes) {
+    for (let p = 0; p < passes; p++) {
+      let px = pts[0].x, py = pts[0].y;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const cx = pts[i].x, cy = pts[i].y;
+        pts[i].x = (px + 2 * cx + pts[i + 1].x) / 4; pts[i].y = (py + 2 * cy + pts[i + 1].y) / 4;
+        px = cx; py = cy;
+      }
+    }
+  }
+
+  // ---------------- fish ----------------
+  class Fish {
+    constructor() {
+      this.hue = rand() * 360;
+      this.t = rand() * 1000;
+      this.phase = rand() * TAU;
+      this.angle = rand() * TAU;
+      this.x = W * (0.25 + 0.5 * rand());
+      this.y = H * (0.25 + 0.5 * rand());
+      this.trail = [];
+      this.wake = [];
+      this.rebuild(true);
+    }
+    rebuild(init) {
+      this.len = unit * 0.2 * S.fishSize / 100;
+      this.seg = this.len / (N - 1);
+      this.maxW = this.len * 0.145;
+      if (init || !this.p) {
+        this.p = [];
+        for (let i = 0; i < N; i++)
+          this.p.push({ x: this.x - Math.cos(this.angle) * this.seg * i, y: this.y - Math.sin(this.angle) * this.seg * i });
+      }
+    }
+    hueAt(i) { return this.hue - i * 4.5; }
+    update(dt) {
+      const sp = S.swimSpeed / 100, turnK = S.turning / 100;
+      this.t += dt;
+      const t = this.t;
+      const surge = 0.8 + 0.25 * Math.sin(t * 0.23) + 0.15 * Math.sin(t * 0.61 + 1.3);
+      // tail-beat drives the swimming: faster swimming = faster beats,
+      // and each beat gives a small push (thrust peaks as the tail sweeps through the middle)
+      const dPhase = dt * (2.0 + 3.2 * sp * surge);
+      this.phase += dPhase;
+      const thrust = 0.88 + 0.24 * Math.pow(Math.cos(this.phase), 2);
+      const cruise = this.len * 0.42 * sp * surge;   // average speed (used for the wake, so it stays smooth)
+      const speed = cruise * thrust;
+
+      let turn = (Math.sin(t * 0.31) * 0.55 + Math.sin(t * 0.137 + 1.7) * 0.45 + Math.sin(t * 0.71 + 0.3) * 0.22) * 0.9 * turnK;
+      const m = this.len * 1.1;
+      let ax = 0, ay = 0;
+      if (this.x < m) ax += (m - this.x) / m;
+      if (this.x > W - m) ax -= (this.x - (W - m)) / m;
+      if (this.y < m) ay += (m - this.y) / m;
+      if (this.y > H - m) ay -= (this.y - (H - m)) / m;
+      for (const o of fishes) {
+        if (o === this) continue;
+        const dx = this.x - o.x, dy = this.y - o.y, d = Math.hypot(dx, dy), r = this.len * 0.9;
+        if (d < r && d > 0) { ax += dx / d * (r - d) / r * 0.8; ay += dy / d * (r - d) / r * 0.8; }
+      }
+      if (ax || ay) {
+        const strength = Math.min(1, Math.hypot(ax, ay));
+        turn += wrapAngle(Math.atan2(ay, ax) - this.angle) * 2.2 * strength;
+      }
+      turn = clamp(turn, -1.8, 1.8);
+      this.angle = wrapAngle(this.angle + turn * dt * Math.min(1.6, 0.6 + 0.4 * sp));
+
+      const ha = this.angle; // head travels on a smooth line; the body wave is added when drawing
+      this.x = clamp(this.x + Math.cos(ha) * speed * dt, -this.len, W + this.len);
+      this.y = clamp(this.y + Math.sin(ha) * speed * dt, -this.len, H + this.len);
+
+      // follow-the-leader spine with a bend limit -> the whole body moves as one
+      const p = this.p, maxBend = 0.15;
+      p[0].x = this.x; p[0].y = this.y;
+      for (let i = 1; i < N; i++) {
+        let a = Math.atan2(p[i].y - p[i - 1].y, p[i].x - p[i - 1].x);
+        const prevA = i >= 2 ? Math.atan2(p[i - 1].y - p[i - 2].y, p[i - 1].x - p[i - 2].x) : ha + Math.PI;
+        const d = wrapAngle(a - prevA);
+        if (d > maxBend) a = prevA + maxBend; else if (d < -maxBend) a = prevA - maxBend;
+        p[i].x = p[i - 1].x + Math.cos(a) * this.seg;
+        p[i].y = p[i - 1].y + Math.sin(a) * this.seg;
+      }
+
+      this.hue += dt * 9 * S.colorSpeed / 100;
+
+      // smoothed head position (filters out the swimming wiggle)
+      if (!this.sm) this.sm = { x: this.x, y: this.y };
+      const sk = Math.min(1, dt * 4);
+      this.sm.x += (this.x - this.sm.x) * sk; this.sm.y += (this.y - this.sm.y) * sk;
+      // wake emission, evenly spaced along the path
+      const last = this.wake[this.wake.length - 1];
+      if (!last || Math.hypot(p[0].x - last.hx, p[0].y - last.hy) >= this.len * 0.035) {
+        const v = cruise * Math.tan(S.wakeAngle * Math.PI / 180);
+        // every wave line starts on the koi's smoothed path. The bow line starts spreading at once;
+        // lines from further back start when that part of the body passes the same spot.
+        // sideways direction from the steady (un-wiggled) heading -> clean, even lines
+        const mx = Math.cos(this.angle), my = Math.sin(this.angle);
+        const delays = TIERS.map(T => (this.seg * T.j) / Math.max(1, cruise));
+        const widths = TIERS.map(T => PROFILE[T.j] * this.maxW * T.start); // start just inside the body edge
+        this.wake.push({ hx: p[0].x, hy: p[0].y, sx: this.sm.x, sy: this.sm.y, nx: -my, ny: mx, delays, widths, v, age: 0, h: this.hueAt(2) });
+      }
+      for (const e of this.wake) e.age += dt;
+      while (this.wake.length && this.wake[0].age >= S.wakeLife * (S.wake > 0 ? 1.5 : 1)) this.wake.shift();
+
+      // the soft colour trail is drawn from the wake points themselves (see drawWake), so it needs nothing here
+    }
+
+    drawWater(c) {
+      const life = S.wakeLife, br = S.wakeBright / 100, sat = S.wakeColor;
+      const n = this.wake.length; if (br <= 0 || n < 3) return;
+      const baseW = this.len * 0.009 * S.wakeWidth / 100;
+      const gapMax = this.len * 0.3;
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      for (let k = 0; k < Math.min(S.wakeLines, TIERS.length); k++) {
+        const T = TIERS[k], spd = tierSpeed(T);
+        for (const side of [1, -1]) {
+          // compute the crest positions, split where they jump apart
+          const runs = []; let run = [];
+          for (let i = 0; i < n; i++) {
+            const e = this.wake[i], ta = e.age - e.delays[k];
+            if (ta <= 0) { if (run.length > 2) runs.push(run); run = []; continue; }
+            const d = e.widths[k] + e.v * spd * spreadAt(ta);
+            const pt = { x: e.sx + e.nx * d * side, y: e.sy + e.ny * d * side, age: e.age, ta, h: e.h };
+            const pr = run[run.length - 1];
+            if (pr && Math.hypot(pt.x - pr.x, pt.y - pr.y) > gapMax) { if (run.length > 2) runs.push(run); run = []; }
+            run.push(pt);
+          }
+          if (run.length > 2) runs.push(run);
+          for (const r of runs) {
+            smoothLine(r, 8);
+            const m = r.length;
+            // per-point brightness, half-width and normal
+            for (let i = 0; i < m; i++) {
+              const q = r[i], f = q.age / life;
+              q.L = 72 * br * Math.pow(Math.max(0, 1 - f), 1.6) * Math.pow(Math.min(1, q.ta / T.fadeIn), 1.5) * T.b;
+              q.hw = baseW * (1 + 2.5 * f) * 0.5;
+              const a = r[Math.max(0, i - 1)], b = r[Math.min(m - 1, i + 1)];
+              const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1;
+              q.nx = -dy / l; q.ny = dx / l; q.tx = dx / l; q.ty = dy / l;
+            }
+            // split into long, gently curving sections; each is drawn as ONE filled ribbon
+            // with a smooth gradient, overlapping its neighbour so no joins are visible
+            let s0 = 0;
+            while (s0 < m - 1) {
+              let e = s0 + 1;
+              while (e < m - 1 && e - s0 < 48 && r[e].tx * r[s0].tx + r[e].ty * r[s0].ty > 0.6) e++;
+              const sec = r.slice(s0, Math.min(m, e + 2));
+              ribbon(c, sec, 6, 0.1, sat);    // soft glow, stepped falloff
+              ribbon(c, sec, 4, 0.18, sat);
+              ribbon(c, sec, 2.4, 0.32, sat);
+              ribbon(c, sec, 1.5, 0.6, sat);
+              ribbon(c, sec, 1, 1, sat);      // crest
+              s0 = e;
+            }
+          }
+        }
+      }
+    }
+
+    drawWake(c) {
+      // runs along the centre of the wake, starting exactly when the rearmost (tail) wave lines start,
+      // so it always sits right between them
+      const T = TIERS[1], life = S.wakeLife * 1.5, k0 = S.wake / 100, base = this.len * 0.06;
+      const pts = [];
+      for (const e of this.wake) {
+        const ta = e.age - e.delays[1];
+        if (ta > 0) pts.push({ x: e.sx, y: e.sy, ta, h: e.h });
+      }
+      const n = pts.length; if (n < 3) return;
+      smoothLine(pts, 4);
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      for (let i = 0; i < n - 1; i += 4) {
+        const a = pts[i], f = a.ta / life; if (f >= 1) continue;
+        const fin = Math.pow(Math.min(1, a.ta / T.fadeIn), 1.5);
+        c.strokeStyle = hsl(a.h, 70, 40 * k0 * (1 - f) * (1 - f) * fin);
+        c.lineWidth = base * (1.5 + 4 * f);
+        c.beginPath(); c.moveTo(a.x, a.y);
+        for (let k = i + 1; k <= Math.min(n - 1, i + 4); k++) c.lineTo(pts[k].x, pts[k].y);
+        c.stroke();
+      }
+    }
+
+    draw(c) {
+      // swimming wave: travels from head to tail and grows toward the tail,
+      // so the head stays calm and the tail does the work
+      const sp0 = this.p, p = [], amp = this.len * 0.07 * (S.undulation / 100), k = TAU * 0.75 / (N - 1);
+      for (let i = 0; i < N; i++) {
+        const a = sp0[Math.max(0, i - 1)], b = sp0[Math.min(N - 1, i + 1)];
+        let dx = a.x - b.x, dy = a.y - b.y; const l = Math.hypot(dx, dy) || 1;
+        const u = i / (N - 1), off = amp * (0.1 + 0.9 * u * u) * Math.sin(this.phase - k * i);
+        p.push({ x: sp0[i].x - dy / l * off, y: sp0[i].y + dx / l * off });
+      }
+      const dir = [], nor = [];
+      for (let i = 0; i < N; i++) {
+        const a = i === 0 ? p[0] : p[i - 1], b = i === 0 ? p[1] : p[i];
+        let dx = a.x - b.x, dy = a.y - b.y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+        dir.push({ x: dx, y: dy }); nor.push({ x: -dy, y: dx });
+      }
+      const w = PROFILE.map(v => v * this.maxW);
+      const head = p[0], tail = p[N - 1];
+      const hHead = this.hueAt(0), hTail = this.hueAt(N - 1), hMid = this.hueAt(N / 2);
+
+      // one continuous outline from snout to tail: the rounded head is sampled as part of the same curve,
+      // so there is no seam (or "neck") between head and body
+      const capLen = w[0] * 1.9;
+      const eyeS = 0.4;                                   // eye position on the head (0 = widest point, 1 = snout)
+      const bump = (sPos) => 1 + 0.045 * Math.exp(-Math.pow((sPos - eyeS) / 0.13, 2)); // eye bulge
+      const outline = (scale, capScale) => {
+        const L = [], R = [], n0 = nor[0], f0 = dir[0], K = 28; let headPrev = 0;
+        for (let k = K; k >= 1; k--) {                    // snout -> widest point of head
+          const sPos = Math.sin((k / K) * Math.PI / 2); // denser samples near the snout -> round tip
+          let wd = w[0] * scale * Math.pow(Math.max(0, 1 - Math.pow(sPos, 1.85)), 0.52) * bump(sPos);
+          if (L.length) wd = Math.max(wd, headPrev); headPrev = wd;   // width never shrinks towards the body -> no neck
+          const cx = head.x + f0.x * capLen * capScale * sPos, cy = head.y + f0.y * capLen * capScale * sPos;
+          L.push({ x: cx + n0.x * wd, y: cy + n0.y * wd }); R.push({ x: cx - n0.x * wd, y: cy - n0.y * wd });
+        }
+        for (let i = 0; i < N; i++) {
+          const wd = w[i] * scale;
+          L.push({ x: p[i].x + nor[i].x * wd, y: p[i].y + nor[i].y * wd });
+          R.push({ x: p[i].x - nor[i].x * wd, y: p[i].y - nor[i].y * wd });
+        }
+        return { L, R };
+      };
+      const bodyPath = (scale, capScale = 1) => {
+        const { L, R } = outline(scale, capScale), M = L.length;
+        c.beginPath();
+        c.moveTo((L[0].x + R[0].x) / 2, (L[0].y + R[0].y) / 2);       // snout tip
+        for (let i = 0; i < M - 1; i++) c.quadraticCurveTo(L[i].x, L[i].y, (L[i].x + L[i + 1].x) / 2, (L[i].y + L[i + 1].y) / 2);
+        c.lineTo(L[M - 1].x, L[M - 1].y);
+        c.lineTo(R[M - 1].x, R[M - 1].y);
+        for (let i = M - 2; i >= 0; i--) c.quadraticCurveTo(R[i + 1].x, R[i + 1].y, (R[i].x + R[i + 1].x) / 2, (R[i].y + R[i + 1].y) / 2);
+        c.quadraticCurveTo(R[0].x, R[0].y, (L[0].x + R[0].x) / 2, (L[0].y + R[0].y) / 2);
+        c.closePath();
+      };
+      const along = (l, a) => {
+        const g = c.createLinearGradient(head.x + dir[0].x * w[0], head.y + dir[0].y * w[0], tail.x, tail.y);
+        g.addColorStop(0, hsl(hHead, 100, l, a)); g.addColorStop(0.5, hsl(hMid, 100, l, a)); g.addColorStop(1, hsl(hTail, 100, l, a));
+        return g;
+      };
+
+      // glow halo
+      if (S.glow) {
+        bodyPath(1); c.save();
+        c.shadowColor = hsl(hMid, 100, 55, 0.7); c.shadowBlur = this.len * 0.11;
+        c.fillStyle = along(46, 1); c.fill(); c.restore();
+      }
+
+      // ---------- tail fin: an extension of the spine that keeps the body's curve ----------
+      {
+        const j = N - 1;
+        const aLast = Math.atan2(p[j].y - p[j - 1].y, p[j].x - p[j - 1].x);
+        const aPrev = Math.atan2(p[j - 1].y - p[j - 2].y, p[j - 1].x - p[j - 2].x);
+        const curv = clamp(wrapAngle(aLast - aPrev), -0.3, 0.3);
+        const TL = this.len * 0.3;
+        const q = [{ x: tail.x, y: tail.y, a: aLast }];
+        for (let k = 1; k <= 3; k++) {
+          const a = aLast + curv * k * 0.8, pr = q[k - 1];
+          q.push({ x: pr.x + Math.cos(a) * TL / 3, y: pr.y + Math.sin(a) * TL / 3, a });
+        }
+        const hw = [w[j] * 0.95, TL * 0.17, TL * 0.31, TL * 0.44];
+        const Lp = q.map((v, k) => ({ x: v.x - Math.sin(v.a) * hw[k], y: v.y + Math.cos(v.a) * hw[k] }));
+        const Rp = q.map((v, k) => ({ x: v.x + Math.sin(v.a) * hw[k], y: v.y - Math.cos(v.a) * hw[k] }));
+        const e = q[3], ex = Math.cos(e.a), ey = Math.sin(e.a);
+        const tipL = { x: Lp[3].x + ex * TL * 0.1, y: Lp[3].y + ey * TL * 0.1 };
+        const tipR = { x: Rp[3].x + ex * TL * 0.1, y: Rp[3].y + ey * TL * 0.1 };
+        const notch = { x: q[2].x + Math.cos(q[2].a) * TL * 0.12, y: q[2].y + Math.sin(q[2].a) * TL * 0.12 };
+        const g = c.createLinearGradient(q[0].x, q[0].y, e.x + ex * TL * 0.1, e.y + ey * TL * 0.1);
+        g.addColorStop(0, hsl(hTail, 100, 46, 1));
+        g.addColorStop(0.35, hsl(hTail, 100, 52, 0.75));
+        g.addColorStop(1, hsl(hTail - 15, 100, 64, 0.28));
+        c.beginPath();
+        c.moveTo(Lp[0].x, Lp[0].y);
+        c.quadraticCurveTo(Lp[1].x, Lp[1].y, (Lp[1].x + Lp[2].x) / 2, (Lp[1].y + Lp[2].y) / 2);
+        c.quadraticCurveTo(Lp[2].x, Lp[2].y, tipL.x, tipL.y);
+        c.quadraticCurveTo((tipL.x + notch.x) / 2 + ex * TL * 0.06, (tipL.y + notch.y) / 2 + ey * TL * 0.06, notch.x, notch.y);
+        c.quadraticCurveTo((tipR.x + notch.x) / 2 + ex * TL * 0.06, (tipR.y + notch.y) / 2 + ey * TL * 0.06, tipR.x, tipR.y);
+        c.quadraticCurveTo(Rp[2].x, Rp[2].y, (Rp[1].x + Rp[2].x) / 2, (Rp[1].y + Rp[2].y) / 2);
+        c.quadraticCurveTo(Rp[1].x, Rp[1].y, Rp[0].x, Rp[0].y);
+        c.closePath();
+        c.fillStyle = g; c.fill();
+      }
+
+      // ---------- side fins (gentle rowing) ----------
+      const finRow = Math.sin(this.phase * 0.5) * (S.undulation / 100);
+      const fin = (j, side, len, wid, spread, hueI, alpha) => {
+        const d = dir[j], n = nor[j];
+        const ang = Math.atan2(-d.y, -d.x) - side * (spread + finRow * 0.12);
+        const bx = p[j].x + n.x * w[j] * 0.9 * side, by = p[j].y + n.y * w[j] * 0.9 * side;
+        const cx = bx + Math.cos(ang) * len * 0.5, cy = by + Math.sin(ang) * len * 0.5;
+        const g = c.createLinearGradient(bx, by, bx + Math.cos(ang) * len, by + Math.sin(ang) * len);
+        g.addColorStop(0, hsl(this.hueAt(hueI), 100, 62, alpha * 0.6)); g.addColorStop(1, hsl(this.hueAt(hueI) - 25, 100, 70, alpha * 0.1));
+        c.beginPath(); c.ellipse(cx, cy, len * 0.5, wid * 0.5, ang, 0, TAU);
+        c.fillStyle = g; c.fill();
+      };
+      fin(3, 1, this.len * 0.2, this.len * 0.075, 0.8, 3, 1);
+      fin(3, -1, this.len * 0.2, this.len * 0.075, 0.8, 3, 1);
+      fin(8, 1, this.len * 0.1, this.len * 0.04, 0.6, 8, 0.85);
+      fin(8, -1, this.len * 0.1, this.len * 0.04, 0.6, 8, 0.85);
+
+      // ---------- body ----------
+      bodyPath(1); c.fillStyle = along(46, 1); c.fill();
+      for (let k = 1; k <= 18; k++) {
+        const sc = 1 - k * 0.05;
+        bodyPath(sc, 0.7 + 0.3 * sc); c.fillStyle = along(46 + k * 2.3, 0.085); c.fill();
+      }
+      // soft koi patches
+      c.save(); bodyPath(0.95); c.clip();
+      const patch = (j, side, r, dh) => {
+        const x = p[j].x + nor[j].x * w[j] * 0.35 * side, y = p[j].y + nor[j].y * w[j] * 0.35 * side;
+        const g = c.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, hsl(this.hueAt(j) + dh, 100, 60, 0.5)); g.addColorStop(1, hsl(this.hueAt(j) + dh, 100, 60, 0));
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+      };
+      patch(2, 0.6, this.maxW * 0.9, 60); patch(6, -0.8, this.maxW * 0.8, 60); patch(10, 0.5, this.maxW * 0.55, 60);
+      c.restore();
+
+      // dorsal fin: sits exactly on the spine, moves only with the body
+      c.beginPath();
+      for (let i = 3; i <= 11; i++) { if (i === 3) c.moveTo(p[i].x, p[i].y); else c.lineTo(p[i].x, p[i].y); }
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      c.lineWidth = this.maxW * 0.18; c.strokeStyle = hsl(hMid + 30, 100, 80, 0.18); c.stroke();
+      c.lineWidth = this.maxW * 0.06; c.strokeStyle = hsl(hMid + 30, 100, 92, 0.3); c.stroke();
+
+      // eyes: only the body-coloured bulges in the head outline (see bump()); no visible eyeballs
+    }
+  }
+
+  // ---------------- scene ----------------
+  let fishes = [];
+  function setFishCount(n) {
+    n = clamp(n | 0, 1, 6);
+    while (fishes.length < n) fishes.push(new Fish());
+    while (fishes.length > n) fishes.pop();
+  }
+  function step(dt) {
+    for (const f of fishes) f.update(dt);
+  }
+  function render() {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+
+    if (S.wake > 0) {
+      tctx.globalCompositeOperation = 'source-over';
+      tctx.setTransform(1, 0, 0, 1, 0, 0);
+      tctx.fillStyle = '#000'; tctx.fillRect(0, 0, trailCanvas.width, trailCanvas.height);
+      tctx.setTransform(TRAIL_SCALE, 0, 0, TRAIL_SCALE, 0, 0);
+      tctx.globalCompositeOperation = 'lighten';
+      for (const f of fishes) f.drawWake(tctx);
+      bctx.filter = `blur(${Math.max(0.5, unit * 0.005 * TRAIL_SCALE).toFixed(2)}px)`;
+      bctx.fillStyle = '#000'; bctx.fillRect(0, 0, blurCanvas.width, blurCanvas.height);
+      bctx.drawImage(trailCanvas, 0, 0); bctx.filter = 'none';
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(blurCanvas, 0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.globalCompositeOperation = 'lighten'; // opaque strokes + max blend: no stacking, black stays black
+    for (const f of fishes) f.drawWater(ctx);
+    ctx.globalCompositeOperation = 'source-over';
+    for (const f of fishes) f.draw(ctx);
+  }
+
+  function applySetting(key) {
+    if (key === 'fishCount') setFishCount(S.fishCount);
+    else if (key === 'fishSize') fishes.forEach(f => f.rebuild());
+    else if (key === 'brightness') canvas.style.filter = S.brightness < 99.9 ? `brightness(${S.brightness / 100})` : 'none';
+    else if (key === 'showPanel') updateGear();
+  }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Chroma Koi <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } });
+      syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  // gear only appears while the mouse moves (nothing static on an OLED)
+  window.addEventListener('mousemove', () => {
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        S[d.key] = d.type === 'bool' ? !!p[d.we].value : p[d.we].value;
+        applySetting(d.key);
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) { last = performance.now(); requestAnimationFrame(loop); } }
+  };
+
+  // ---------------- main loop ----------------
+  let last = performance.now(), running = true, acc = 0;
+  function loop(now) {
+    if (!running) return;
+    requestAnimationFrame(loop);
+    let elapsed = (now - last) / 1000;
+    if (fpsLimit > 0) {
+      acc += elapsed; last = now;
+      if (acc < 1 / fpsLimit - 0.002) return;
+      elapsed = acc; acc = 0;
+    } else last = now;
+    step(Math.min(elapsed, 0.05));
+    render();
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+  if (params.get('fish')) S.fishCount = parseInt(params.get('fish'), 10);
+  setFishCount(S.fishCount);
+  applySetting('brightness');
+  buildPanel(); updateGear();
+  const warm = parseFloat(params.get('warmup') || '0');
+  for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
+  render();
+  window.__ck = { step, render, S, applySetting, fishes: () => fishes };
+  if (!params.has('still')) requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,202 @@
+{
+	"contentrating": "Everyone",
+	"description": "A colour-shifting koi seen from above, gliding through pure black and parting the water with a soft V-shaped wake. Real-time canvas rendering, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Animal",
+		"Relaxing"
+	],
+	"title": "Chroma Koi (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": false,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"fishcount": {
+				"order": 1,
+				"text": "Number of koi",
+				"type": "slider",
+				"min": 1,
+				"max": 6,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 1
+			},
+			"fishsize": {
+				"order": 2,
+				"text": "Koi size (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"swimspeed": {
+				"order": 3,
+				"text": "Swim speed (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"turning": {
+				"order": 4,
+				"text": "Turning / wandering (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"undulation": {
+				"order": 5,
+				"text": "Body swing (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"colorspeed": {
+				"order": 6,
+				"text": "Colour change speed (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 400,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"glow": {
+				"order": 7,
+				"text": "Body glow",
+				"type": "bool",
+				"value": true
+			},
+			"wakebright": {
+				"order": 8,
+				"text": "Wake brightness (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 55
+			},
+			"wakeangle": {
+				"order": 9,
+				"text": "Wake spread angle (°)",
+				"type": "slider",
+				"min": 5,
+				"max": 45,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 28
+			},
+			"wakelife": {
+				"order": 10,
+				"text": "Wake length (s)",
+				"type": "slider",
+				"min": 1,
+				"max": 15,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 8
+			},
+			"wakelines": {
+				"order": 11,
+				"text": "Wave lines per side",
+				"type": "slider",
+				"min": 1,
+				"max": 3,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 3
+			},
+			"wakesep": {
+				"order": 12,
+				"text": "Wave lines drift apart (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"wakewidth": {
+				"order": 13,
+				"text": "Wave line width (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"wakecolor": {
+				"order": 14,
+				"text": "Wake colour (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 35
+			},
+			"wake": {
+				"order": 15,
+				"text": "Soft colour trail (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 0
+			},
+			"brightness": {
+				"order": 16,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"showpanel": {
+				"order": 17,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}
