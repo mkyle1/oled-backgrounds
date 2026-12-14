@@ -202,8 +202,30 @@
 				"precision": 0,
 				"value": 30
 			},
-			"brightness": {
+			"particlebright": {
 				"order": 18,
+				"text": "Particle brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 150
+			},
+			"particlemix": {
+				"order": 19,
+				"text": "Paths fill back in (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 12.5
+			},
+			"brightness": {
+				"order": 20,
 				"text": "Overall brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -214,7 +236,7 @@
 				"value": 90
 			},
 			"fpscap": {
-				"order": 19,
+				"order": 21,
 				"text": "Frame rate limit (fps)",
 				"type": "slider",
 				"min": 15,
@@ -225,7 +247,7 @@
 				"value": 60
 			},
 			"showpanel": {
-				"order": 20,
+				"order": 22,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false

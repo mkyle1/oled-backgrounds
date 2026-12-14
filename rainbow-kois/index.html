@@ -64,6 +64,8 @@
     { g: 'Particles' },
     { key: 'particles',  we: 'particles',  label: 'Floating particles',   type: 'bool', def: true },
     { key: 'particleDensity', we: 'particledensity', label: 'Particle density', min: 5, max: 100, step: 1, def: 30, unit: '%' },
+    { key: 'particleBright', we: 'particlebright', label: 'Particle brightness', min: 20, max: 300, step: 1, def: 150, unit: '%' },
+    { key: 'particleMix', we: 'particlemix', label: 'Paths fill back in', min: 0, max: 100, step: 0.5, def: 12.5, unit: '%' },
     { g: 'Display' },
     { key: 'brightness', we: 'brightness', label: 'Overall brightness',   min: 20, max: 100, step: 1, def: 90, unit: '%' },
     { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',     min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
@@ -92,7 +94,9 @@
   const WAKE_LAYERS = [[6, 0.1], [4, 0.18], [2.4, 0.32], [1.5, 0.6], [1, 1]];
   const NL = WAKE_LAYERS.length;
   const VSTRIDE = 5;   // floats per WebGL wake vertex
-  const KOI_PTS = 7, KOI_TEX_W = 2 + KOI_PTS;   // particle shader: points along each koi; texels per koi
+  // particle shader, per koi: KOI_PTS points along the body, then the wake's bounds and WAKE_PTS samples of it
+  const MAX_RIPPLES = 8;   // drop waves at once (the particle shader takes them as a uniform array)
+  const KOI_PTS = 7, WAKE_PTS = 12, KOI_TEX_W = 2 + KOI_PTS + 1 + WAKE_PTS;
   const KSTRIDE = 8;   // floats per WebGL koi / trail vertex: x, y, 4 values for the shader, kind, hue
 
   // head outline: half-width (relative to the body's head width) at position s along the head
@@ -198,6 +202,7 @@
     // kind 0 glow:     vP = (across px, along px from the snout tip, half-width px, body length px)
     // kind 1 tail fin: vP.x = gradient position, vP.y = px inside the outline (anti-aliasing)
     // kind 2 side fin: vP.xy = position in the ellipse (unit circle), vP.z = opacity
+    // kind 5 drop wave: vP = (px from the drop point (x, y), radius of the leading ring px, age 0..1)
     // kind 4 food:     vP = (px from the pellet centre (x, y), core radius px, opacity)
     // kind 3 body:     vP = (px along the spine, forward of the head point positive; px across; half-width px)
     //   The 19 stacked highlight layers, the colour patches and the dorsal fin are all computed here, each
@@ -233,6 +238,16 @@
           vec3 col = mix(hsl(vHue, 1.0, 0.62), hsl(vHue - 25.0, 1.0, 0.70), t);
           float a = mix(0.6, 0.1, t) * vP.z * c;
           P = vec4(col * a, a);
+        } else if (vKind == 5) {
+          // drop wave: a leading ring and two fainter ones behind it, widening and fading as they spread.
+          // Added as light (alpha 0 = additive with this blend mode), so the wake under it isn't darkened.
+          float d = length(vP.xy), R = vP.z, t = vP.w, a = 0.0;
+          float gap = uLen * 0.3 * (1.0 + t), w = max(1.2, uLen * 0.03 * (1.0 + 2.0 * t)), fade = pow(1.0 - t, 1.5);
+          for (int i = 0; i < 3; i++) {
+            float r = R - float(i) * gap, x = (d - r) / w;
+            if (r > 0.0) a += fade * (i == 0 ? 1.0 : (i == 1 ? 0.55 : 0.3)) * exp(-x * x);
+          }
+          P = vec4(hsl(vHue, 0.35, 0.6) * min(a, 1.0) * 0.8, 0.0);
         } else if (vKind == 4) {
           float d = length(vP.xy), r = vP.z, g = 0.45 * exp(-0.25 * d * d / (r * r));   // soft glow, then the core
           P = over(vec4(hsl(vHue, 0.9, 0.5) * g, g), hsl(vHue + 10.0, 0.9, 0.78), clamp(r - d + 0.5, 0.0, 1.0)) * vP.w;
@@ -271,7 +286,10 @@
     const PUVS = `#version 300 es
       precision highp float; precision highp sampler2D;
       layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
-      uniform sampler2D uKoi; uniform int uNK; uniform float uDt, uTime, uUnit; uniform vec2 uRes;
+      uniform sampler2D uKoi; uniform int uNK; uniform float uDt, uTime, uUnit, uMix; uniform vec2 uRes;
+      uniform vec4 uRip[${MAX_RIPPLES}]; uniform int uNR;   // drop waves: centre, leading radius, strength
+      float hash(float n) { return fract(sin(n) * 43758.5453); }
+      float vnoise(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
       out vec4 oA; out vec4 oB;
       void main() {
         vec2 p = aA.xy, v = aA.zw, hv = aB.yz; float glow = aB.x, seed = aB.w, dt = uDt;
@@ -302,11 +320,44 @@
             hv = mix(hv, vec2(cos(hr), sin(hr)), min(1.0, g * dt * 8.0));
           }
         }
+        // the wake glows too: everything inside its spreading V (plus a soft margin) is lit, as bright as the
+        // wake still is there (fading with distance from the koi), somewhat fainter than the koi itself
+        for (int k = 0; k < uNK; k++) {
+          vec4 wb = texelFetch(uKoi, ivec2(${2 + KOI_PTS}, k), 0);     // wake bounds: centre, reach, sample count
+          int n = int(wb.w);
+          if (n < 2 || distance(p, wb.xy) > wb.z) continue;
+          float len = texelFetch(uKoi, ivec2(1, k), 0).z, M = len * 0.6, g = 0.0;
+          vec4 a = texelFetch(uKoi, ivec2(${3 + KOI_PTS}, k), 0);  // samples: path point, half-width of the V, brightness
+          for (int j = 1; j < ${WAKE_PTS}; j++) {
+            if (j >= n) break;
+            vec4 b = texelFetch(uKoi, ivec2(${3 + KOI_PTS} + j, k), 0);
+            vec2 ab = b.xy - a.xy; float h = clamp(dot(p - a.xy, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+            float d = distance(p, a.xy + ab * h);
+            g = max(g, mix(a.w, b.w, h) * clamp((mix(a.z, b.z, h) + M - d) / M, 0.0, 1.0));
+            a = b;
+          }
+          if (g > 0.0) {
+            glow = max(glow, g);
+            float hr = radians(texelFetch(uKoi, ivec2(0, k), 0).w);
+            hv = mix(hv, vec2(cos(hr), sin(hr)), min(1.0, g * dt * 4.0));
+          }
+        }
+        for (int i = 0; i < uNR; i++) {                         // a passing drop wave pushes outward and sparkles
+          vec4 r = uRip[i]; vec2 dc = p - r.xy; float d = length(dc), x = (d - r.z) / (uUnit * 0.02);
+          float band = exp(-x * x) * r.w;
+          if (band > 0.01) {
+            v += (dc / max(d, 1e-3) * uUnit * 0.06 * r.w - v) * min(1.0, band * dt * 8.0);
+            glow = max(glow, band * 0.6);
+            hv = mix(hv, vec2(cos(radians(195.0)), sin(radians(195.0))), min(1.0, band * dt * 4.0));
+          }
+        }
         v *= exp(-1.6 * dt); glow *= exp(-0.9 * dt);            // water drag; the light fades
         vec2 q = p / uUnit;
-        vec2 flow = vec2(sin(q.y * 3.1 + uTime * 0.07), cos(q.x * 2.7 - uTime * 0.05)) * 0.002
-                  + vec2(sin(uTime * 0.3 + seed * 40.0), cos(uTime * 0.23 + seed * 30.0)) * 0.001;
-        p += (v + flow * uUnit) * dt;
+        vec2 flow = vec2(sin(q.y * 3.1 + uTime * 0.07), cos(q.x * 2.7 - uTime * 0.05)) * 0.002 * uUnit;
+        // each particle also wanders on its own: a slow random walk whose direction turns smoothly. This is
+        // what spreads them back into the paths the koi cleared (uMix = speed, set by "Paths fill back in").
+        float ang = 12.566 * vnoise(seed * 997.0 + uTime * 0.25);
+        p += (v + flow + vec2(cos(ang), sin(ang)) * uMix) * dt;
         vec2 span = uRes + 16.0;                                // wrap around, just off screen
         p = mod(p + 8.0, span) - 8.0;
         oA = vec4(p, v); oB = vec4(glow, hv / max(length(hv), 1e-4), seed);
@@ -317,12 +368,12 @@
     const PRVS = `#version 300 es
       precision highp float;
       layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
-      uniform vec2 uRes; uniform float uSize, uTime, uBright; out vec3 vC; out float vR, vS;
+      uniform vec2 uRes; uniform float uSize, uTime, uBright, uPB; out vec3 vC; out float vR, vS;
       ${LIB}
       void main() {
         float g = min(aB.x, 1.0), seed = aB.w;
         float tw = 0.75 + 0.25 * sin(uTime * (0.5 + fract(seed * 7.0) * 0.6) + seed * 40.0);   // gentle twinkle
-        vC = hsl(degrees(atan(aB.z, aB.y)), 0.18 + 0.75 * g, 0.075 * tw + 0.45 * g) * uBright;
+        vC = hsl(degrees(atan(aB.z, aB.y)), 0.18 + 0.75 * g, 0.075 * tw + 0.45 * g) * uBright * uPB;
         vR = uSize * (1.0 + 0.5 * g); vS = 2.0 * vR + 3.0;
         gl_PointSize = vS;
         gl_Position = vec4(aA.x / uRes.x * 2.0 - 1.0, 1.0 - aA.y / uRes.y * 2.0, 0.0, 1.0);
@@ -380,8 +431,8 @@
       // particles: update + render programs, two state buffers (read one, write the other), koi texture
       const pu = compile(PUVS, PUFS, ['oA', 'oB']), pr = compile(PRVS, PRFS), U = (p, n) => gl.getUniformLocation(p, n);
       PT.pu = pu; PT.pr = pr;
-      PT.uu = { uKoi: U(pu, 'uKoi'), uNK: U(pu, 'uNK'), uDt: U(pu, 'uDt'), uTime: U(pu, 'uTime'), uUnit: U(pu, 'uUnit'), uRes: U(pu, 'uRes') };
-      PT.ur = { uRes: U(pr, 'uRes'), uSize: U(pr, 'uSize'), uTime: U(pr, 'uTime'), uBright: U(pr, 'uBright') };
+      PT.uu = { uKoi: U(pu, 'uKoi'), uNK: U(pu, 'uNK'), uDt: U(pu, 'uDt'), uTime: U(pu, 'uTime'), uUnit: U(pu, 'uUnit'), uMix: U(pu, 'uMix'), uRes: U(pu, 'uRes'), uRip: U(pu, 'uRip'), uNR: U(pu, 'uNR') };
+      PT.ur = { uRes: U(pr, 'uRes'), uSize: U(pr, 'uSize'), uTime: U(pr, 'uTime'), uBright: U(pr, 'uBright'), uPB: U(pr, 'uPB') };
       PT.buf = [gl.createBuffer(), gl.createBuffer()]; PT.vao = [];
       for (const b of PT.buf) {
         const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -419,7 +470,8 @@
       if (pp.dt > 0) {
         gl.useProgram(PT.pu);
         gl.uniform1i(PT.uu.uKoi, 0); gl.uniform1i(PT.uu.uNK, pp.nk); gl.uniform1f(PT.uu.uDt, pp.dt);
-        gl.uniform1f(PT.uu.uTime, pp.time); gl.uniform1f(PT.uu.uUnit, pp.unit); gl.uniform2f(PT.uu.uRes, cv.width, cv.height);
+        gl.uniform1f(PT.uu.uTime, pp.time); gl.uniform1f(PT.uu.uUnit, pp.unit); gl.uniform1f(PT.uu.uMix, pp.unit * 0.0002 * S.particleMix);
+        gl.uniform1i(PT.uu.uNR, pp.nr); if (pp.nr) gl.uniform4fv(PT.uu.uRip, pp.rip); gl.uniform2f(PT.uu.uRes, cv.width, cv.height);
         gl.enable(gl.RASTERIZER_DISCARD);
         gl.bindVertexArray(PT.vao[src]);
         gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, PT.tf);
@@ -432,7 +484,7 @@
       }
       gl.useProgram(PT.pr);
       gl.uniform2f(PT.ur.uRes, cv.width, cv.height); gl.uniform1f(PT.ur.uSize, pp.size);
-      gl.uniform1f(PT.ur.uTime, pp.time); gl.uniform1f(PT.ur.uBright, S.brightness / 100);
+      gl.uniform1f(PT.ur.uTime, pp.time); gl.uniform1f(PT.ur.uBright, S.brightness / 100); gl.uniform1f(PT.ur.uPB, S.particleBright / 100);
       gl.bindVertexArray(PT.vao[PT.cur]); gl.drawArrays(gl.POINTS, 0, PT.n);
       gl.bindVertexArray(null);
     }
@@ -1383,18 +1435,29 @@
     if (f.eaten >= 0) { const e = Math.min(1, f.eaten / EAT_T); s *= 1 - 0.7 * e; a *= 1 - e * e; }   // swallowed
     return a > 0.004 ? { s, a } : null;
   }
+  // drop wave where the food lands: rings spreading at constant speed (like real ripples), fading out
+  const ripples = [], RIPPLE_LIFE = 2.6;
+  const rippleR = r => unit * (0.01 + 0.1 * r.t);
+  function addRipple(x, y) {
+    ripples.push({ x, y, t: 0 });
+    while (ripples.length > MAX_RIPPLES) ripples.shift();
+  }
   window.addEventListener('mousedown', e => {
     if (e.button !== 0 || e.target.closest('#panel, #gear')) return;
     const dpr = window.devicePixelRatio || 1;
+    addRipple(e.clientX * dpr, e.clientY * dpr);
     dropFood(e.clientX * dpr, e.clientY * dpr);
   });
 
   function step(dt) {
     // the first animation frame's timestamp can be slightly before start() ran: never step back in time
     dt = Math.max(0, dt);
-    partDt += dt; partTime += dt;
+    // particle clock wraps hourly: float32 time on the GPU would get coarse (jerky motion) after weeks
+    partDt += dt; partTime = (partTime + dt) % 3600;
     mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
     updateFood(dt);
+    for (const r of ripples) r.t += dt;
+    while (ripples.length && ripples[0].t >= RIPPLE_LIFE) ripples.shift();
     for (const f of fishes) f.update(dt);
   }
   // CANVAS FALLBACK (no WebGL2, lost GPU context, or ?gl=0); looks the same as the WebGL wake.
@@ -1433,7 +1496,7 @@
   // KOI_PTS points (x, y, half-width, 0) from the snout tip to the tail fin tip. Built after buildGL, so it
   // uses this frame's pose (the body wave included).
   let partDt = 0, partTime = 0;
-  const partKoi = new Float32Array(MAX_FISH * KOI_TEX_W * 4);
+  const partKoi = new Float32Array(MAX_FISH * KOI_TEX_W * 4), partRip = new Float32Array(MAX_RIPPLES * 4);
   function particleFrame() {
     const dt = Math.min(partDt, 0.1); partDt = 0;
     if (!S.particles) return null;
@@ -1447,8 +1510,29 @@
       pt(0, p[0].x + dir[0].x * cap, p[0].y + dir[0].y * cap, w[0] * 0.4);
       [0, 3, 6, 10, N - 1].forEach((i, k) => pt(k + 1, p[i].x, p[i].y, w[i]));
       pt(6, p[N - 1].x - dir[N - 1].x * TL, p[N - 1].y - dir[N - 1].y * TL, TL * 0.35);
+      // wake: up to WAKE_PTS samples of the path, picked by emission number (stable from frame to frame),
+      // each with the spread of the outermost (bow) lines there and the wake's brightness there
+      const wo = o + (2 + KOI_PTS) * 4, wk = f.wake, T = TIERS[0], spd = tierSpeed(T);
+      const stride = Math.max(1, Math.ceil(wk.length / (WAKE_PTS - 1))), br = 0.9 * S.wakeBright / 55;
+      let m = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, rmax = 0;
+      for (let i = wk.length - 1; i >= 0 && m < WAKE_PTS; i--) {          // newest first
+        const e = wk[i]; if (e.id % stride !== 0 && i !== wk.length - 1) continue;
+        const ta = e.age - e.delays[0], fa = e.age / S.wakeLife;
+        const hw = ta > 0 ? e.widths[0] + e.v * spd * spreadAt(ta) : e.widths[0];
+        const I = br * Math.pow(Math.max(0, 1 - fa), 1.6) * Math.pow(clamp(ta / T.fadeIn, 0, 1), 1.5);
+        const q = wo + (1 + m++) * 4;
+        partKoi[q] = e.sx; partKoi[q + 1] = e.sy; partKoi[q + 2] = hw; partKoi[q + 3] = I;
+        x0 = Math.min(x0, e.sx); x1 = Math.max(x1, e.sx); y0 = Math.min(y0, e.sy); y1 = Math.max(y1, e.sy); rmax = Math.max(rmax, hw);
+      }
+      const reach = Math.hypot(x1 - x0, y1 - y0) / 2 + rmax + len * 0.6;
+      partKoi[wo] = (x0 + x1) / 2; partKoi[wo + 1] = (y0 + y1) / 2; partKoi[wo + 2] = reach; partKoi[wo + 3] = S.wakeBright > 0 ? m : 0;
     }
-    return { n: Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6), dt, time: partTime, unit,
+    let nr = 0;
+    for (const r of ripples) {
+      partRip[nr * 4] = r.x; partRip[nr * 4 + 1] = r.y; partRip[nr * 4 + 2] = rippleR(r);
+      partRip[nr * 4 + 3] = Math.pow(1 - r.t / RIPPLE_LIFE, 1.5); nr++;
+    }
+    return { n: Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6), dt, time: partTime, unit, nr, rip: partRip,
              size: Math.max(0.9, unit * 0.0006), koi: partKoi.subarray(0, nk * KOI_TEX_W * 4), nk };
   }
   let cvShown = true;   // the 2D canvas is only shown while the canvas fallback draws
@@ -1463,6 +1547,12 @@
         for (const f of fishes) f.trailGL(trail);
       }
       koiGeo.reset();
+      for (const r of ripples) {                  // drop waves first, then food: the koi swim over both
+        const R = rippleR(r), t = r.t / RIPPLE_LIFE, E = R + fishes[0].len * 0.2;
+        const i = koiGeo.vert(r.x - E, r.y - E, -E, -E, R, t, 5, 195);
+        koiGeo.vert(r.x + E, r.y - E, E, -E, R, t, 5, 195); koiGeo.vert(r.x - E, r.y + E, -E, E, R, t, 5, 195);
+        koiGeo.vert(r.x + E, r.y + E, E, E, R, t, 5, 195); koiGeo.quad(i, i + 1, i + 2, i + 3);
+      }
       for (const f of foods) {                    // food first: the koi swim over it
         const k = foodLook(f); if (!k) continue;
         const r = f.r * k.s, R = r * 4.5, i = koiGeo.vert(f.x - R, f.y - R, -R, -R, r, k.a, 4, f.hue);
@@ -1486,6 +1576,16 @@
       ctx.drawImage(trail, 0, 0, W, H);
       ctx.globalCompositeOperation = 'source-over';
     }
+    ctx.globalCompositeOperation = 'lighter';     // drop waves (like the WebGL shader, roughly)
+    for (const r of ripples) {
+      const R = rippleR(r), t = r.t / RIPPLE_LIFE, len = fishes[0].len, fade = Math.pow(1 - t, 1.5);
+      ctx.lineWidth = Math.max(1.2, len * 0.03 * (1 + 2 * t)) * 1.5;
+      [1, 0.55, 0.3].forEach((amp, i) => {
+        const rr = R - i * len * 0.3 * (1 + t); if (rr <= 0) return;
+        ctx.strokeStyle = hsl(195, 35, 60, 0.8 * amp * fade); ctx.beginPath(); ctx.arc(r.x, r.y, rr, 0, TAU); ctx.stroke();
+      });
+    }
+    ctx.globalCompositeOperation = 'source-over';
     for (const f of foods) {                      // food (same look as the WebGL shader, roughly)
       const k = foodLook(f); if (!k) continue;
       const r = f.r * k.s, g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r * 4.5);
@@ -1634,7 +1734,7 @@
   const warm = parseFloat(params.get('warmup') || '0');
   for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
   render();
-  window.__ck = { step, render, S, applySetting, fishes: () => fishes, foods, mouse, dropFood, gl: wakeGL };
+  window.__ck = { step, render, S, applySetting, fishes: () => fishes, foods, mouse, dropFood, addRipple, gl: wakeGL };
   setStats(true);
   start();
 })();
