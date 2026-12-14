@@ -1,2 +1,60 @@
 # oled-backgrounds
 Collection of custom OLED desktop backgrounds created using Claude
+
+Each wallpaper lives in its own folder (for example `rainbow-kois/`) as a Wallpaper Engine **web wallpaper**: an `index.html` page plus a `project.json` that describes it to Wallpaper Engine. All backgrounds are pure black (`#000`) with nothing static on screen, so they're safe for OLED displays.
+
+| Folder | Wallpaper |
+|---|---|
+| [rainbow-kois](rainbow-kois/) | **Chroma Koi**: colour-shifting koi seen from above, gliding through black water with glowing wakes and drifting particles. Click to drop food. |
+
+## Import a wallpaper into Wallpaper Engine
+
+### What you need
+- [Wallpaper Engine](https://store.steampowered.com/app/431960/Wallpaper_Engine/) (Windows, from Steam).
+- [Node.js](https://nodejs.org/) 22 or newer, to run the build script.
+- Google Chrome or Microsoft Edge (Edge comes with Windows). The script uses it to render a preview image; without it the wallpaper still works but shows no thumbnail.
+
+### Steps
+1. **Get the repo.** Clone it (`git clone <repo url>`) or download it as a ZIP and unpack it.
+2. **Open a terminal in the repo folder** (the folder with this README and `build-wallpaper.js`).
+3. **Build and install the wallpaper:**
+   ```
+   node build-wallpaper.js rainbow-kois --install
+   ```
+   This packs the wallpaper into `dist/rainbow-kois/` and copies it into Wallpaper Engine's own projects folder (`...\steamapps\common\wallpaper_engine\projects\myprojects\`). The script finds Wallpaper Engine through Steam, also on other drives. To build every wallpaper in the repo, leave out the folder name.
+4. **Open Wallpaper Engine.** The wallpaper now appears in the **Installed** tab, under its title (for example "Chroma Koi (OLED)"). If it isn't listed yet, close Wallpaper Engine completely (also from the system tray) and start it again.
+5. **Select it** and click **OK** to apply it.
+6. **Adjust it** in the properties panel on the right of the Installed tab (number of koi, size, colours, particles and more). Wallpaper Engine remembers your settings.
+7. **Allow mouse input**, for wallpapers that react to the mouse (Chroma Koi: koi dodge the cursor, and a click drops food). Wallpaper Engine only passes mouse moves and clicks to a wallpaper when mouse input is enabled in its settings.
+8. **Optional, recommended for a 24/7 wallpaper:** in Wallpaper Engine's settings, on the **Performance** tab, set what happens when another application is maximized or fullscreen to **Pause**. The wallpaper then uses no resources while it's covered.
+
+### Updating a wallpaper
+Pull or download the new version of the repo and run step 3 again. It replaces the installed copy; your settings in Wallpaper Engine are kept.
+
+### If something goes wrong
+- **"Wallpaper Engine not found"**: tell the script where it is: `node build-wallpaper.js rainbow-kois --install --we-dir "D:\SteamLibrary\steamapps\common\wallpaper_engine"`.
+- **No preview image**: the script found no Chrome or Edge. Set `CHROME_PATH` to a Chromium-based browser and run it again. The wallpaper itself works either way.
+- **Install by hand instead**: run `node build-wallpaper.js rainbow-kois` (without `--install`), then copy the folder `dist/rainbow-kois` into `<Steam library>\steamapps\common\wallpaper_engine\projects\myprojects\` and restart Wallpaper Engine.
+
+### Script options
+```
+node build-wallpaper.js [folder ...] [--install] [--we-dir <path>] [--out <path>] [--no-preview] [--refresh-preview]
+```
+| Option | Does |
+|---|---|
+| `folder` | Wallpaper folder(s) to build. Default: every folder in the repo that has an `index.html`. |
+| `--install` | Also copy the result into Wallpaper Engine's `projects/myprojects` folder. |
+| `--we-dir <path>` | Wallpaper Engine's install folder, if it isn't found automatically (or set `WALLPAPER_ENGINE_DIR`). |
+| `--out <path>` | Where to put the built wallpapers. Default: `dist/`. |
+| `--no-preview` | Don't render a preview image. |
+| `--refresh-preview` | Render a new preview image even if the folder has one. |
+
+The script leaves out development files (`*.md`, `genproj.js`, dotfiles). If a folder has a `genproj.js`, the script runs it first to regenerate `project.json` from the page's settings.
+
+## Adding a new wallpaper
+Make a new folder with:
+- `index.html`: the wallpaper page. Wallpaper Engine passes property changes to `window.wallpaperPropertyListener.applyUserProperties`.
+- `project.json`: with `"type": "web"`, `"file": "index.html"`, a `"title"` and `"preview": "preview.jpg"`, plus the user-adjustable properties under `general.properties`.
+- `preview.jpg` (optional): if it's missing, the build script renders one from the page.
+
+Then build it with `node build-wallpaper.js <folder>`.
