@@ -49,6 +49,8 @@
     { key: 'fishSize',   we: 'fishsize',   label: 'Koi size',             min: 5,  max: 80,  step: 1, def: 20, unit: '%' },
     { key: 'swimSpeed',  we: 'swimspeed',  label: 'Swim speed',           min: 20, max: 300, step: 1, def: 100, unit: '%' },
     { key: 'turning',    we: 'turning',    label: 'Turning / wandering',  min: 0,  max: 100, step: 1, def: 20, unit: '%' },
+    { key: 'spread',     we: 'spread',     label: 'Spread out evenly',    min: 0,  max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'roam',       we: 'roam',       label: 'Even out screen use',  type: 'bool', def: true },
     { key: 'undulation', we: 'undulation', label: 'Body swing',           min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { key: 'colorSpeed', we: 'colorspeed', label: 'Colour change speed',  min: 0,  max: 400, step: 1, def: 100, unit: '%' },
     { key: 'glow',       we: 'glowintensity', label: 'Body glow',         min: 0,  max: 200, step: 1, def: 100, unit: '%' },
@@ -69,6 +71,7 @@
     { g: 'Display' },
     { key: 'brightness', we: 'brightness', label: 'Overall brightness',   min: 20, max: 100, step: 1, def: 90, unit: '%' },
     { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',     min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
     { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
   ];
   /*END*/
@@ -97,11 +100,16 @@
   // particle shader, per koi: KOI_PTS points along the body, then the wake's bounds and WAKE_PTS samples of it
   const MAX_RIPPLES = 8;   // drop waves at once (the particle shader takes them as a uniform array)
   const KOI_PTS = 7, WAKE_PTS = 12, KOI_TEX_W = 2 + KOI_PTS + 1 + WAKE_PTS;
+  // The body's highlight layers fade out over the narrow peduncle, so the body ends in its plain base colour,
+  // which is exactly the tail fin's root colour: no visible seam where body and fin meet. Piecewise linear in
+  // the head-to-tail gradient position, identical in the canvas gradient stops and in the shader (KFS).
+  const TAIL_FADE = [[0.8, 1], [0.92, 0.35], [1, 0]];
+
   const KSTRIDE = 8;   // floats per WebGL koi / trail vertex: x, y, 4 values for the shader, kind, hue
 
   // head outline: half-width (relative to the body's head width) at position s along the head
   // (0 = widest point, 1 = snout tip), with small eye bulges. Width never shrinks towards the body (no neck).
-  const headRaw = s => Math.pow(Math.max(0, 1 - Math.pow(s, 1.85)), 0.52) * (1 + 0.045 * Math.exp(-Math.pow((s - 0.4) / 0.13, 2)));
+  const headRaw = s => Math.pow(Math.max(0, 1 - Math.pow(s, 1.85)), 0.52) * (1 + 0.075 * Math.exp(-Math.pow((s - 0.4) / 0.085, 2)));
   // the same as a table for the WebGL body shader, sampled at s = 1 - (i/64)^2: dense near the snout, where
   // the outline curves fastest, so linear interpolation between the entries stays exact to well below a pixel
   const HEAD_TABLE = (() => {
@@ -261,9 +269,11 @@
           vec3 K = t < 0.5 ? mix(K0, K1, t * 2.0) : mix(K1, K2, t * 2.0 - 1.0);
           float c = cov(hd ? headW(u) - vh : 1.0 - vb);
           P = vec4((0.46 - min(0.46, 0.54) * K) * c, c);
+          float tf = t < ${TAIL_FADE[0][0]} ? 1.0 : t < ${TAIL_FADE[1][0]} ? mix(1.0, ${TAIL_FADE[1][1]}, (t - ${TAIL_FADE[0][0]}) / ${(TAIL_FADE[1][0] - TAIL_FADE[0][0]).toFixed(4)})
+                  : mix(${TAIL_FADE[1][1]}, 0.0, clamp((t - ${TAIL_FADE[1][0]}) / ${(1 - TAIL_FADE[1][0]).toFixed(4)}, 0.0, 1.0));   // TAIL_FADE
           for (int k = 1; k <= 18; k++) {                 // nested, ever narrower and lighter layers
             float sc = 1.0 - float(k) * 0.05, cs = 0.7 + 0.3 * sc, l = 0.46 + float(k) * 0.023;
-            P = over(P, l - min(l, 1.0 - l) * K, 0.085 * cov(hd ? sc * headW(u / cs) - vh : sc - vb));
+            P = over(P, l - min(l, 1.0 - l) * K, 0.085 * tf * cov(hd ? sc * headW(u / cs) - vh : sc - vb));
           }
           float clip = cov(hd ? 0.95 * headW(u) - vh : 0.95 - vb);
           for (int j = 0; j < 3; j++) {                   // soft colour patches, clipped to the 0.95 outline
@@ -630,7 +640,7 @@
   // head outline from snout tip (k = K) to the widest point (k = 1): position along the head (s, 0..1) and
   // half-width relative to the body's head width (see headRaw). Constant, so computed once.
   const HEAD = (() => {
-    const K = 28, out = []; let prev = 0;
+    const K = 40, out = []; let prev = 0;   // dense enough for the small eye bulges
     for (let k = K; k >= 1; k--) {
       const s = Math.sin((k / K) * Math.PI / 2);         // denser samples near the snout -> round tip
       let w = headRaw(s);
@@ -810,8 +820,17 @@
       this.t = rand() * 1000;
       this.phase = rand() * TAU;
       this.angle = rand() * TAU;
-      this.x = W * (0.25 + 0.5 * rand());
-      this.y = H * (0.25 + 0.5 * rand());
+      // spawn spread over the whole screen: the best of several random spots (farthest from the koi already
+      // there; "best-candidate" sampling gives an even but natural-looking spread). Bunched spawns made every
+      // koi swim outward at first, pushed apart by the spacing.
+      const len = unit * 0.2 * S.fishSize / 100, e = Math.min(len * 1.5, Math.min(W, H) * 0.25);
+      let bd = -1;
+      for (let k = 0; k < 20; k++) {
+        const x = e + rand() * (W - 2 * e), y = e + rand() * (H - 2 * e);
+        let d = Infinity;
+        for (const o of fishes) d = Math.min(d, Math.hypot(o.x - x, o.y - y));
+        if (d > bd) { bd = d; this.x = x; this.y = y; }
+      }
       this.wake = []; this.emitN = 0;
       this.rebuild(true);
     }
@@ -889,16 +908,37 @@
 
       let turn = (Math.sin(t * 0.31) * 0.55 + Math.sin(t * 0.137 + 1.7) * 0.45 + Math.sin(t * 0.71 + 0.3) * 0.22) * 0.9 * turnK * wander;
       if (goal !== null) turn += wrapAngle(goal - this.angle) * goalK;
-      const m = this.len * 1.1;
+      else if (S.roam) {                                  // weak long-term goal: a quiet part of the screen
+        this.roamT = (this.roamT || 0) - dt;
+        if (!this.roam || this.roamT <= 0 || Math.hypot(this.roam.x - this.x, this.roam.y - this.y) < len * 1.2) pickRoam(this);
+        turn += wrapAngle(Math.atan2(this.roam.y - this.y, this.roam.x - this.x) - this.angle) * ROAM_K * turnK0(turnK);
+      }
+      const m = this.len * 0.9;   // border push starts this close to the edge (was 1.1: edges were under-used)
       let ax = 0, ay = 0;
       if (this.x < m) ax += (m - this.x) / m;
       if (this.x > W - m) ax -= (this.x - (W - m)) / m;
       if (this.y < m) ay += (m - this.y) / m;
       if (this.y > H - m) ay -= (this.y - (H - m)) / m;
+      // spacing: besides close avoidance, a gentle push away from koi within about the share of the screen each
+      // koi "owns", so they spread out more evenly than random (random positions look clumpy). Weak, so it only
+      // biases the wandering; off while fleeing, mostly off while chasing food.
+      const Rs = Math.sqrt(W * H / fishes.length) * 0.8, ks = (S.spread / 100) * 0.35 * wander;
       for (const o of fishes) {
         if (o === this) continue;
-        const dx = this.x - o.x, dy = this.y - o.y, d = Math.hypot(dx, dy), r = this.len * 0.9;
-        if (d < r && d > 0) { ax += dx / d * (r - d) / r * 0.8; ay += dy / d * (r - d) / r * 0.8; }
+        const dx = this.x - o.x, dy = this.y - o.y, d = Math.hypot(dx, dy);
+        if (!(d > 0)) continue;
+        // personal space: distance from this koi's head to the nearest point of the other koi's body (not just
+        // head to head, which missed koi swimming alongside, offset by part of a body)
+        const r = this.len * (goal === null ? 1.4 : 0.9);   // smaller while chasing food, so they can crowd round it
+        if (d < r + o.len) {
+          let bd = d, bx = dx, by = dy;
+          for (let i = 3; i < N; i += 3) {
+            const q = o.p[i], ex = this.x - q.x, ey = this.y - q.y, e = Math.hypot(ex, ey);
+            if (e < bd) { bd = e; bx = ex; by = ey; }
+          }
+          if (bd < r && bd > 0) { const k = (r - bd) / r * 0.8; ax += bx / bd * k; ay += by / bd * k; }
+        }
+        if (d < Rs && ks > 0) { const k = (Rs - d) / Rs, f = ks * k * k; ax += dx / d * f; ay += dy / d * f; }
       }
       // the cursor is avoided like another koi (a little wider), except while a startle is steering
       if (mouse.active && this.fleeT <= 0) {
@@ -1100,10 +1140,17 @@
     }
 
     // colour gradient along the body, head -> tail
-    along(c, l, a) {
+    // fade: fade the layer out over the peduncle (TAIL_FADE); extra stops carry the colour the gradient has there
+    along(c, l, a, fade = false) {
       const { dir, w, head, tail, hHead, hMid, hTail } = this.g;
       const g = c.createLinearGradient(head.x + dir[0].x * w[0], head.y + dir[0].y * w[0], tail.x, tail.y);
-      g.addColorStop(0, hsl(hHead, 100, l, a)); g.addColorStop(0.5, hsl(hMid, 100, l, a)); g.addColorStop(1, hsl(hTail, 100, l, a));
+      g.addColorStop(0, hsl(hHead, 100, l, a)); g.addColorStop(0.5, hsl(hMid, 100, l, a));
+      if (!fade) { g.addColorStop(1, hsl(hTail, 100, l, a)); return g; }
+      const A = hslRGB(hMid, 100, l), B = hslRGB(hTail, 100, l);
+      for (const [t, f] of TAIL_FADE) {
+        const u = (t - 0.5) / 0.5, C = A.map((v, i) => Math.round(v + (B[i] - v) * u));
+        g.addColorStop(t, `rgba(${C[0]},${C[1]},${C[2]},${a * f})`);
+      }
       return g;
     }
 
@@ -1111,7 +1158,7 @@
       this.pose();
       const { p, dir, nor, w, tail, hTail, hMid } = this.g;
       const bodyPath = (scale, capScale) => this.bodyPath(c, scale, capScale);
-      const along = (l, a) => this.along(c, l, a);
+      const along = (l, a, fade) => this.along(c, l, a, fade);
 
       // glow halo. shadowBlur measured cheapest (Chrome blurs large shadows at reduced resolution
       // internally); a hand-made low-res glow canvas cost ~5x more GPU time and more CPU.
@@ -1135,25 +1182,33 @@
           const a = aLast + curv * k * 0.8, pr = q[k - 1];
           q.push({ x: pr.x + Math.cos(a) * TL / 3, y: pr.y + Math.sin(a) * TL / 3, a });
         }
-        const hw = [w[j] * 0.95, TL * 0.17, TL * 0.31, TL * 0.44];
+        const hw = [w[j], TL * 0.17, TL * 0.31, TL * 0.44];   // root exactly as wide as the body's end
         const Lp = q.map((v, k) => ({ x: v.x - Math.sin(v.a) * hw[k], y: v.y + Math.cos(v.a) * hw[k] }));
         const Rp = q.map((v, k) => ({ x: v.x + Math.sin(v.a) * hw[k], y: v.y - Math.cos(v.a) * hw[k] }));
         const e = q[3], ex = Math.cos(e.a), ey = Math.sin(e.a);
         const tipL = { x: Lp[3].x + ex * TL * 0.1, y: Lp[3].y + ey * TL * 0.1 };
         const tipR = { x: Rp[3].x + ex * TL * 0.1, y: Rp[3].y + ey * TL * 0.1 };
         const notch = { x: q[2].x + Math.cos(q[2].a) * TL * 0.12, y: q[2].y + Math.sin(q[2].a) * TL * 0.12 };
+        // the fin's edge leaves the root parallel to the body's edge and only then flares out (a fillet, no
+        // corner that opens and closes as the tail swings)
+        const fx = q[0].x + Math.cos(aLast) * TL * 0.16, fy = q[0].y + Math.sin(aLast) * TL * 0.16, fw = hw[0] * 1.05;
+        const C0L = { x: fx - Math.sin(aLast) * fw, y: fy + Math.cos(aLast) * fw }, C0R = { x: fx + Math.sin(aLast) * fw, y: fy - Math.cos(aLast) * fw };
+        const m0L = { x: (C0L.x + Lp[1].x) / 2, y: (C0L.y + Lp[1].y) / 2 }, m0R = { x: (C0R.x + Rp[1].x) / 2, y: (C0R.y + Rp[1].y) / 2 };
+        for (const P of [Lp[0], Rp[0]]) { P.x -= Math.cos(aLast) * 1.5; P.y -= Math.sin(aLast) * 1.5; }   // root starts 1.5px under the body: no anti-aliasing line along the cut
         const g = c.createLinearGradient(q[0].x, q[0].y, e.x + ex * TL * 0.1, e.y + ey * TL * 0.1);
         g.addColorStop(0, hsl(hTail, 100, 46, 1));
         g.addColorStop(0.35, hsl(hTail, 100, 52, 0.75));
         g.addColorStop(1, hsl(hTail - 15, 100, 64, 0.28));
         c.beginPath();
         c.moveTo(Lp[0].x, Lp[0].y);
+        c.quadraticCurveTo(C0L.x, C0L.y, m0L.x, m0L.y);
         c.quadraticCurveTo(Lp[1].x, Lp[1].y, (Lp[1].x + Lp[2].x) / 2, (Lp[1].y + Lp[2].y) / 2);
         c.quadraticCurveTo(Lp[2].x, Lp[2].y, tipL.x, tipL.y);
         c.quadraticCurveTo((tipL.x + notch.x) / 2 + ex * TL * 0.06, (tipL.y + notch.y) / 2 + ey * TL * 0.06, notch.x, notch.y);
         c.quadraticCurveTo((tipR.x + notch.x) / 2 + ex * TL * 0.06, (tipR.y + notch.y) / 2 + ey * TL * 0.06, tipR.x, tipR.y);
         c.quadraticCurveTo(Rp[2].x, Rp[2].y, (Rp[1].x + Rp[2].x) / 2, (Rp[1].y + Rp[2].y) / 2);
-        c.quadraticCurveTo(Rp[1].x, Rp[1].y, Rp[0].x, Rp[0].y);
+        c.quadraticCurveTo(Rp[1].x, Rp[1].y, m0R.x, m0R.y);
+        c.quadraticCurveTo(C0R.x, C0R.y, Rp[0].x, Rp[0].y);
         c.closePath();
         c.fillStyle = g; c.fill();
       }
@@ -1179,7 +1234,7 @@
       bodyPath(1); c.fillStyle = along(46, 1); c.fill();
       for (let k = 1; k <= 18; k++) {
         const sc = 1 - k * 0.05;
-        bodyPath(sc, 0.7 + 0.3 * sc); c.fillStyle = along(46 + k * 2.3, 0.085); c.fill();
+        bodyPath(sc, 0.7 + 0.3 * sc); c.fillStyle = along(46 + k * 2.3, 0.085, true); c.fill();
       }
       // soft koi patches
       c.save(); bodyPath(0.95); c.clip();
@@ -1249,21 +1304,27 @@
           const a = aLast + curv * k * 0.8, pr = q[k - 1];
           q.push({ x: pr.x + Math.cos(a) * TL / 3, y: pr.y + Math.sin(a) * TL / 3, a });
         }
-        const hw = [w[j] * 0.95, TL * 0.17, TL * 0.31, TL * 0.44];
+        const hw = [w[j], TL * 0.17, TL * 0.31, TL * 0.44];   // root exactly as wide as the body's end
         const Lp = q.map((v, k) => ({ x: v.x - Math.sin(v.a) * hw[k], y: v.y + Math.cos(v.a) * hw[k] }));
         const Rp = q.map((v, k) => ({ x: v.x + Math.sin(v.a) * hw[k], y: v.y - Math.cos(v.a) * hw[k] }));
         const e = q[3], ex = Math.cos(e.a), ey = Math.sin(e.a);
         const tipL = { x: Lp[3].x + ex * TL * 0.1, y: Lp[3].y + ey * TL * 0.1 };
         const tipR = { x: Rp[3].x + ex * TL * 0.1, y: Rp[3].y + ey * TL * 0.1 };
         const notch = { x: q[2].x + Math.cos(q[2].a) * TL * 0.12, y: q[2].y + Math.sin(q[2].a) * TL * 0.12 };
+        // the fin's edge leaves the root parallel to the body's edge and only then flares out (a fillet, no
+        // corner that opens and closes as the tail swings)
+        const fx = q[0].x + Math.cos(aLast) * TL * 0.16, fy = q[0].y + Math.sin(aLast) * TL * 0.16, fw = hw[0] * 1.05;
+        const C0L = { x: fx - Math.sin(aLast) * fw, y: fy + Math.cos(aLast) * fw }, C0R = { x: fx + Math.sin(aLast) * fw, y: fy - Math.cos(aLast) * fw };
+        const m0L = { x: (C0L.x + Lp[1].x) / 2, y: (C0L.y + Lp[1].y) / 2 }, m0R = { x: (C0R.x + Rp[1].x) / 2, y: (C0R.y + Rp[1].y) / 2 };
+        for (const P of [Lp[0], Rp[0]]) { P.x -= Math.cos(aLast) * 1.5; P.y -= Math.sin(aLast) * 1.5; }   // root starts 1.5px under the body: no anti-aliasing line along the cut
         const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
         const cN = tip => ({ x: (tip.x + notch.x) / 2 + ex * TL * 0.06, y: (tip.y + notch.y) / 2 + ey * TL * 0.06 });
         const O = [Lp[0]];
         const qd = (a, c, b) => { for (let t = 0.25; t <= 1; t += 0.25) { const u = 1 - t;
           O.push({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y }); } };
         const m12L = mid(Lp[1], Lp[2]), m12R = mid(Rp[1], Rp[2]);
-        qd(Lp[0], Lp[1], m12L); qd(m12L, Lp[2], tipL); qd(tipL, cN(tipL), notch);
-        qd(notch, cN(tipR), tipR); qd(tipR, Rp[2], m12R); qd(m12R, Rp[1], Rp[0]);
+        qd(Lp[0], C0L, m0L); qd(m0L, Lp[1], m12L); qd(m12L, Lp[2], tipL); qd(tipL, cN(tipL), notch);
+        qd(notch, cN(tipR), tipR); qd(tipR, Rp[2], m12R); qd(m12R, Rp[1], m0R); qd(m0R, C0R, Rp[0]);
         const m = O.length, c = q[1], ht = mod360(hTail);
         const gx = e.x + ex * TL * 0.1 - q[0].x, gy = e.y + ey * TL * 0.1 - q[0].y, g2 = gx * gx + gy * gy || 1;
         const tAt = (x, y) => ((x - q[0].x) * gx + (y - q[0].y) * gy) / g2;   // position on the colour gradient
@@ -1275,11 +1336,19 @@
         });
         for (let k = 0; k < m; k++) {
           const A = O[k], B = O[(k + 1) % m], root = k === m - 1;   // the root edge lies under the body
+          if (root) {                                     // drawn opaque, so not pushed out: it must not poke
+            const v = P => G.vert(P.x, P.y, tAt(P.x, P.y), 100, 0, 0, 1, ht);   // out beside the body
+            G.tri(v(c), v(A), v(B)); continue;
+          }
           let nx = A.y - B.y, ny = B.x - A.x; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
           if (nx * (c.x - A.x) + ny * (c.y - A.y) < 0) { nx = -nx; ny = -ny; }
           const dist = (x, y) => root ? 100 : (x - A.x) * nx + (y - A.y) * ny;
           const v = P => G.vert(P.x, P.y, tAt(P.x, P.y), dist(P.x, P.y), 0, 0, 1, ht);
           G.tri(v(c), v(E[k]), v(E[(k + 1) % m]));
+          // the root triangle isn't pushed out, which leaves a thin wedge between it and the first and last
+          // side triangles: fill it, anti-aliased by this side edge
+          if (k === 0) G.tri(v(c), v(O[0]), v(E[0]));
+          if (k === m - 2) G.tri(v(c), v(E[m - 1]), v(O[m - 1]));
         }
       }
 
@@ -1449,6 +1518,50 @@
     dropFood(e.clientX * dpr, e.clientY * dpr);
   });
 
+  // ---- "Even out screen use": a coarse grid of where koi have been lately (fading over ROAM_TAU). Every
+  // 10-20 s (or on arrival) each koi picks a quiet cell within reach as a weak long-term goal, so over minutes
+  // the whole screen gets visited evenly (also spreads OLED wear). A few dozen numbers per frame. ----
+  const ROAM = { gx: 0, gy: 0, cw: 1, ch: 1, occ: null, W: 0, H: 0 }, ROAM_TAU = 90, ROAM_K = 0.35;
+  const turnK0 = k => 0.5 + k;                            // stronger turning setting = a little more eager
+  function updateRoam(dt) {
+    if (ROAM.W !== W || ROAM.H !== H) {                    // (re)build for this screen size
+      ROAM.gx = 8; ROAM.gy = Math.max(3, Math.round(8 * H / W)); ROAM.cw = W / ROAM.gx; ROAM.ch = H / ROAM.gy;
+      ROAM.occ = new Float32Array(ROAM.gx * ROAM.gy); ROAM.W = W; ROAM.H = H;
+      for (const f of fishes) f.roam = null;
+    }
+    const o = ROAM.occ, k = Math.exp(-dt / ROAM_TAU);
+    for (let i = 0; i < o.length; i++) o[i] *= k;
+    for (const f of fishes) {
+      const cx = clamp(Math.floor(f.x / ROAM.cw), 0, ROAM.gx - 1), cy = clamp(Math.floor(f.y / ROAM.ch), 0, ROAM.gy - 1);
+      o[cx + cy * ROAM.gx] += dt;
+    }
+  }
+  function pickRoam(f) {
+    const o = ROAM.occ, n = o.length, reach = Math.hypot(W, H) * 0.45;
+    let avg = 0; for (let i = 0; i < n; i++) avg += o[i]; avg = avg / n + 1e-6;
+    let best = 0, bs = Infinity;
+    for (let i = 0; i < n; i++) {
+      const x = (i % ROAM.gx + 0.5) * ROAM.cw, y = ((i / ROAM.gx | 0) + 0.5) * ROAM.ch, d = Math.hypot(x - f.x, y - f.y);
+      if (d > reach || d < f.len * 3) continue;
+      let sc = o[i] / avg + 0.6 * d / reach + 0.4 * rand();   // quiet, not too far, some randomness
+      for (const g of fishes) {                           // don't all head for the same quiet spot
+        if (g === f) continue;
+        if (g.roam && Math.abs(g.roam.x - x) < ROAM.cw && Math.abs(g.roam.y - y) < ROAM.ch) sc += 1;
+        if (Math.abs(g.x - x) < ROAM.cw && Math.abs(g.y - y) < ROAM.ch) sc += 0.5;
+      }
+      if (sc < bs) { bs = sc; best = i; }
+    }
+    // anywhere in the cell, up to near the screen edge (cell centres alone would leave the edges unvisited)
+    // in an outer cell, near the screen edge itself (else the paths between targets would cross the middle and
+    // leave the edges under-used)
+    const e = f.len * 0.5, ix = best % ROAM.gx, iy = best / ROAM.gx | 0, near = () => e + rand() * f.len * 2;
+    let x = (ix + rand()) * ROAM.cw, y = (iy + rand()) * ROAM.ch;
+    if (ix === 0) x = near(); else if (ix === ROAM.gx - 1) x = W - near();
+    if (iy === 0) y = near(); else if (iy === ROAM.gy - 1) y = H - near();
+    f.roam = { x, y };
+    f.roamT = 10 + 10 * rand();
+  }
+
   function step(dt) {
     // the first animation frame's timestamp can be slightly before start() ran: never step back in time
     dt = Math.max(0, dt);
@@ -1458,6 +1571,7 @@
     updateFood(dt);
     for (const r of ripples) r.t += dt;
     while (ripples.length && ripples[0].t >= RIPPLE_LIFE) ripples.shift();
+    if (S.roam) updateRoam(dt);
     for (const f of fishes) f.update(dt);
   }
   // CANVAS FALLBACK (no WebGL2, lost GPU context, or ?gl=0); looks the same as the WebGL wake.
@@ -1699,7 +1813,9 @@
     rafId = requestAnimationFrame(loop);
     const d = now - prevRaf; prevRaf = now;
     if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;   // running estimate of the screen refresh
-    const cap = fpsLimit > 0 ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    // Wallpaper Engine's global FPS setting caps us too, unless 'ownFps' is on (only this wallpaper then runs
+    // at its own limit, without raising the global one for every wallpaper)
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
     const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
     if (++tick < k) return;                                 // skipped refresh: nothing is drawn
     tick = 0;

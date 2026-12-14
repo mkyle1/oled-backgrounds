@@ -64,8 +64,25 @@
 				"precision": 0,
 				"value": 20
 			},
-			"undulation": {
+			"spread": {
 				"order": 5,
+				"text": "Spread out evenly (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"roam": {
+				"order": 6,
+				"text": "Even out screen use",
+				"type": "bool",
+				"value": true
+			},
+			"undulation": {
+				"order": 7,
 				"text": "Body swing (%)",
 				"type": "slider",
 				"min": 0,
@@ -76,7 +93,7 @@
 				"value": 100
 			},
 			"colorspeed": {
-				"order": 6,
+				"order": 8,
 				"text": "Colour change speed (%)",
 				"type": "slider",
 				"min": 0,
@@ -87,7 +104,7 @@
 				"value": 100
 			},
 			"glowintensity": {
-				"order": 7,
+				"order": 9,
 				"text": "Body glow (%)",
 				"type": "slider",
 				"min": 0,
@@ -98,7 +115,7 @@
 				"value": 100
 			},
 			"wakebright": {
-				"order": 8,
+				"order": 10,
 				"text": "Wake brightness (%)",
 				"type": "slider",
 				"min": 0,
@@ -109,7 +126,7 @@
 				"value": 55
 			},
 			"wakeangle": {
-				"order": 9,
+				"order": 11,
 				"text": "Wake spread angle (°)",
 				"type": "slider",
 				"min": 2,
@@ -120,7 +137,7 @@
 				"value": 10
 			},
 			"wakelife": {
-				"order": 10,
+				"order": 12,
 				"text": "Wake length (s)",
 				"type": "slider",
 				"min": 2,
@@ -131,7 +148,7 @@
 				"value": 12
 			},
 			"wakelines": {
-				"order": 11,
+				"order": 13,
 				"text": "Wave lines per side",
 				"type": "slider",
 				"min": 1,
@@ -142,7 +159,7 @@
 				"value": 3
 			},
 			"wakesep": {
-				"order": 12,
+				"order": 14,
 				"text": "Wave lines drift apart (%)",
 				"type": "slider",
 				"min": 0,
@@ -153,7 +170,7 @@
 				"value": 100
 			},
 			"wakewidth": {
-				"order": 13,
+				"order": 15,
 				"text": "Wave line width (%)",
 				"type": "slider",
 				"min": 30,
@@ -164,7 +181,7 @@
 				"value": 100
 			},
 			"wakecolor": {
-				"order": 14,
+				"order": 16,
 				"text": "Wake colour (%)",
 				"type": "slider",
 				"min": 0,
@@ -175,7 +192,7 @@
 				"value": 100
 			},
 			"wake": {
-				"order": 15,
+				"order": 17,
 				"text": "Soft colour trail (%)",
 				"type": "slider",
 				"min": 0,
@@ -186,13 +203,13 @@
 				"value": 50
 			},
 			"particles": {
-				"order": 16,
+				"order": 18,
 				"text": "Floating particles",
 				"type": "bool",
 				"value": true
 			},
 			"particledensity": {
-				"order": 17,
+				"order": 19,
 				"text": "Particle density (%)",
 				"type": "slider",
 				"min": 5,
@@ -203,7 +220,7 @@
 				"value": 30
 			},
 			"particlebright": {
-				"order": 18,
+				"order": 20,
 				"text": "Particle brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -214,7 +231,7 @@
 				"value": 150
 			},
 			"particlemix": {
-				"order": 19,
+				"order": 21,
 				"text": "Paths fill back in (%)",
 				"type": "slider",
 				"min": 0,
@@ -225,7 +242,7 @@
 				"value": 12.5
 			},
 			"brightness": {
-				"order": 20,
+				"order": 22,
 				"text": "Overall brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -236,7 +253,7 @@
 				"value": 90
 			},
 			"fpscap": {
-				"order": 21,
+				"order": 23,
 				"text": "Frame rate limit (fps)",
 				"type": "slider",
 				"min": 15,
@@ -246,8 +263,14 @@
 				"precision": 0,
 				"value": 60
 			},
+			"ownfps": {
+				"order": 24,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
 			"showpanel": {
-				"order": 22,
+				"order": 25,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false
