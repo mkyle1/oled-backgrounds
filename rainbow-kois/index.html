@@ -45,22 +45,25 @@
   /*DEFS*/
   const DEFS = [
     { g: 'Koi' },
-    { key: 'fishCount',  we: 'fishcount',  label: 'Number of koi',        min: 1,  max: 12,  step: 1, def: 1 },
-    { key: 'fishSize',   we: 'fishsize',   label: 'Koi size',             min: 40, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'fishCount',  we: 'fishcount',  label: 'Number of koi',        min: 1,  max: 60,  step: 1, def: 12 },
+    { key: 'fishSize',   we: 'fishsize',   label: 'Koi size',             min: 5,  max: 80,  step: 1, def: 20, unit: '%' },
     { key: 'swimSpeed',  we: 'swimspeed',  label: 'Swim speed',           min: 20, max: 300, step: 1, def: 100, unit: '%' },
-    { key: 'turning',    we: 'turning',    label: 'Turning / wandering',  min: 20, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'turning',    we: 'turning',    label: 'Turning / wandering',  min: 0,  max: 100, step: 1, def: 20, unit: '%' },
     { key: 'undulation', we: 'undulation', label: 'Body swing',           min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { key: 'colorSpeed', we: 'colorspeed', label: 'Colour change speed',  min: 0,  max: 400, step: 1, def: 100, unit: '%' },
     { key: 'glow',       we: 'glowintensity', label: 'Body glow',         min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { g: 'Wake' },
     { key: 'wakeBright', we: 'wakebright', label: 'Wake brightness',     min: 0,  max: 100, step: 1, def: 55, unit: '%' },
-    { key: 'wakeAngle',  we: 'wakeangle',  label: 'Wake spread angle',   min: 5,  max: 45,  step: 1, def: 28, unit: '°' },
-    { key: 'wakeLife',   we: 'wakelife',   label: 'Wake length',         min: 1,  max: 15,  step: 0.5, def: 8, unit: ' s' },
+    { key: 'wakeAngle',  we: 'wakeangle',  label: 'Wake spread angle',   min: 2,  max: 30,  step: 1, def: 10, unit: '°' },
+    { key: 'wakeLife',   we: 'wakelife',   label: 'Wake length',         min: 2,  max: 30,  step: 0.5, def: 12, unit: ' s' },
     { key: 'wakeLines',  we: 'wakelines',  label: 'Wave lines per side', min: 1,  max: 3,   step: 1, def: 3 },
     { key: 'wakeSep',    we: 'wakesep',    label: 'Wave lines drift apart', min: 0, max: 250, step: 1, def: 100, unit: '%' },
     { key: 'wakeWidth',  we: 'wakewidth',  label: 'Wave line width',     min: 30, max: 300, step: 1, def: 100, unit: '%' },
-    { key: 'wakeColor',  we: 'wakecolor',  label: 'Wake colour',         min: 0,  max: 100, step: 1, def: 35, unit: '%' },
-    { key: 'wake',       we: 'wake',       label: 'Soft colour trail',     min: 0,  max: 100, step: 1, def: 0, unit: '%' },
+    { key: 'wakeColor',  we: 'wakecolor',  label: 'Wake colour',         min: 0,  max: 100, step: 1, def: 100, unit: '%' },
+    { key: 'wake',       we: 'wake',       label: 'Soft colour trail',     min: 0,  max: 100, step: 1, def: 50, unit: '%' },
+    { g: 'Particles' },
+    { key: 'particles',  we: 'particles',  label: 'Floating particles',   type: 'bool', def: true },
+    { key: 'particleDensity', we: 'particledensity', label: 'Particle density', min: 5, max: 100, step: 1, def: 30, unit: '%' },
     { g: 'Display' },
     { key: 'brightness', we: 'brightness', label: 'Overall brightness',   min: 20, max: 100, step: 1, def: 90, unit: '%' },
     { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',     min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
@@ -89,6 +92,40 @@
   const WAKE_LAYERS = [[6, 0.1], [4, 0.18], [2.4, 0.32], [1.5, 0.6], [1, 1]];
   const NL = WAKE_LAYERS.length;
   const VSTRIDE = 5;   // floats per WebGL wake vertex
+  const KOI_PTS = 7, KOI_TEX_W = 2 + KOI_PTS;   // particle shader: points along each koi; texels per koi
+  const KSTRIDE = 8;   // floats per WebGL koi / trail vertex: x, y, 4 values for the shader, kind, hue
+
+  // head outline: half-width (relative to the body's head width) at position s along the head
+  // (0 = widest point, 1 = snout tip), with small eye bulges. Width never shrinks towards the body (no neck).
+  const headRaw = s => Math.pow(Math.max(0, 1 - Math.pow(s, 1.85)), 0.52) * (1 + 0.045 * Math.exp(-Math.pow((s - 0.4) / 0.13, 2)));
+  // the same as a table for the WebGL body shader, sampled at s = 1 - (i/64)^2: dense near the snout, where
+  // the outline curves fastest, so linear interpolation between the entries stays exact to well below a pixel
+  const HEAD_TABLE = (() => {
+    const t = new Float32Array(65); let m = 0;
+    for (let i = 0; i <= 64; i++) { m = Math.max(m, headRaw(1 - (i / 64) * (i / 64))); t[i] = m; }
+    return t;
+  })();
+  const headW = s => {   // JS lookup of the same table
+    const z = Math.sqrt(Math.min(1, Math.max(0, 1 - s))) * 64, i = Math.min(63, z | 0);
+    return HEAD_TABLE[i] + (HEAD_TABLE[i + 1] - HEAD_TABLE[i]) * (z - i);
+  };
+
+  // vertex + index buffer that the koi build their WebGL geometry into (reused every frame)
+  class Geo {
+    constructor() { this.v = new Float32Array(1 << 15); this.i = new Uint32Array(1 << 14); this.n = this.ni = 0; this.uni = null; }
+    reset() { this.n = this.ni = 0; }
+    vert(x, y, a, b, c, d, kind, hue) {
+      if ((this.n + 1) * KSTRIDE > this.v.length) { const t = new Float32Array(this.v.length * 2); t.set(this.v); this.v = t; }
+      const o = this.n * KSTRIDE, v = this.v;
+      v[o] = x; v[o + 1] = y; v[o + 2] = a; v[o + 3] = b; v[o + 4] = c; v[o + 5] = d; v[o + 6] = kind; v[o + 7] = hue;
+      return this.n++;
+    }
+    tri(a, b, c) {
+      if (this.ni + 3 > this.i.length) { const t = new Uint32Array(this.i.length * 2); t.set(this.i); this.i = t; }
+      this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c;
+    }
+    quad(a, b, c, d) { this.tri(a, b, c); this.tri(b, d, c); }   // a-b: one cross-section, c-d: the next
+  }
 
   // ---------------- WebGL2 wake renderer ----------------
   // All wake lines of all koi are drawn in ONE draw call: each line is a triangle strip (strips joined by
@@ -130,29 +167,202 @@
         }
         o = vec4(c * uBright, 1.0);
       }`;
-    // soft colour trail: the blurred low-res 2D trail canvas, stretched over the screen
-    const TVS = `#version 300 es
-      const vec2 P[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
-      out vec2 vUV;
-      void main() { vec2 p = P[gl_VertexID]; vUV = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }`;
+    // shared GLSL: HSL like hslRGB() (kv(h) = the hue part, so hsl = l - s * min(l, 1 - l) * kv(h)) and erf()
+    const LIB = `
+      vec3 kv(float h) { vec3 k = mod(vec3(0.0, 8.0, 4.0) + h / 30.0, 12.0); return clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0); }
+      vec3 hsl(float h, float s, float l) { return l - s * min(l, 1.0 - l) * kv(h); }
+      float erf_(float x) {                               // |error| < 2e-3, plenty for 8-bit output
+        float x2 = x * x, t = 1.0 - exp(-x2 * (1.2732395 + 0.147 * x2) / (1.0 + 0.147 * x2));
+        return sign(x) * sqrt(max(t, 0.0));
+      }
+      // a band of half-width w blurred with a Gaussian (k = 1 / (sigma * sqrt 2)), at distance d from its centre
+      float band(float d, float w, float k) { return 0.5 * (erf_((w - d) * k) + erf_((w + d) * k)); }`;
+    const PVS = `#version 300 es
+      layout(location = 0) in vec2 aPos; layout(location = 1) in vec4 aP; layout(location = 2) in float aKind;
+      layout(location = 3) in float aHue;
+      uniform vec2 uRes; out vec4 vP; flat out int vKind; flat out float vHue;
+      void main() {
+        vP = aP; vKind = int(aKind + 0.5); vHue = aHue;
+        gl_Position = vec4(aPos.x / uRes.x * 2.0 - 1.0, 1.0 - aPos.y / uRes.y * 2.0, 0.0, 1.0);
+      }`;
+    // soft colour trail: a line of half-width vP.y blurred by uSig, at vP.x px from its centre (MAX blend);
+    // vP.z: lightness (%), vP.w: hue
     const TFS = `#version 300 es
-      precision mediump float; in vec2 vUV; uniform sampler2D uTex; out vec4 o;
-      void main() { o = vec4(texture(uTex, vUV).rgb, 1.0); }`;
+      precision highp float; in vec4 vP; flat in int vKind; flat in float vHue; out vec4 o;
+      uniform float uBright, uSig; ${LIB}
+      void main() {
+        float v = band(vP.x, vP.y, 1.0 / (uSig * 1.41421356));
+        o = vec4(hsl(vP.w, 0.7, vP.z / 100.0) * v * uBright, 1.0);
+      }`;
+    // koi, drawn back to front with premultiplied source-over. Per koi: glow, tail fin, side fins, body.
+    // kind 0 glow:     vP = (across px, along px from the snout tip, half-width px, body length px)
+    // kind 1 tail fin: vP.x = gradient position, vP.y = px inside the outline (anti-aliasing)
+    // kind 2 side fin: vP.xy = position in the ellipse (unit circle), vP.z = opacity
+    // kind 4 food:     vP = (px from the pellet centre (x, y), core radius px, opacity)
+    // kind 3 body:     vP = (px along the spine, forward of the head point positive; px across; half-width px)
+    //   The 19 stacked highlight layers, the colour patches and the dorsal fin are all computed here, each
+    //   with 1px analytic anti-aliasing; the head outline comes from the uHW table (HEAD's shape).
+    const KFS = `#version 300 es
+      precision highp float; in vec4 vP; flat in int vKind; flat in float vHue; out vec4 o;
+      uniform float uBright, uSig, uGlowA, uW0, uCap, uLen;
+      uniform float uHW[65];      // head half-width (x uW0) at s = 1 - (i/64)^2, s = 0 widest point, 1 snout
+      uniform vec4 uPatch[3];     // along, across, radius, hue offset
+      uniform vec4 uDor;          // dorsal fin: along start, along end, half-widths of the two strokes
+      ${LIB}
+      float headW(float s) {
+        if (s > 1.0) return (1.0 - s) * uCap / uW0;      // beyond the snout: keeps falling, so no seam on the axis
+        float z = sqrt(clamp(1.0 - s, 0.0, 1.0)) * 64.0; int i = int(min(z, 63.0));
+        return mix(uHW[i], uHW[i + 1], z - float(i));
+      }
+      float cov(float e) { return clamp(e / max(fwidth(e), 1e-5) + 0.5, 0.0, 1.0); }
+      vec4 over(vec4 P, vec3 c, float a) { return P * (1.0 - a) + vec4(c * a, a); }
+      void main() {
+        vec4 P;
+        if (vKind == 0) {
+          float k = 1.0 / (uSig * 1.41421356);
+          float a = uGlowA * band(vP.x, vP.z, k) * 0.5 * (erf_(vP.y * k) - erf_((vP.y - vP.w) * k));
+          P = vec4(hsl(vHue, 1.0, 0.55) * a, a);
+        } else if (vKind == 1) {
+          float t = clamp(vP.x, 0.0, 1.0), c = clamp(vP.y + 0.5, 0.0, 1.0);
+          vec4 s0 = vec4(hsl(vHue, 1.0, 0.46), 1.0), s1 = vec4(hsl(vHue, 1.0, 0.52), 0.75), s2 = vec4(hsl(vHue - 15.0, 1.0, 0.64), 0.28);
+          vec4 s = t < 0.35 ? mix(s0, s1, t / 0.35) : mix(s1, s2, (t - 0.35) / 0.65);
+          P = vec4(s.rgb * s.a * c, s.a * c);
+        } else if (vKind == 2) {
+          float r = length(vP.xy), c = clamp((1.0 - r) / max(fwidth(r), 1e-5) + 0.5, 0.0, 1.0);
+          float t = clamp(vP.x * 0.5 + 0.5, 0.0, 1.0);
+          vec3 col = mix(hsl(vHue, 1.0, 0.62), hsl(vHue - 25.0, 1.0, 0.70), t);
+          float a = mix(0.6, 0.1, t) * vP.z * c;
+          P = vec4(col * a, a);
+        } else if (vKind == 4) {
+          float d = length(vP.xy), r = vP.z, g = 0.45 * exp(-0.25 * d * d / (r * r));   // soft glow, then the core
+          P = over(vec4(hsl(vHue, 0.9, 0.5) * g, g), hsl(vHue + 10.0, 0.9, 0.78), clamp(r - d + 0.5, 0.0, 1.0)) * vP.w;
+        } else {
+          float a = vP.x, d = abs(vP.y), w = max(vP.z, 1e-3);
+          bool hd = a > 0.0;
+          float u = a / uCap, vh = d / uW0, vb = d / w;
+          // colour gradient head -> tail (hue, hue - 36, hue - 67.5); interpolating kv() keeps it exact
+          float t = clamp((uW0 - a) / (uW0 + uLen), 0.0, 1.0);
+          vec3 K0 = kv(vHue), K1 = kv(vHue - 36.0), K2 = kv(vHue - 67.5);
+          vec3 K = t < 0.5 ? mix(K0, K1, t * 2.0) : mix(K1, K2, t * 2.0 - 1.0);
+          float c = cov(hd ? headW(u) - vh : 1.0 - vb);
+          P = vec4((0.46 - min(0.46, 0.54) * K) * c, c);
+          for (int k = 1; k <= 18; k++) {                 // nested, ever narrower and lighter layers
+            float sc = 1.0 - float(k) * 0.05, cs = 0.7 + 0.3 * sc, l = 0.46 + float(k) * 0.023;
+            P = over(P, l - min(l, 1.0 - l) * K, 0.085 * cov(hd ? sc * headW(u / cs) - vh : sc - vb));
+          }
+          float clip = cov(hd ? 0.95 * headW(u) - vh : 0.95 - vb);
+          for (int j = 0; j < 3; j++) {                   // soft colour patches, clipped to the 0.95 outline
+            vec4 q = uPatch[j];
+            P = over(P, hsl(vHue + q.w, 1.0, 0.6), 0.5 * clamp(1.0 - length(vec2(a - q.x, vP.y - q.y)) / q.z, 0.0, 1.0) * clip);
+          }
+          float da = max(0.0, max(a - uDor.x, uDor.y - a)), dist = length(vec2(da, vP.y));   // dorsal fin
+          P = over(P, hsl(vHue - 6.0, 1.0, 0.8), 0.18 * clamp(uDor.z - dist + 0.5, 0.0, 1.0));
+          P = over(P, hsl(vHue - 6.0, 1.0, 0.92), 0.3 * clamp(uDor.w - dist + 0.5, 0.0, 1.0));
+        }
+        o = vec4(P.rgb * uBright, P.a);
+      }`;
 
-    const compile = (vs, fs) => {
+    // ---- floating particles, simulated entirely on the GPU (transform feedback) ----
+    // State per particle: A = (x, y, vx, vy) px and px/s; B = (glow, hue as cos/sin, seed).
+    // Each frame the update shader moves every particle: a slow, coherent water flow plus a little
+    // individual wander; koi near it push it out of their way (and drag it along a bit); water drag lets it
+    // settle again. Being pushed makes it light up briefly in the colour of the koi that passed.
+    // Koi come in as a small float texture (KOI_TEX_W texels per koi, one row each, see particleKoi).
+    const PUVS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform sampler2D uKoi; uniform int uNK; uniform float uDt, uTime, uUnit; uniform vec2 uRes;
+      out vec4 oA; out vec4 oB;
+      void main() {
+        vec2 p = aA.xy, v = aA.zw, hv = aB.yz; float glow = aB.x, seed = aB.w, dt = uDt;
+        for (int k = 0; k < uNK; k++) {
+          vec4 t0 = texelFetch(uKoi, ivec2(0, k), 0);           // centre, reach, hue
+          if (distance(p, t0.xy) > t0.z) continue;
+          vec4 t1 = texelFetch(uKoi, ivec2(1, k), 0);           // velocity, length
+          float len = t1.z, R = len * 0.3, RG = len * 0.75, spd = length(t1.xy);
+          // nearest point of the body: a chain of capsules from the snout to the tail fin tip
+          float best = 1e9; vec2 bn = vec2(0.0);
+          vec4 a = texelFetch(uKoi, ivec2(2, k), 0);
+          for (int j = 1; j < ${KOI_PTS}; j++) {
+            vec4 b = texelFetch(uKoi, ivec2(2 + j, k), 0);
+            vec2 ab = b.xy - a.xy; float h = clamp(dot(p - a.xy, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+            vec2 dq = p - (a.xy + ab * h); float d = length(dq), e = d - mix(a.z, b.z, h);
+            if (e < best) { best = e; bn = d > 1e-3 ? dq / d : vec2(-t1.y, t1.x) / max(spd, 1e-3); }
+            a = b;
+          }
+          if (best < R) {                                       // in the way: pushed aside, dragged along
+            float f = 1.0 - max(best, 0.0) / R; f *= f;
+            vec2 target = bn * max(spd * 1.4, len * 0.6) + t1.xy * 0.35;
+            v += (target - v) * min(1.0, f * dt * 10.0);
+          }
+          if (best < RG) {                                      // a passing koi lights it up in its colour
+            float g = 1.0 - max(best, 0.0) / RG;
+            glow = max(glow, g * clamp(0.7 + spd / len, 0.9, 1.4));
+            float hr = radians(t0.w);
+            hv = mix(hv, vec2(cos(hr), sin(hr)), min(1.0, g * dt * 8.0));
+          }
+        }
+        v *= exp(-1.6 * dt); glow *= exp(-0.9 * dt);            // water drag; the light fades
+        vec2 q = p / uUnit;
+        vec2 flow = vec2(sin(q.y * 3.1 + uTime * 0.07), cos(q.x * 2.7 - uTime * 0.05)) * 0.002
+                  + vec2(sin(uTime * 0.3 + seed * 40.0), cos(uTime * 0.23 + seed * 30.0)) * 0.001;
+        p += (v + flow * uUnit) * dt;
+        vec2 span = uRes + 16.0;                                // wrap around, just off screen
+        p = mod(p + 8.0, span) - 8.0;
+        oA = vec4(p, v); oB = vec4(glow, hv / max(length(hv), 1e-4), seed);
+      }`;
+    const PUFS = `#version 300 es
+      precision mediump float; out vec4 o; void main() { o = vec4(0.0); }`;
+    // drawn as soft round points: dim and faintly tinted at rest, brighter and more colourful when lit
+    const PRVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform vec2 uRes; uniform float uSize, uTime, uBright; out vec3 vC; out float vR, vS;
+      ${LIB}
+      void main() {
+        float g = min(aB.x, 1.0), seed = aB.w;
+        float tw = 0.75 + 0.25 * sin(uTime * (0.5 + fract(seed * 7.0) * 0.6) + seed * 40.0);   // gentle twinkle
+        vC = hsl(degrees(atan(aB.z, aB.y)), 0.18 + 0.75 * g, 0.075 * tw + 0.45 * g) * uBright;
+        vR = uSize * (1.0 + 0.5 * g); vS = 2.0 * vR + 3.0;
+        gl_PointSize = vS;
+        gl_Position = vec4(aA.x / uRes.x * 2.0 - 1.0, 1.0 - aA.y / uRes.y * 2.0, 0.0, 1.0);
+      }`;
+    const PRFS = `#version 300 es
+      precision highp float; in vec3 vC; in float vR, vS; out vec4 o;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * vS;
+        o = vec4(vC * max(clamp(vR - d + 0.5, 0.0, 1.0), 0.4 * exp(-0.5 * d * d / (vR * vR))), 1.0);
+      }`;
+
+    const compile = (vs, fs, tfVaryings) => {
       const p = gl.createProgram();
       for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
         const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
         if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
         gl.attachShader(p, s);
       }
+      if (tfVaryings) gl.transformFeedbackVaryings(p, tfVaryings, gl.INTERLEAVED_ATTRIBS);
       gl.linkProgram(p);
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
       return p;
     };
-    let prog, tprog, vao, buf, tex, uRes, uSat, uBright, ok = false;
+    let prog, uRes, uSat, uBright, vao, buf, ok = false;
+    const P = {};   // trail (t) and koi (k): program, uniform locations, vertex array, buffers
+    // the koi and trail programs share one vertex layout: x, y, vP (4 floats), kind, hue
+    function pathVAO() {
+      const v = gl.createVertexArray(); gl.bindVertexArray(v);
+      const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      const st = KSTRIDE * 4;
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, st, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, st, 8);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, st, 24);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, st, 28);
+      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bindVertexArray(null);
+      return { v, b, ib };
+    }
     function setup() {                                    // (re)creates every GPU resource
-      prog = compile(VS, FS); tprog = compile(TVS, TFS);
+      prog = compile(VS, FS);
       uRes = gl.getUniformLocation(prog, 'uRes'); uSat = gl.getUniformLocation(prog, 'uSat');
       uBright = gl.getUniformLocation(prog, 'uBright');
       vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -160,10 +370,71 @@
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, VSTRIDE * 4, 0);
       for (let i = 1; i <= 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 1, gl.FLOAT, false, VSTRIDE * 4, 4 + i * 4); }
       gl.bindVertexArray(null);
-      tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      for (const [key, fs] of [["t", TFS], ["k", KFS]]) {
+        const p = compile(PVS, fs), u = {};
+        for (const n of ['uRes', 'uBright', 'uSig', 'uGlowA', 'uW0', 'uCap', 'uLen', 'uHW', 'uPatch', 'uDor'])
+          u[n] = gl.getUniformLocation(p, n);
+        P[key] = { p, u, ...pathVAO() };
+      }
+      gl.useProgram(P.k.p); gl.uniform1fv(P.k.u.uHW, HEAD_TABLE);
+      // particles: update + render programs, two state buffers (read one, write the other), koi texture
+      const pu = compile(PUVS, PUFS, ['oA', 'oB']), pr = compile(PRVS, PRFS), U = (p, n) => gl.getUniformLocation(p, n);
+      PT.pu = pu; PT.pr = pr;
+      PT.uu = { uKoi: U(pu, 'uKoi'), uNK: U(pu, 'uNK'), uDt: U(pu, 'uDt'), uTime: U(pu, 'uTime'), uUnit: U(pu, 'uUnit'), uRes: U(pu, 'uRes') };
+      PT.ur = { uRes: U(pr, 'uRes'), uSize: U(pr, 'uSize'), uTime: U(pr, 'uTime'), uBright: U(pr, 'uBright') };
+      PT.buf = [gl.createBuffer(), gl.createBuffer()]; PT.vao = [];
+      for (const b of PT.buf) {
+        const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+        PT.vao.push(v);
+      }
+      gl.bindVertexArray(null);
+      PT.tf = gl.createTransformFeedback();
+      PT.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, PT.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, KOI_TEX_W, MAX_FISH, 0, gl.RGBA, gl.FLOAT, null);
+      PT.n = 0; PT.cur = 0;                               // particles are (re)seeded on the next frame
       ok = true;
+    }
+    const PT = {};
+    // (re)seed n particles at random places, at rest
+    function seedParticles(n, w, h) {
+      const d = new Float32Array(n * 8);
+      for (let i = 0; i < n; i++) {
+        const o = i * 8, a = Math.random() * TAU;
+        d[o] = Math.random() * w; d[o + 1] = Math.random() * h;
+        d[o + 5] = Math.cos(a); d[o + 6] = Math.sin(a); d[o + 7] = Math.random();
+      }
+      for (const b of PT.buf) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_COPY); }
+      PT.n = n; PT.cur = 0; PT.w = w; PT.h = h;
+    }
+    // one simulation step (into the other buffer), then draw them; MAX blending is set by the caller
+    function drawParticles(pp) {
+      if (PT.n !== pp.n || PT.w !== cv.width || PT.h !== cv.height) seedParticles(pp.n, cv.width, cv.height);
+      if (!PT.n) return;
+      const src = PT.cur, dst = 1 - src;
+      gl.bindTexture(gl.TEXTURE_2D, PT.tex);
+      if (pp.nk) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, KOI_TEX_W, pp.nk, gl.RGBA, gl.FLOAT, pp.koi);
+      if (pp.dt > 0) {
+        gl.useProgram(PT.pu);
+        gl.uniform1i(PT.uu.uKoi, 0); gl.uniform1i(PT.uu.uNK, pp.nk); gl.uniform1f(PT.uu.uDt, pp.dt);
+        gl.uniform1f(PT.uu.uTime, pp.time); gl.uniform1f(PT.uu.uUnit, pp.unit); gl.uniform2f(PT.uu.uRes, cv.width, cv.height);
+        gl.enable(gl.RASTERIZER_DISCARD);
+        gl.bindVertexArray(PT.vao[src]);
+        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, PT.tf);
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, PT.buf[dst]);
+        gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, PT.n); gl.endTransformFeedback();
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+        gl.disable(gl.RASTERIZER_DISCARD);
+        PT.cur = dst;
+      }
+      gl.useProgram(PT.pr);
+      gl.uniform2f(PT.ur.uRes, cv.width, cv.height); gl.uniform1f(PT.ur.uSize, pp.size);
+      gl.uniform1f(PT.ur.uTime, pp.time); gl.uniform1f(PT.ur.uBright, S.brightness / 100);
+      gl.bindVertexArray(PT.vao[PT.cur]); gl.drawArrays(gl.POINTS, 0, PT.n);
+      gl.bindVertexArray(null);
     }
     // a 24/7 wallpaper will see GPU resets (driver updates, sleep): fall back to canvas until restored
     cv.addEventListener('webglcontextlost', e => { e.preventDefault(); ok = false; });
@@ -171,54 +442,61 @@
     try { setup(); } catch (e) { console.warn('WebGL wake disabled:', e); return null; }
 
     // vertex data: x, y, w (across, in half-widths), L, hue; reused between frames
-    let data = new Float32Array(1 << 16), nv = 0;
-    const put = (x, y, w, L, h) => {
-      if ((nv + 1) * VSTRIDE > data.length) { const d = new Float32Array(data.length * 2); d.set(data); data = d; }
-      const o = nv++ * VSTRIDE;
-      data[o] = x; data[o + 1] = y; data[o + 2] = w; data[o + 3] = L; data[o + 4] = h;
-    };
-    // one line -> triangle strip. The centre line follows the same curve the canvas version draws:
-    // quadratic segments through the midpoints of the smoothed points, sampled at their middle and end.
-    function addLine(r) {
-      const n = r.length; if (n < 2) return;
-      computeNormals(r);
-      const base = 360 * Math.floor(r[0].h / 360);      // keeps hue values small for float precision
-      const LW0 = WAKE_LAYERS[0][0];
-      let first = true;
-      const emit = (x, y, nx, ny, hw, L, h) => {
-        const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
-        const hp = hw * LW0 + 1, wE = hp / Math.max(hw, 1e-3), hh = h - base;   // +1px for anti-aliasing
-        const lx = x + nx * hp, ly = y + ny * hp;
-        if (first && nv > 0) {                            // degenerate triangles join this strip to the last
-          const o = (nv - 1) * VSTRIDE; put(data[o], data[o + 1], data[o + 2], data[o + 3], data[o + 4]);
-          put(lx, ly, wE, L, hh);
-        }
-        first = false;
-        put(lx, ly, wE, L, hh); put(x - nx * hp, y - ny * hp, -wE, L, hh);
-      };
-      const at = (a, wa, b, wb, c, wc) => emit(
-        a.x * wa + b.x * wb + c.x * wc, a.y * wa + b.y * wb + c.y * wc,
-        a.nx * wa + b.nx * wb + c.nx * wc, a.ny * wa + b.ny * wb + c.ny * wc,
-        a.hw * wa + b.hw * wb + c.hw * wc, a.L * wa + b.L * wb + c.L * wc, a.h * wa + b.h * wb + c.h * wc);
-      const p0 = r[0]; emit(p0.x, p0.y, p0.nx, p0.ny, p0.hw, p0.L, p0.h);
-      // curve i runs from (i == 1 ? r[0] : mid(a, b)) via control b to mid(b, c). As weights on a, b, c:
-      // at t = 0.5 (w0 = 0.25, w1 = 0.5, w2 = 0.25) and at t = 1 (the end point, mid(b, c))
-      for (let i = 1; i < n - 1; i++) {
-        const a = r[i - 1], b = r[i], c = r[i + 1];
-        if (i === 1) at(a, 0.25, b, 0.625, c, 0.125); else at(a, 0.125, b, 0.75, c, 0.125);
-        at(a, 0, b, 0.5, c, 0.5);
+    let data = new Float32Array(1 << 16), nv = 0, lineBase = 0;
+    const LW0 = WAKE_LAYERS[0][0];
+    // one cross-section of a line: two vertices (space is reserved by addLine)
+    function emit(x, y, nx, ny, hw, L, h) {
+      const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
+      const hp = hw * LW0 + 1, wE = hp / Math.max(hw, 1e-3), hh = h - lineBase;   // +1px for anti-aliasing
+      let o = nv * VSTRIDE; nv += 2;
+      data[o] = x + nx * hp; data[o + 1] = y + ny * hp; data[o + 2] = wE; data[o + 3] = L; data[o + 4] = hh;
+      o += VSTRIDE;
+      data[o] = x - nx * hp; data[o + 1] = y - ny * hp; data[o + 2] = -wE; data[o + 3] = L; data[o + 4] = hh;
+    }
+    // one line (points o .. o+n-1 of the WP pool) -> triangle strip. The centre line follows the same curve
+    // the canvas version draws: quadratic segments through the midpoints of the smoothed points, sampled at
+    // their middle and end.
+    function addLine(line) {
+      const o = line.o, n = line.n; if (n < 2) return;
+      const need = (nv + 4 * n + 4) * VSTRIDE;
+      if (need > data.length) { const d = new Float32Array(Math.max(need, data.length * 2)); d.set(data.subarray(0, nv * VSTRIDE)); data = d; }
+      wpNormals(o, n);
+      const { x: X, y: Y, nx: NX, ny: NY, hw: HW, L: LL, h: HH } = WP;
+      lineBase = 360 * Math.floor(HH[o] / 360);          // keeps hue values small for float precision
+      if (nv > 0) {                                     // degenerate triangles join this strip to the last
+        const s = (nv - 1) * VSTRIDE, d = nv * VSTRIDE;
+        for (let k = 0; k < VSTRIDE; k++) data[d + k] = data[s + k];
+        nv++;
+        emit(X[o], Y[o], NX[o], NY[o], HW[o], LL[o], HH[o]); nv--;   // keep only its first (left) vertex
       }
-      const pn = r[n - 1]; emit(pn.x, pn.y, pn.nx, pn.ny, pn.hw, pn.L, pn.h);
+      emit(X[o], Y[o], NX[o], NY[o], HW[o], LL[o], HH[o]);
+      // curve i runs from (i == 1 ? point 0 : mid(a, b)) via control b to mid(b, c). As weights on a, b, c:
+      // its middle (i == 1: 0.25, 0.625, 0.125, else 0.125, 0.75, 0.125) and its end (0, 0.5, 0.5)
+      for (let i = o + 1; i < o + n - 1; i++) {
+        const a = i - 1, c = i + 1, wa = i === o + 1 ? 0.25 : 0.125, wb = i === o + 1 ? 0.625 : 0.75;
+        emit(X[a] * wa + X[i] * wb + X[c] * 0.125, Y[a] * wa + Y[i] * wb + Y[c] * 0.125,
+             NX[a] * wa + NX[i] * wb + NX[c] * 0.125, NY[a] * wa + NY[i] * wb + NY[c] * 0.125,
+             HW[a] * wa + HW[i] * wb + HW[c] * 0.125, LL[a] * wa + LL[i] * wb + LL[c] * 0.125, HH[a] * wa + HH[i] * wb + HH[c] * 0.125);
+        emit((X[i] + X[c]) * 0.5, (Y[i] + Y[c]) * 0.5, (NX[i] + NX[c]) * 0.5, (NY[i] + NY[c]) * 0.5,
+             (HW[i] + HW[c]) * 0.5, (LL[i] + LL[c]) * 0.5, (HH[i] + HH[c]) * 0.5);
+      }
+      const e = o + n - 1; emit(X[e], Y[e], NX[e], NY[e], HW[e], LL[e], HH[e]);
     }
 
     return {
       get ok() { return ok && !gl.isContextLost(); },
       resize(w, h) { cv.width = w; cv.height = h; },
-      draw(lines, trailSrc) {
+      particleState() {                                 // for tests: the particle state, read back from the GPU
+        const d = new Float32Array(PT.n * 8);
+        gl.bindBuffer(gl.ARRAY_BUFFER, PT.buf[PT.cur]); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, d);
+        return d;
+      },
+      draw(lines, trail, koi, parts) {
         gl.viewport(0, 0, cv.width, cv.height);
         gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
         gl.blendEquation(gl.MAX);                         // brightest wins (wake and trail), like 'lighten'
+        if (parts) drawParticles(parts);                  // floating particles, under everything else
         nv = 0;
         for (const r of lines) addLine(r);
         if (nv) {
@@ -229,17 +507,31 @@
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, nv);
           gl.bindVertexArray(null);
         }
-        if (trailSrc) {                                   // soft trail over the wake
-          gl.useProgram(tprog); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, trailSrc);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (trail && trail.ni) drawGeo(P.t, trail);       // soft trail, also brightest-wins
+        if (koi && koi.ni) {                              // koi on top, premultiplied source-over
+          gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          drawGeo(P.k, koi);
         }
       }
     };
+    function drawGeo(p, g) {
+      const u = p.u, U = g.uni;
+      gl.useProgram(p.p); gl.bindVertexArray(p.v);
+      gl.bindBuffer(gl.ARRAY_BUFFER, p.b); gl.bufferData(gl.ARRAY_BUFFER, g.v.subarray(0, g.n * KSTRIDE), gl.STREAM_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.i.subarray(0, g.ni), gl.STREAM_DRAW);
+      gl.uniform2f(u.uRes, cv.width, cv.height); gl.uniform1f(u.uBright, S.brightness / 100);
+      gl.uniform1f(u.uSig, U.sig);
+      if (u.uGlowA) {
+        gl.uniform1f(u.uGlowA, U.glowA); gl.uniform1f(u.uW0, U.w0); gl.uniform1f(u.uCap, U.cap); gl.uniform1f(u.uLen, U.len);
+        gl.uniform4fv(u.uPatch, U.patch); gl.uniform4fv(u.uDor, U.dor);
+      }
+      gl.drawElements(gl.TRIANGLES, g.ni, gl.UNSIGNED_INT, 0);
+      gl.bindVertexArray(null);
+    }
   }
 
-  // Two stacked canvases: #gl (WebGL2: black background, wake and soft trail) under #c (2D: koi bodies and
-  // their glow, transparent elsewhere). Without WebGL2, #c is opaque and draws everything (canvas fallback).
+  // #gl (WebGL2) draws the whole scene. #c (2D) above it is only used, and only visible, for the canvas
+  // fallback (no WebGL2, lost GPU context, or ?gl=0).
   const wakeGL = createWakeGL(document.getElementById('gl'));
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d', { alpha: !!wakeGL });
@@ -265,6 +557,7 @@
   const TAU = Math.PI * 2;
   const wrapAngle = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const mod360 = h => ((h % 360) + 360) % 360;   // hues grow forever; keeps them small for float32 shaders
   // HSL -> rgba string with the overall brightness folded in (exactly what a CSS brightness() filter does,
   // but without an extra full-screen filter pass every frame). All blending used here is linear or max,
   // so scaling every colour is identical to scaling the finished frame.
@@ -283,13 +576,12 @@
   const PROFILE = [0.8, 0.89, 0.96, 1.0, 0.98, 0.94, 0.87, 0.78, 0.68, 0.57, 0.46, 0.36, 0.28, 0.21, 0.17, 0.15];
   const N = PROFILE.length;
   // head outline from snout tip (k = K) to the widest point (k = 1): position along the head (s, 0..1) and
-  // half-width relative to the body's head width. Constant, so computed once.
+  // half-width relative to the body's head width (see headRaw). Constant, so computed once.
   const HEAD = (() => {
-    const K = 28, eyeS = 0.4, out = []; let prev = 0;   // eyeS: eye position (0 = widest point, 1 = snout)
-    const bump = s => 1 + 0.045 * Math.exp(-Math.pow((s - eyeS) / 0.13, 2)); // eye bulge
+    const K = 28, out = []; let prev = 0;
     for (let k = K; k >= 1; k--) {
       const s = Math.sin((k / K) * Math.PI / 2);         // denser samples near the snout -> round tip
-      let w = Math.pow(Math.max(0, 1 - Math.pow(s, 1.85)), 0.52) * bump(s);
+      let w = headRaw(s);
       if (out.length) w = Math.max(w, prev); prev = w;  // width never shrinks towards the body -> no neck
       out.push({ s, w });
     }
@@ -310,7 +602,6 @@
   const tierSpeed = T => Math.max(0.15, 1 - T.rank * 0.17 * S.wakeSep / 100);
 
   const RIBBON_STOPS = 8, STOP_TOL = 0.5;   // max colour stops per wake section; allowed error (HSL lightness units)
-  const WAKE_STEP = 2;
 
   // Prepares a wake section for drawing: gradient axis, colour stops and bounding box.
   // Stops: start with both ends, then repeatedly add a stop at the point where straight-line blending
@@ -395,8 +686,9 @@
 
   // canvas fallback: turn one wake line into drawable sections (see prepSection)
   function lineSections(line, sat, out) {
-    // after smoothing the line is gentle enough to draw from every WAKE_STEP-th point
-    const r = line.filter((q, i) => i % WAKE_STEP === 0 || i === line.length - 1), m = r.length;
+    const r = [];
+    for (let i = line.o; i < line.o + line.n; i++) r.push({ x: WP.x[i], y: WP.y[i], L: WP.L[i], hw: WP.hw[i], h: WP.h[i] });
+    const m = r.length;
     computeNormals(r);
     // split only where the line bends more than ~53° (so the gradient axis still follows it); neighbours
     // share their end point exactly (with additive drawing an overlap would show as a bright blip)
@@ -408,6 +700,44 @@
       s0 = e;
     }
   }
+
+  // ---- wake line points: one flat pool for all lines of a frame (no objects per point, no garbage) ----
+  // A line is { o, n }: its points are entries o .. o+n-1 of the pool.
+  const WP = { n: 0, cap: 0 };
+  const WP_FIELDS = ['x', 'y', 'age', 'ta', 'h', 'L', 'hw', 'nx', 'ny'];
+  function wpReserve(m) {
+    if (WP.n + m <= WP.cap) return;
+    const cap = Math.max(WP.n + m, WP.cap * 2, 4096);
+    for (const f of WP_FIELDS) { const a = new Float64Array(cap); if (WP[f]) a.set(WP[f].subarray(0, WP.n)); WP[f] = a; }
+    WP.cap = cap;
+  }
+  wpReserve(0);
+  // [1,2,1] smoothing of pool points o .. o+n-1 (endpoints fixed), in place
+  function wpSmooth(o, n, passes) {
+    const X = WP.x, Y = WP.y, e = o + n - 1;
+    for (let p = 0; p < passes; p++) {
+      let px = X[o], py = Y[o];
+      for (let i = o + 1; i < e; i++) {
+        const cx = X[i], cy = Y[i];
+        X[i] = (px + 2 * cx + X[i + 1]) * 0.25; Y[i] = (py + 2 * cy + Y[i + 1]) * 0.25;
+        px = cx; py = cy;
+      }
+    }
+  }
+  // unit normals of pool points o .. o+n-1
+  function wpNormals(o, n) {
+    const X = WP.x, Y = WP.y, NX = WP.nx, NY = WP.ny, e = o + n - 1;
+    for (let i = o; i <= e; i++) {
+      const a = i > o ? i - 1 : o, b = i < e ? i + 1 : e;
+      const dx = X[b] - X[a], dy = Y[b] - Y[a], l = Math.hypot(dx, dy) || 1;
+      NX[i] = -dy / l; NY[i] = dx / l;
+    }
+  }
+  // Wake points are emitted every 3.5% of a body length. For small koi that is only a few pixels, far
+  // denser than a smooth line needs, so lines use every k-th emission (at least WAKE_SPACING px apart).
+  // Selection goes by emission number, so the same points stay selected as old ones expire (no shimmer).
+  const WAKE_SPACING = 5;
+  let DIST = new Float64Array(256);   // scratch for collectLines
 
   // [1,2,1] smoothing of a polyline (endpoints fixed), applied in place
   function smoothLine(pts, passes) {
@@ -430,8 +760,7 @@
       this.angle = rand() * TAU;
       this.x = W * (0.25 + 0.5 * rand());
       this.y = H * (0.25 + 0.5 * rand());
-      this.trail = [];
-      this.wake = [];
+      this.wake = []; this.emitN = 0;
       this.rebuild(true);
     }
     rebuild(init) {
@@ -449,16 +778,65 @@
       const sp = S.swimSpeed / 100, turnK = S.turning / 100;
       this.t += dt;
       const t = this.t;
-      const surge = 0.8 + 0.25 * Math.sin(t * 0.23) + 0.15 * Math.sin(t * 0.61 + 1.3);
+      const surge = 0.8 + 0.09 * Math.sin(t * 0.23) + 0.05 * Math.sin(t * 0.61 + 1.3);   // slow pace changes, about +-18%
       // tail-beat drives the swimming: faster swimming = faster beats,
       // and each beat gives a small push (thrust peaks as the tail sweeps through the middle)
-      const dPhase = dt * (2.0 + 3.2 * sp * surge);
+      const len = this.len;
+
+      // ---- reactions: startled by the mouse, drawn to food. They set a heading to steer to and a speed boost ----
+      let goal = null, goalK = 0, boostTo = 1, turnMax = 1.8, wander = 1;
+      this.fleeT = Math.max(0, (this.fleeT || 0) - dt); this.fleeCool = Math.max(0, (this.fleeCool || 0) - dt);
+      if (mouse.active > 0.5) {
+        // touched when the cursor is on or right next to the body (checked against every spine point)
+        let hit = false, bx = 0, by = 0, bd = Infinity;
+        for (let i = 0; i < N; i++) {
+          const q = this.p[i], d = Math.hypot(mouse.x - q.x, mouse.y - q.y);
+          if (d < PROFILE[i] * this.maxW + len * 0.3 && d < bd) { hit = true; bd = d; bx = q.x; by = q.y; }
+        }
+        // One startle at a time: while darting off (and shortly after), further touches are ignored, so a
+        // cursor sweeping back and forth over the body gives one clean escape instead of a zigzag.
+        if (hit && this.fleeT <= 0 && this.fleeCool <= 0) {
+          const away = Math.atan2(by - mouse.y, bx - mouse.x), diff = wrapAngle(away - this.angle);
+          let side = Math.abs(diff) > 0.05 ? Math.sign(diff) : (Math.random() < 0.5 ? -1 : 1);
+          // dart off to the side and forward rather than turning fully around (a fish can't reverse).
+          // A new startle soon after the last one keeps turning the same way; if the cursor is now on the
+          // other side (e.g. at the tail after the first dart), it just darts straight on. No zigzag.
+          const recent = this.t - (this.fleeAt || -99) < 2.5;
+          if (recent && side !== this.fleeSide) this.fleeA = this.angle;
+          else { if (recent) side = this.fleeSide; this.fleeA = wrapAngle(this.angle + side * Math.min(Math.abs(diff), 1.75)); }
+          this.fleeSide = side; this.fleeAt = this.t;
+          this.fleeT = 0.8; this.fleeCool = 1.15;
+          this.food = null;
+        }
+      }
+      if (this.fleeT > 0 && this.fleeA !== undefined) {
+        goal = this.fleeA; goalK = 3.2; boostTo = 2.8; turnMax = 3.2; wander = 0;
+      } else {
+        const f = this.pickFood(dt);
+        if (f) {
+          const M = this.mouth(), d = Math.hypot(f.x - M.x, f.y - M.y);
+          // Eaten once it actually touches the mouth or the head (koi suck food in). The pellet is then pulled
+          // into the mouth and shrinks away there (see updateFood), so it never vanishes before the koi gets there.
+          const w0 = PROFILE[0] * this.maxW, hx = (this.x + M.x) / 2, hy = (this.y + M.y) / 2;
+          if (d < f.r + len * 0.05 || Math.hypot(f.x - hx, f.y - hy) < w0 * 0.9 + f.r) { f.eaten = 0; f.by = this; this.food = null; }
+          else {
+            goal = Math.atan2(f.y - M.y, f.x - M.x); goalK = 2.6; turnMax = 2.6; wander = 0.2;
+            // rush when it's ahead; only ease off to turn when it's beside or behind (no endless circling)
+            const c = Math.max(0, Math.cos(wrapAngle(goal - this.angle)));
+            boostTo = d > len * 2 ? 1.3 + 1.3 * c : 0.8 + 1.0 * c;
+          }
+        }
+      }
+      this.boost = (this.boost || 1) + (boostTo - (this.boost || 1)) * Math.min(1, dt * (boostTo > this.boost ? 6 : 1.5));
+
+      const dPhase = dt * (2.0 + 3.2 * sp * surge * this.boost);   // tail beats faster when it hurries
       this.phase += dPhase;
       const thrust = 0.88 + 0.24 * Math.pow(Math.cos(this.phase), 2);
-      const cruise = this.len * 0.42 * sp * surge;   // average speed (used for the wake, so it stays smooth)
+      const cruise = len * 0.42 * sp * surge * this.boost;   // average speed (used for the wake, so it stays smooth)
       const speed = cruise * thrust;
 
-      let turn = (Math.sin(t * 0.31) * 0.55 + Math.sin(t * 0.137 + 1.7) * 0.45 + Math.sin(t * 0.71 + 0.3) * 0.22) * 0.9 * turnK;
+      let turn = (Math.sin(t * 0.31) * 0.55 + Math.sin(t * 0.137 + 1.7) * 0.45 + Math.sin(t * 0.71 + 0.3) * 0.22) * 0.9 * turnK * wander;
+      if (goal !== null) turn += wrapAngle(goal - this.angle) * goalK;
       const m = this.len * 1.1;
       let ax = 0, ay = 0;
       if (this.x < m) ax += (m - this.x) / m;
@@ -470,14 +848,20 @@
         const dx = this.x - o.x, dy = this.y - o.y, d = Math.hypot(dx, dy), r = this.len * 0.9;
         if (d < r && d > 0) { ax += dx / d * (r - d) / r * 0.8; ay += dy / d * (r - d) / r * 0.8; }
       }
+      // the cursor is avoided like another koi (a little wider), except while a startle is steering
+      if (mouse.active && this.fleeT <= 0) {
+        const dx = this.x - mouse.x, dy = this.y - mouse.y, d = Math.hypot(dx, dy), r = len * 1.2;
+        if (d < r && d > 0) { ax += dx / d * (r - d) / r * mouse.active; ay += dy / d * (r - d) / r * mouse.active; }
+      }
       if (ax || ay) {
         const strength = Math.min(1, Math.hypot(ax, ay));
         turn += wrapAngle(Math.atan2(ay, ax) - this.angle) * 2.2 * strength;
       }
-      turn = clamp(turn, -1.8, 1.8);
+      turn = clamp(turn, -turnMax, turnMax);
       this.angle = wrapAngle(this.angle + turn * dt * Math.min(1.6, 0.6 + 0.4 * sp));
 
       const ha = this.angle; // head travels on a smooth line; the body wave is added when drawing
+      this.vx = Math.cos(ha) * speed; this.vy = Math.sin(ha) * speed;   // (for the particles)
       this.x = clamp(this.x + Math.cos(ha) * speed * dt, -this.len, W + this.len);
       this.y = clamp(this.y + Math.sin(ha) * speed * dt, -this.len, H + this.len);
 
@@ -509,7 +893,7 @@
         const mx = Math.cos(this.angle), my = Math.sin(this.angle);
         const delays = TIERS.map(T => (this.seg * T.j) / Math.max(1, cruise));
         const widths = TIERS.map(T => PROFILE[T.j] * this.maxW * T.start); // start just inside the body edge
-        this.wake.push({ hx: p[0].x, hy: p[0].y, sx: this.sm.x, sy: this.sm.y, nx: -my, ny: mx, delays, widths, v, age: 0, h: this.hueAt(2) });
+        this.wake.push({ id: this.emitN++, hx: p[0].x, hy: p[0].y, sx: this.sm.x, sy: this.sm.y, nx: -my, ny: mx, delays, widths, v, age: 0, h: this.hueAt(2) });
       }
       for (const e of this.wake) e.age += dt;
       while (this.wake.length && this.wake[0].age >= S.wakeLife * (S.wake > 0 ? 1.5 : 1)) this.wake.shift();
@@ -517,37 +901,76 @@
       // the soft colour trail is drawn from the wake points themselves (see drawWake), so it needs nothing here
     }
 
-    // builds this koi's wake lines: smoothed crest points with brightness L, hue h and half-width hw
-    // (drawn for all koi together: WebGL in wakeGL.draw, or the canvas fallback in drawWater)
+    // tip of the snout (as drawn: the head outline reaches this far ahead of the head point)
+    mouth() {
+      const p = this.p, dx = p[0].x - p[1].x, dy = p[0].y - p[1].y, l = Math.hypot(dx, dy) || 1;
+      const cap = PROFILE[0] * this.maxW * 1.9;
+      return { x: p[0].x + dx / l * cap, y: p[0].y + dy / l * cap };
+    }
+
+    // The pellet this koi swims for, or null: the nearest one it can sense (see foodRange). It sticks with
+    // its choice unless another is much closer, and only reacts after a short, individual delay.
+    pickFood(dt) {
+      let best = null, bd = Infinity;
+      for (const f of foods) {
+        if (f.eaten >= 0 || f.t < f.delay + FALL) continue;
+        const d = Math.hypot(f.x - this.x, f.y - this.y);
+        if (d < foodRange(f, this.len) && d < bd) { bd = d; best = f; }
+      }
+      const cur = this.food;
+      if (cur && !cur.gone && cur.eaten < 0 && (!best || Math.hypot(cur.x - this.x, cur.y - this.y) * 0.6 < bd)) best = cur;
+      if (best !== cur) { if (!cur) this.react = 0.15 + Math.random() * 0.6; this.food = best; }
+      if (!best) return null;
+      if (this.react > 0) { this.react -= dt; return null; }
+      return best;
+    }
+
+    // builds this koi's wake lines (smoothed crest points with brightness L, hue h and half-width hw) into
+    // the WP pool. Drawn for all koi together: WebGL in wakeGL.draw, or the canvas fallback in drawWater.
     collectLines(out) {
-      const life = S.wakeLife, br = S.wakeBright / 100;
-      const n = this.wake.length; if (br <= 0 || n < 3) return;
-      const baseW = this.len * 0.009 * S.wakeWidth / 100;
-      const gapMax = this.len * 0.3;
-      for (let k = 0; k < Math.min(S.wakeLines, TIERS.length); k++) {
-        const T = TIERS[k], spd = tierSpeed(T);
-        for (const side of [1, -1]) {
-          // compute the crest positions, split where they jump apart
-          const runs = []; let run = [];
-          for (let i = 0; i < n; i++) {
-            const e = this.wake[i], ta = e.age - e.delays[k];
-            if (ta <= 0) { if (run.length > 2) runs.push(run); run = []; continue; }
-            const d = e.widths[k] + e.v * spd * spreadAt(ta);
-            const pt = { x: e.sx + e.nx * d * side, y: e.sy + e.ny * d * side, age: e.age, ta, h: e.h };
-            const pr = run[run.length - 1];
-            if (pr && Math.hypot(pt.x - pr.x, pt.y - pr.y) > gapMax) { if (run.length > 2) runs.push(run); run = []; }
-            run.push(pt);
-          }
-          if (run.length > 2) runs.push(run);
-          for (const r of runs) {
-            smoothLine(r, 8);
-            for (const q of r) {                        // per-point brightness and half-width
-              const f = q.age / life;
-              q.L = 72 * br * Math.pow(Math.max(0, 1 - f), 1.6) * Math.pow(Math.min(1, q.ta / T.fadeIn), 1.5) * T.b;
-              q.hw = baseW * (1 + 2.5 * f) * 0.5;
+      const life = S.wakeLife, br = S.wakeBright / 100, wk = this.wake, n = wk.length;
+      if (br <= 0 || n < 3) return;
+      const baseW = this.len * 0.009 * S.wakeWidth / 100, emitD = this.len * 0.035;
+      const k = Math.max(1, Math.round(WAKE_SPACING / emitD));   // use every k-th emission
+      const passes = Math.max(1, Math.round(8 / (k * k)));       // same smoothing distance in pixels
+      const gapMax = Math.max(this.len * 0.3, 2.5 * k * emitD), gap2 = gapMax * gapMax;
+      for (let t = 0; t < Math.min(S.wakeLines, TIERS.length); t++) {
+        const T = TIERS[t], spd = tierSpeed(T), b72 = 72 * br * T.b;
+        if (DIST.length < n) DIST = new Float64Array(n * 2);
+        for (let i = 0; i < n; i++) {                   // crest distance from the path, shared by both sides
+          const e = wk[i], ta = e.age - e.delays[t];
+          DIST[i] = ta > 0 ? e.widths[t] + e.v * spd * spreadAt(ta) : 0;
+        }
+        for (let side = 1; side >= -1; side -= 2) {
+          wpReserve(Math.ceil(n / k) + 2);
+          const { x: X, y: Y, age: AG, ta: TA, h: HH, L: LL, hw: HW } = WP;
+          let o = WP.n, m = 0;
+          const flush = () => {                         // finish the current run of points as one line
+            if (m > 2) {
+              wpSmooth(o, m, passes);
+              for (let i = o; i < o + m; i++) {         // per-point brightness and half-width
+                const f = AG[i] / life;
+                LL[i] = b72 * Math.pow(Math.max(0, 1 - f), 1.6) * Math.pow(Math.min(1, TA[i] / T.fadeIn), 1.5);
+                HW[i] = baseW * (1 + 2.5 * f) * 0.5;
+              }
+              out.push({ o, n: m }); WP.n = o + m;
             }
-            out.push(r);
+            o = WP.n; m = 0;
+          };
+          for (let i = 0; i < n; i++) {
+            const e = wk[i], ta = e.age - e.delays[t];
+            if (ta <= 0) { flush(); continue; }
+            if (e.id % k !== 0 && i < n - 1) {           // skipped, unless it is the newest started point
+              const nx = wk[i + 1]; if (nx.age - nx.delays[t] > 0) continue;
+            }
+            // crest position, split where consecutive points jump apart
+            const d = DIST[i];
+            const x = e.sx + e.nx * d * side, y = e.sy + e.ny * d * side;
+            if (m && (x - X[o + m - 1]) ** 2 + (y - Y[o + m - 1]) ** 2 > gap2) flush();
+            const j = o + m++;
+            X[j] = x; Y[j] = y; AG[j] = e.age; TA[j] = ta; HH[j] = e.h;
           }
+          flush();
         }
       }
     }
@@ -724,8 +1147,178 @@
       c.lineWidth = this.maxW * 0.18; c.strokeStyle = hsl(hMid + 30, 100, 80, 0.18); c.stroke();
       c.lineWidth = this.maxW * 0.06; c.strokeStyle = hsl(hMid + 30, 100, 92, 0.3); c.stroke();
 
-      // eyes: only the body-coloured bulges in the head outline (see bump()); no visible eyeballs
+      // eyes: only the body-coloured bulges in the head outline (see headRaw); no visible eyeballs
     }
+
+    // WebGL version of draw(): only the outline geometry is built here, about 250 vertices per koi.
+    // All shading (gradients, highlight layers, patches, dorsal fin, glow falloff, anti-aliasing) happens in
+    // the koi fragment shader (KFS). Shape and colours follow draw() exactly.
+    buildGL(G) {
+      this.pose();
+      const { p, dir, nor, w, head, hMid, hTail } = this.g, U = G.uni;
+      const F = 1.5;                                      // px of extra geometry around every edge, for anti-aliasing
+      const len = this.len, seg = this.seg, w0 = w[0], cap = w0 * 1.9, hue = mod360(this.hue);
+      const f0 = dir[0], n0 = nor[0];
+
+      // ---- glow: the body's outline blurred (like shadowBlur), as a band around the spine ----
+      if (U.glowA > 0) {
+        const sig = U.sig, ext = sig * 2.6, Lb = cap + len, hm = mod360(hMid);
+        const widthAt = g => {                            // body half-width at distance g from the snout tip
+          if (g < cap) return w0 * headW(1 - g / cap);
+          const x = Math.min(N - 1, (g - cap) / seg), i = Math.min(N - 2, x | 0);
+          return w[i] + (w[i + 1] - w[i]) * (x - i);
+        };
+        let prev = -1;
+        const station = (g, cx, cy, nx, ny) => {
+          // width taken one sigma inside the ends, so the blurred tips keep their brightness
+          const we = widthAt(Math.min(Lb - sig, Math.max(sig, g))), hh = we + ext;
+          const a = G.vert(cx + nx * hh, cy + ny * hh, hh, g, we, Lb, 0, hm);
+          G.vert(cx - nx * hh, cy - ny * hh, -hh, g, we, Lb, 0, hm);
+          if (prev >= 0) G.quad(prev, prev + 1, a, a + 1);
+          prev = a;
+        };
+        station(-ext, head.x + f0.x * (cap + ext), head.y + f0.y * (cap + ext), n0.x, n0.y);
+        for (const s of [0.66, 0.33]) station(cap * (1 - s), head.x + f0.x * cap * s, head.y + f0.y * cap * s, n0.x, n0.y);
+        for (let i = 0; i < N; i++) station(cap + i * seg, p[i].x, p[i].y, nor[i].x, nor[i].y);
+        const tp = p[N - 1], td = dir[N - 1];
+        station(Lb + ext, tp.x - td.x * ext, tp.y - td.y * ext, nor[N - 1].x, nor[N - 1].y);
+      }
+
+      // ---- tail fin: same outline as draw(), as a fan of triangles from inside the fin. Each triangle
+      // carries the exact distance to its outline edge, so the edge gets 1px anti-aliasing ----
+      {
+        const j = N - 1;
+        const aLast = Math.atan2(p[j].y - p[j - 1].y, p[j].x - p[j - 1].x);
+        const aPrev = Math.atan2(p[j - 1].y - p[j - 2].y, p[j - 1].x - p[j - 2].x);
+        const curv = clamp(wrapAngle(aLast - aPrev), -0.3, 0.3);
+        const TL = len * 0.3;
+        const q = [{ x: p[j].x, y: p[j].y, a: aLast }];
+        for (let k = 1; k <= 3; k++) {
+          const a = aLast + curv * k * 0.8, pr = q[k - 1];
+          q.push({ x: pr.x + Math.cos(a) * TL / 3, y: pr.y + Math.sin(a) * TL / 3, a });
+        }
+        const hw = [w[j] * 0.95, TL * 0.17, TL * 0.31, TL * 0.44];
+        const Lp = q.map((v, k) => ({ x: v.x - Math.sin(v.a) * hw[k], y: v.y + Math.cos(v.a) * hw[k] }));
+        const Rp = q.map((v, k) => ({ x: v.x + Math.sin(v.a) * hw[k], y: v.y - Math.cos(v.a) * hw[k] }));
+        const e = q[3], ex = Math.cos(e.a), ey = Math.sin(e.a);
+        const tipL = { x: Lp[3].x + ex * TL * 0.1, y: Lp[3].y + ey * TL * 0.1 };
+        const tipR = { x: Rp[3].x + ex * TL * 0.1, y: Rp[3].y + ey * TL * 0.1 };
+        const notch = { x: q[2].x + Math.cos(q[2].a) * TL * 0.12, y: q[2].y + Math.sin(q[2].a) * TL * 0.12 };
+        const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        const cN = tip => ({ x: (tip.x + notch.x) / 2 + ex * TL * 0.06, y: (tip.y + notch.y) / 2 + ey * TL * 0.06 });
+        const O = [Lp[0]];
+        const qd = (a, c, b) => { for (let t = 0.25; t <= 1; t += 0.25) { const u = 1 - t;
+          O.push({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y }); } };
+        const m12L = mid(Lp[1], Lp[2]), m12R = mid(Rp[1], Rp[2]);
+        qd(Lp[0], Lp[1], m12L); qd(m12L, Lp[2], tipL); qd(tipL, cN(tipL), notch);
+        qd(notch, cN(tipR), tipR); qd(tipR, Rp[2], m12R); qd(m12R, Rp[1], Rp[0]);
+        const m = O.length, c = q[1], ht = mod360(hTail);
+        const gx = e.x + ex * TL * 0.1 - q[0].x, gy = e.y + ey * TL * 0.1 - q[0].y, g2 = gx * gx + gy * gy || 1;
+        const tAt = (x, y) => ((x - q[0].x) * gx + (y - q[0].y) * gy) / g2;   // position on the colour gradient
+        const E = O.map((o, k) => {                       // outline pushed out by F px
+          const a = O[(k + m - 1) % m], b = O[(k + 1) % m];
+          let nx = a.y - b.y, ny = b.x - a.x; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+          if (nx * (o.x - c.x) + ny * (o.y - c.y) < 0) { nx = -nx; ny = -ny; }
+          return { x: o.x + nx * F, y: o.y + ny * F };
+        });
+        for (let k = 0; k < m; k++) {
+          const A = O[k], B = O[(k + 1) % m], root = k === m - 1;   // the root edge lies under the body
+          let nx = A.y - B.y, ny = B.x - A.x; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+          if (nx * (c.x - A.x) + ny * (c.y - A.y) < 0) { nx = -nx; ny = -ny; }
+          const dist = (x, y) => root ? 100 : (x - A.x) * nx + (y - A.y) * ny;
+          const v = P => G.vert(P.x, P.y, tAt(P.x, P.y), dist(P.x, P.y), 0, 0, 1, ht);
+          G.tri(v(c), v(E[k]), v(E[(k + 1) % m]));
+        }
+      }
+
+      // ---- side fins: ellipses, shaded in the shader ----
+      const finRow = Math.sin(this.phase * 0.5) * (S.undulation / 100);
+      const fin = (j, side, fl, wid, spread, hueI, alpha) => {
+        const d = dir[j], n = nor[j];
+        const ang = Math.atan2(-d.y, -d.x) - side * (spread + finRow * 0.12);
+        const ca = Math.cos(ang), sa = Math.sin(ang), A = fl * 0.5, B = wid * 0.5;
+        const cx = p[j].x + n.x * w[j] * 0.9 * side + ca * A, cy = p[j].y + n.y * w[j] * 0.9 * side + sa * A;
+        const ea = 1 + F / A, eb = 1 + F / B, h = mod360(this.hueAt(hueI));
+        const v = (ux, uy) => G.vert(cx + ca * ux * A - sa * uy * B, cy + sa * ux * A + ca * uy * B, ux, uy, alpha, 0, 2, h);
+        const i0 = v(-ea, -eb); v(-ea, eb); v(ea, -eb); v(ea, eb);
+        G.quad(i0, i0 + 1, i0 + 2, i0 + 3);
+      };
+      fin(3, 1, len * 0.2, len * 0.075, 0.8, 3, 1);
+      fin(3, -1, len * 0.2, len * 0.075, 0.8, 3, 1);
+      fin(8, 1, len * 0.1, len * 0.04, 0.6, 8, 0.85);
+      fin(8, -1, len * 0.1, len * 0.04, 0.6, 8, 0.85);
+
+      // ---- body: one strip from the snout to the tail. Vertices carry (along, across, half-width) ----
+      {
+        let prev = -1;
+        const pair = (cx, cy, nx, ny, half, a, wl) => {
+          const hh = half + F;
+          const l = G.vert(cx + nx * hh, cy + ny * hh, a, hh, wl, 0, 3, hue);
+          G.vert(cx - nx * hh, cy - ny * hh, a, -hh, wl, 0, 3, hue);
+          if (prev >= 0) G.quad(prev, prev + 1, l, l + 1);
+          prev = l;
+        };
+        // head: straight frame along the head direction, so (along, across) are exact; the shader draws
+        // the outline from the head table
+        pair(head.x + f0.x * (cap + F), head.y + f0.y * (cap + F), n0.x, n0.y, 0, cap + F, w0);
+        for (const { s, w: hw } of HEAD) pair(head.x + f0.x * cap * s, head.y + f0.y * cap * s, n0.x, n0.y, w0 * hw, cap * s, w0);
+        // body: the same curve as bodyPath (quadratic pieces through the midpoints), sampled twice per piece
+        const at = (i0, wa, i1, wb, i2, wc) => {
+          const A = p[i0], B = p[i1], C = p[i2];
+          const dx = nor[i0].x * w[i0] * wa + nor[i1].x * w[i1] * wb + nor[i2].x * w[i2] * wc;
+          const dy = nor[i0].y * w[i0] * wa + nor[i1].y * w[i1] * wb + nor[i2].y * w[i2] * wc;
+          const half = Math.hypot(dx, dy) || 1e-6;
+          pair(A.x * wa + B.x * wb + C.x * wc, A.y * wa + B.y * wb + C.y * wc, dx / half, dy / half, half,
+               -(i0 * wa + i1 * wb + i2 * wc) * seg, half);
+        };
+        pair(p[0].x, p[0].y, n0.x, n0.y, w0, 0, w0);
+        for (let i = 1; i < N - 1; i++) {
+          if (i === 1) at(0, 0.25, 1, 0.625, 2, 0.125); else at(i - 1, 0.125, i, 0.75, i + 1, 0.125);
+          at(i - 1, 0, i, 0.5, i + 1, 0.5);
+        }
+        pair(p[N - 1].x, p[N - 1].y, nor[N - 1].x, nor[N - 1].y, w[N - 1], -(N - 1) * seg, w[N - 1]);
+      }
+    }
+
+    // WebGL version of drawWake(): the soft colour trail as one strip; the shader draws it pre-blurred
+    trailGL(G) {
+      const T = TIERS[1], life = S.wakeLife * 1.5, k0 = S.wake / 100, base = this.len * 0.06, ext = 2.6 * G.uni.sig;
+      // a thick, blurred line needs few points: every (2k)-th emission, by emission number (see WAKE_SPACING)
+      const k = 2 * Math.max(1, Math.round(WAKE_SPACING / (this.len * 0.035))), wk = this.wake, r = [];
+      for (let i = 0; i < wk.length; i++) {
+        const e = wk[i], ta = e.age - e.delays[1];
+        if (ta > 0 && (e.id % k === 0 || i === wk.length - 1)) r.push({ x: e.sx, y: e.sy, ta, h: e.h });
+      }
+      if (r.length < 3) return;
+      smoothLine(r, 1);                                   // ~ the 4 passes at full density
+      computeNormals(r);
+      const hb = 360 * Math.floor(r[0].h / 360), fadeLen = 2.5 * G.uni.sig;
+      let prev = -1, s = 0;
+      for (let i = 0; i < r.length; i++) {
+        const q = r[i];
+        if (i) s += Math.hypot(q.x - r[i - 1].x, q.y - r[i - 1].y);
+        // the oldest end (where wake points expire) fades out over a blur width instead of ending abruptly
+        const fo = Math.min(1, s / fadeLen), fold = fo * fo * (3 - 2 * fo);
+        const f = Math.min(1, q.ta / life), fin = Math.pow(Math.min(1, q.ta / T.fadeIn), 1.5);
+        const L = 40 * k0 * (1 - f) * (1 - f) * fin * fold, a = base * (1.5 + 4 * f) / 2, hh = a + ext;
+        const l = G.vert(q.x + q.nx * hh, q.y + q.ny * hh, hh, a, L, q.h - hb, 0, 0);
+        G.vert(q.x - q.nx * hh, q.y - q.ny * hh, -hh, a, L, q.h - hb, 0, 0);
+        if (prev >= 0) G.quad(prev, prev + 1, l, l + 1);
+        prev = l;
+      }
+    }
+  }
+
+  // shader constants shared by all koi (they all have the same size)
+  function koiUniforms(f) {
+    const mw = f.maxW, w0 = PROFILE[0] * mw, seg = f.seg, gk = S.glow / 100;
+    const patch = (j, side, r) => [-j * seg, PROFILE[j] * mw * 0.35 * side, r, 60 - j * 4.5];
+    return {
+      sig: f.len * 0.11 * Math.max(1, Math.sqrt(gk)) / 2,   // shadowBlur / 2, as canvas does
+      glowA: gk > 0 ? Math.min(1, 0.7 * gk) : 0, w0, cap: w0 * 1.9, len: f.len,
+      patch: new Float32Array([...patch(2, 0.6, mw * 0.9), ...patch(6, -0.8, mw * 0.8), ...patch(10, 0.5, mw * 0.55)]),
+      dor: new Float32Array([-3 * seg, -11 * seg, mw * 0.09, mw * 0.03])
+    };
   }
 
   // ---------------- scene ----------------
@@ -735,7 +1328,73 @@
     while (fishes.length < n) fishes.push(new Fish());
     while (fishes.length > n) fishes.pop();
   }
+  // ---------------- mouse: koi avoid the cursor and dart off when it touches them ----------------
+  // Only a cursor that moved recently counts (active fades 1 -> 0 between 1.5 and 2.5 s after the last
+  // move), so a cursor left resting somewhere doesn't fence off part of the pond.
+  const mouse = { x: 0, y: 0, active: 0, last: -1e9 };
+  window.addEventListener('mousemove', e => {
+    const dpr = window.devicePixelRatio || 1;
+    mouse.x = e.clientX * dpr; mouse.y = e.clientY * dpr; mouse.last = performance.now();
+  });
+  document.addEventListener('mouseleave', () => { mouse.last = -1e9; });
+
+  // ---------------- food: a click scatters a few pellets; koi that sense them come to eat ----------------
+  // A pellet drops in (starts large and faint, settles small and bright, as if falling onto the water),
+  // is thrown out a little from the click and slowed by the water, then drifts and bobs gently. The
+  // "smell" spreads: nearby koi notice it first, farther ones (up to foodRange) a moment later. Eaten
+  // pellets are sucked into the mouth; uneaten ones sink (shrink and fade) after FOOD_LIFE seconds.
+  const foods = [], FALL = 0.35, FOOD_LIFE = 30, FOOD_MAX = 80, EAT_T = 0.18;
+  const foodRange = (f, len) => Math.max(len * 8, unit * 0.3) * Math.min(1, 0.4 + 0.2 * (f.t - f.delay));
+  function dropFood(x, y) {
+    const len = fishes.length ? fishes[0].len : unit * 0.04, n = 5 + (Math.random() * 4 | 0);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * TAU, v = len * (0.6 + Math.random() * 1.6), da = Math.random() * TAU;
+      foods.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, delay: Math.random() * 0.18, eaten: -1, gone: false,
+        r: Math.max(1.5, len * 0.045) * (0.8 + Math.random() * 0.4), hue: 25 + Math.random() * 20, ph: Math.random() * TAU,
+        dx: Math.cos(da) * len * 0.03, dy: Math.sin(da) * len * 0.03 });   // slow drift
+    }
+    while (foods.length > FOOD_MAX) foods.shift().gone = true;
+    start();   // (a no-op unless the loop is stopped)
+  }
+  function updateFood(dt) {
+    for (const f of foods) {
+      f.t += dt;
+      if (f.eaten >= 0) {                         // being sucked into the eater's mouth
+        f.eaten += dt;
+        if (f.by) { const M = f.by.mouth(), k = Math.min(1, dt * 25); f.x += (M.x - f.x) * k; f.y += (M.y - f.y) * k; }
+        continue;
+      }
+      if (f.t < f.delay) continue;
+      const k = Math.exp(-3.5 * dt); f.vx *= k; f.vy *= k;   // thrown out, then slowed by the water
+      f.x += (f.vx + f.dx) * dt; f.y += (f.vy + f.dy) * dt;
+    }
+    for (let i = foods.length - 1; i >= 0; i--) {
+      const f = foods[i];
+      if (f.eaten >= EAT_T || f.t >= FOOD_LIFE) { f.gone = true; foods.splice(i, 1); }
+    }
+  }
+  // size factor and opacity of a pellet right now (drop-in, bobbing, sinking, eaten pop)
+  function foodLook(f) {
+    const u = f.t - f.delay; if (u <= 0) return null;
+    let s = 1 + 0.08 * Math.sin(f.t * 1.7 + f.ph), a = 1;
+    if (u < FALL) { const k = 1 - u / FALL; s += 1.6 * k * k; a = 1 - k * k; }
+    const left = FOOD_LIFE - f.t;
+    if (left < 4) { a *= left / 4; s *= 0.6 + 0.1 * left; }
+    if (f.eaten >= 0) { const e = Math.min(1, f.eaten / EAT_T); s *= 1 - 0.7 * e; a *= 1 - e * e; }   // swallowed
+    return a > 0.004 ? { s, a } : null;
+  }
+  window.addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.target.closest('#panel, #gear')) return;
+    const dpr = window.devicePixelRatio || 1;
+    dropFood(e.clientX * dpr, e.clientY * dpr);
+  });
+
   function step(dt) {
+    // the first animation frame's timestamp can be slightly before start() ran: never step back in time
+    dt = Math.max(0, dt);
+    partDt += dt; partTime += dt;
+    mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
+    updateFood(dt);
     for (const f of fishes) f.update(dt);
   }
   // CANVAS FALLBACK (no WebGL2, lost GPU context, or ?gl=0); looks the same as the WebGL wake.
@@ -767,23 +1426,72 @@
     return blurCanvas;
   }
 
+  const koiGeo = new Geo(), trailGeo = new Geo();
+
+  // ---- floating particles (WebGL only; simulated on the GPU, see createWakeGL) ----
+  // Per koi the shader gets one texture row: (centre x, y, reach, hue), (velocity x, y, length, 0), then
+  // KOI_PTS points (x, y, half-width, 0) from the snout tip to the tail fin tip. Built after buildGL, so it
+  // uses this frame's pose (the body wave included).
+  let partDt = 0, partTime = 0;
+  const partKoi = new Float32Array(MAX_FISH * KOI_TEX_W * 4);
+  function particleFrame() {
+    const dt = Math.min(partDt, 0.1); partDt = 0;
+    if (!S.particles) return null;
+    let nk = 0;
+    for (const f of fishes) {
+      if (!f.g) continue;
+      const { p, dir, w } = f.g, o = nk++ * KOI_TEX_W * 4, len = f.len, cap = w[0] * 1.9, TL = len * 0.3;
+      const pt = (k, x, y, hw) => { const q = o + (2 + k) * 4; partKoi[q] = x; partKoi[q + 1] = y; partKoi[q + 2] = hw; partKoi[q + 3] = 0; };
+      partKoi[o] = p[7].x; partKoi[o + 1] = p[7].y; partKoi[o + 2] = len * 1.5; partKoi[o + 3] = mod360(f.hue - 36);
+      partKoi[o + 4] = f.vx || 0; partKoi[o + 5] = f.vy || 0; partKoi[o + 6] = len; partKoi[o + 7] = 0;
+      pt(0, p[0].x + dir[0].x * cap, p[0].y + dir[0].y * cap, w[0] * 0.4);
+      [0, 3, 6, 10, N - 1].forEach((i, k) => pt(k + 1, p[i].x, p[i].y, w[i]));
+      pt(6, p[N - 1].x - dir[N - 1].x * TL, p[N - 1].y - dir[N - 1].y * TL, TL * 0.35);
+    }
+    return { n: Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6), dt, time: partTime, unit,
+             size: Math.max(0.9, unit * 0.0006), koi: partKoi.subarray(0, nk * KOI_TEX_W * 4), nk };
+  }
+  let cvShown = true;   // the 2D canvas is only shown while the canvas fallback draws
   function render() {
-    const lines = [];
+    const lines = []; WP.n = 0;
     for (const f of fishes) f.collectLines(lines);
+    if (wakeGL && wakeGL.ok) {                    // everything in WebGL: 3 draw calls for the whole scene
+      let trail = null;
+      if (S.wake > 0) {
+        trail = trailGeo; trail.reset();
+        trail.uni = { sig: Math.hypot(unit * 0.005, 0.5 / TRAIL_SCALE) };   // matches the canvas trail's blur
+        for (const f of fishes) f.trailGL(trail);
+      }
+      koiGeo.reset();
+      for (const f of foods) {                    // food first: the koi swim over it
+        const k = foodLook(f); if (!k) continue;
+        const r = f.r * k.s, R = r * 4.5, i = koiGeo.vert(f.x - R, f.y - R, -R, -R, r, k.a, 4, f.hue);
+        koiGeo.vert(f.x + R, f.y - R, R, -R, r, k.a, 4, f.hue); koiGeo.vert(f.x - R, f.y + R, -R, R, r, k.a, 4, f.hue);
+        koiGeo.vert(f.x + R, f.y + R, R, R, r, k.a, 4, f.hue); koiGeo.quad(i, i + 1, i + 2, i + 3);
+      }
+      if (fishes.length) { koiGeo.uni = koiUniforms(fishes[0]); for (const f of fishes) f.buildGL(koiGeo); }
+      wakeGL.draw(lines, trail, koiGeo, particleFrame());
+      if (cvShown) { ctx.clearRect(0, 0, W, H); canvas.style.visibility = 'hidden'; cvShown = false; }
+      return;
+    }
+    // canvas fallback: everything on the 2D canvas
+    if (!cvShown) { canvas.style.visibility = ''; cvShown = true; }
     const trail = S.wake > 0 ? renderTrail() : null;
     ctx.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (wakeGL && wakeGL.ok) {
-      wakeGL.draw(lines, trail);                  // black background, wake and trail on the WebGL canvas
-      ctx.clearRect(0, 0, W, H);                  // the 2D canvas above only holds the koi
-    } else {                                      // canvas fallback: everything on the 2D canvas
-      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-      drawWater(ctx, lines);
-      if (trail) {
-        ctx.globalCompositeOperation = 'lighten';   // one full-screen max blend: trail and wake never stack
-        ctx.drawImage(trail, 0, 0, W, H);
-        ctx.globalCompositeOperation = 'source-over';
-      }
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    drawWater(ctx, lines);
+    if (trail) {
+      ctx.globalCompositeOperation = 'lighten';   // one full-screen max blend: trail and wake never stack
+      ctx.drawImage(trail, 0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    for (const f of foods) {                      // food (same look as the WebGL shader, roughly)
+      const k = foodLook(f); if (!k) continue;
+      const r = f.r * k.s, g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r * 4.5);
+      g.addColorStop(0, hsl(f.hue, 90, 50, 0.45 * k.a)); g.addColorStop(0.45, hsl(f.hue, 90, 50, 0.16 * k.a)); g.addColorStop(1, hsl(f.hue, 90, 50, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, r * 4.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = hsl(f.hue + 10, 90, 78, k.a); ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); ctx.fill();
     }
     for (const f of fishes) f.draw(ctx);
   }
@@ -926,7 +1634,7 @@
   const warm = parseFloat(params.get('warmup') || '0');
   for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
   render();
-  window.__ck = { step, render, S, applySetting, fishes: () => fishes };
+  window.__ck = { step, render, S, applySetting, fishes: () => fishes, foods, mouse, dropFood, gl: wakeGL };
   setStats(true);
   start();
 })();
