@@ -43,7 +43,7 @@
   /*DEFS*/
   const DEFS = [
     { g: 'Jellyfish' },
-    { key: 'jellyCount',  we: 'jellycount',  label: 'Number of jellyfish',  min: 1,  max: 16,  step: 1, def: 7 },
+    { key: 'jellyCount',  we: 'jellycount',  label: 'Number of jellyfish',  min: 1,  max: 32,  step: 1, def: 7 },
     { key: 'moonShare',   we: 'moonshare',   label: 'Share of moon jellies', min: 0, max: 100, step: 1, def: 40, unit: '%' },
     { key: 'jellySize',   we: 'jellysize',   label: 'Jellyfish size',       min: 30, max: 250, step: 1, def: 100, unit: '%' },
     { key: 'swimSpeed',   we: 'swimspeed',   label: 'Swim speed',           min: 20, max: 300, step: 1, def: 100, unit: '%' },
@@ -92,15 +92,23 @@
   }
 
   const TAU = Math.PI * 2;
+  let ribsDirty = true;                                 // a jelly was (re)built: send its tentacles' fixed values to the GPU again
   const wrapAngle = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const mod360 = h => ((h % 360) + 360) % 360;
   const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
 
-  const MAX_V = 256;      // vortices at once (one texel column each)
-  const E_MAX = 16384;    // particles released into vortices (ring buffer on the GPU)
-  const LSTRIDE = 10;     // line vertex: x, y, d, hw, alpha, hue, sat, light, along, kind
+  const MAX_V = 512;      // vortices at once (one texel column each)
+  const E_MAX = 32768;    // particles released into vortices (ring buffer on the GPU); 32 jellies keep ~21,000 alive
+  const JT_W = 9;         // jelly pose texture: texels per jelly (Jelly.pack)
+  const NT = 24, NA = 4, NP = 24;   // tentacles and oral arms per jelly, points along each (arms: 16, moon jelly arms: 8)
   const BSTRIDE = 16;     // bell vertex: x, y, X, Y, P0 (radius, height, tilt, moon), P1 (hue, contraction, bright, seed), P2 (profile k, margin flare, jelly thickness at the top, at the margin)
+
+  // jelly motion constants, also used by the shaders
+  const HN = 96, HDT = 1 / 30;
+  // sway frequencies (rad/s) rounded to whole turns per hour (off by < 0.02): the GPU clock (partTime) wraps hourly
+  const HOURLY = TAU / 3600, hourly = (w, k = 1) => Math.round(w / (k * HOURLY)) * k * HOURLY;
+  const TIP_DRIFT = 1;                                  // experiment: tentacle ends drift with the water (0 = off)
 
   // ---------------- geometry buffers (reused every frame) ----------------
   class Geo {
@@ -247,17 +255,154 @@
         o = vec4(vC * max(clamp(vR - d + 0.5, 0.0, 1.0), 0.4 * exp(-0.5 * d * d / (vR * vR))), 1.0);
       }`;
 
-    // ---- lines: tentacles, oral arms, marginal fringe. d = signed px from the centre line, hw = half-width there
-    const LVS = `#version 300 es
-      precision highp float;
-      layout(location = 0) in vec2 aP; layout(location = 1) in vec4 aQ; layout(location = 2) in vec4 aR;
-      uniform vec2 uRes;
-      out float vD, vHW, vA, vAlong, vKind; out vec3 vC;
+    // ---- lines: tentacles, oral arms, marginal fringe, all built on the GPU. JS sends JT_W texels of pose per jelly
+    // (uJT, Jelly.pack) and its history (uHist); what is fixed for each tentacle / arm (length, lags, phases) sits in uRib.
+    //  1. chain pass: a fragment shader walks each tentacle (row) from its root to point i (column) and writes the
+    //     position into uChain, a float texture;
+    //  2. ribbon pass: no vertex buffers; the vertex shader reads neighbouring points, runs a Catmull-Rom curve through
+    //     them and widens it. All tentacles are one instanced draw, all arms another, all fringe hairs a third.
+    // Rows: tentacle k of jelly j = j * NT + k, arm k = ARM0 + j * NA + k. Length 0 = not there (moon jellies have no
+    // tentacles). See Jelly (the 'tentacles and oral arms' comment) for what the motion means.
+    const ARM0 = MAX_J * NT, glf = x => { const t = String(+x.toPrecision(9)); return /[.e]/.test(t) ? t : t + '.0'; };
+    const JLIB = `
+      precision highp float; precision highp sampler2D;
+      uniform sampler2D uJT, uRib; uniform float uT, uWob;
+      const float PI = 3.14159265;
+      vec4 J(int j, int i) { return texelFetch(uJT, ivec2(i, j), 0); }
+      float sm(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+      // bell frame (x across, y up the axis, z toward the viewer at tilt 0) -> screen
+      vec2 proj(int j, vec3 q) {
+        vec4 a = J(j, 0), b = J(j, 1);
+        return a.xy + a.zw * q.x + b.xy * (q.y * b.z - q.z * b.w);
+      }`;
+    const CHLIB = `#version 300 es
+      ${JLIB}
+      uniform sampler2D uHist; out vec4 o;
+      // a history value lag seconds ago (row 2j: trailing direction, 2j + 1: margin contraction). Sampled every HDT;
+      // younger than the newest sample it blends from the current value, so the roots move smoothly every frame
+      float hist(int row, float lag, float cur, float hT) {
+        if (lag < hT) return cur + (texelFetch(uHist, ivec2(0, row), 0).x - cur) * (lag / hT);
+        float f = min((lag - hT) * ${glf(1 / HDT)}, ${glf(HN - 1.001)}); int i = int(f);
+        return mix(texelFetch(uHist, ivec2(i, row), 0).x, texelFetch(uHist, ivec2(i + 1, row), 0).x, f - float(i));
+      }`;
+    const FULLVS = `#version 300 es
+      void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
+    const TCFS = `${CHLIB}
+      void main() {                                       // ---- sea nettle tentacle ----
+        int i = int(gl_FragCoord.x), row = int(gl_FragCoord.y), j = row / ${NT};
+        vec4 r0 = texelFetch(uRib, ivec2(0, row), 0), r1 = texelFetch(uRib, ivec2(1, row), 0);   // phi, len, lag, ph | tau, dv, fw, fk
+        o = vec4(0.0); if (r0.y <= 0.0) return;
+        float fa0 = texelFetch(uRib, ivec2(2, row), 0).x, phi = r0.x, ph = r0.w, Xr = cos(phi), DS = ${glf(1 / (NP - 1))}, s = float(i) * DS;
+        vec4 d2 = J(j, 2), d3 = J(j, 3), d4 = J(j, 4), d5 = J(j, 5), d6 = J(j, 6);
+        float a = d2.x, ae = d2.y, cm = d3.x, trail = d3.z, hT = d3.w, sd = d4.x;
+        // the root, on the wavy margin: rimR / rimY as in the bell shader
+        float lap = 0.5 - 0.5 * cos(phi * 24.0 - sd * 2.0 * PI);
+        float rr = ae * (1.0 + d2.w + 0.04 * sin(phi * 3.0 + sd * 17.0 + uWob * 3.0) + 0.025 * sin(phi * 5.0 - sd * 9.0 - uWob * 5.0)
+                 + 0.012 * sin(phi * 11.0 + sd * 5.0 + uWob * 8.0) + 0.02 * lap);
+        float ry = ae * (0.045 * sin(phi * 2.0 + sd * 11.0 + uWob * 3.0) + 0.028 * sin(phi * 4.0 - sd * 7.0 - uWob * 4.0) - 0.035 * lap);
+        vec2 p = proj(j, vec3(rr * Xr, ry, rr * sin(phi)));
+        // the straight hanging line, following the trailing direction, with a small sway
+        float seg = r0.y * DS, w1 = uT * ${glf(hourly(1.6))} + ph;
+        for (int k = 1; k <= i; k++) {
+          float q = float(k) * DS, ang = hist(2 * j, q * r0.z, trail, hT) + 0.03 * q * sin(w1 - 9.0 * q);
+          p += vec2(cos(ang), sin(ang)) * seg;
+        }
+        if (i > 0) {                                      // sideways offsets
+          float u = 1.0 - clamp(s / (0.35 + 0.2 * (1.0 - cm)), 0.0, 1.0), soft = 1.0 - u * u * u;   // curve in from the rim
+          float shk = sm(0.0, 0.1, s) * exp(-s * 3.8), lag = s * r1.x;                              // the pump's shockwave
+          float shock = clamp((hist(2 * j + 1, lag, cm, hT) - hist(2 * j + 1, lag + 0.1, cm, hT)) * d5.w, 0.0, 1.2);
+          float ex = exp(-d5.x * 1.2) * sm(0.0, 0.25, d5.x) + exp(-d5.y * 1.2) * sm(0.0, 0.25, d5.y);   // livelier after a pump
+          float live = (0.7 + 0.5 * ex) * a * 0.008 * fa0, flt = sm(0.0, 0.06, s) * (1.0 - 0.6 * s);
+          float fl = sin(uT * r1.z + ph - r1.w * s) * (0.4 + 0.6 * sqrt(max(0.0, 1.0 - Xr * Xr))) + sin(uT * r1.z * 1.7 + ph * 2.0 - r1.w * 1.6 * s) * 0.5;
+          p += J(j, 0).zw * (Xr * (d6.w * soft + d6.z * shock * shk) + flt * fl * live)
+             + d6.xy * ${glf(TIP_DRIFT)} * r1.y * pow(sm(0.8, 1.0, s), 1.5);                         // the loose ends drift with the water
+        }
+        o = vec4(p, 0.0, 1.0);
+      }`;
+    const ACFS = `${CHLIB}
+      void main() {                                       // ---- oral arm ----
+        int i = int(gl_FragCoord.x), row = int(gl_FragCoord.y), j = (row - ${ARM0}) / ${NA};
+        vec4 r0 = texelFetch(uRib, ivec2(0, row), 0), d2 = J(j, 2), d3 = J(j, 3), d5 = J(j, 5);
+        bool moon = J(j, 4).w > 0.5; int n = moon ? 8 : 16;
+        o = vec4(0.0); if (r0.y <= 0.0 || i >= n) return;
+        float Xr = cos(r0.x), ph = r0.w, DS = 1.0 / float(n - 1), seg = r0.y * DS, sw = J(j, 7)[(row - ${ARM0}) % ${NA}];
+        float splay = moon ? 0.5 : 0.2, sway = moon ? 0.2 : 0.14, q = d5.x, q2 = d5.y;
+        vec2 p = proj(j, vec3(d2.y * 0.12 * Xr, d2.z * 0.05, d2.y * 0.12 * sin(r0.x)));
+        // the ripple of this pulse (q) and of the one before (q2): enters at the root, runs down at ~0.85 lengths/s
+        float A = 0.3 * d5.z, r1 = A * exp(-q * 1.3), r2 = A * exp(-q2 * 1.3);
+        for (int k = 1; k <= i; k++) {
+          float s = float(k) * DS;
+          float ang = hist(2 * j, s * r0.z, d3.z, d3.w) - Xr * splay * (1.0 - s) * (1.0 - s) + sway * s * sin(uT * ${glf(hourly(1.1))} - s * 7.0 + ph)
+            + s * (r1 * sm(0.0, 0.2, q * 0.85 - s) * sin(q * 5.0 - s * 6.0 + ph * 0.3) + r2 * sm(0.0, 0.2, q2 * 0.85 - s) * sin(q2 * 5.0 - s * 6.0 + ph * 0.3))
+            + sw * pow(s, 1.3);
+          p += vec2(cos(ang), sin(ang)) * seg;
+        }
+        o = vec4(p, 0.0, 1.0);
+      }`;
+    // ribbons. vD = signed px from the centre line, vHW = half-width there
+    const LOUT = `
+      uniform vec2 uRes; out float vD, vHW, vA, vAlong, vKind; out vec3 vC;
       ${LIB}
+      // widen the curve at P (neighbours A, B) to half-width w (pad: room for per-pixel edge detail)
+      void emit(vec2 P, vec2 A, vec2 B, float w, float pad, float alpha, vec3 hslc, float along, float kind) {
+        vec2 t = B - A; float l = length(t); t = l > 0.0 ? t / l : vec2(0.0);
+        float e = (max(w, 0.6) * pad + 1.0) * ((gl_VertexID & 1) == 0 ? 1.0 : -1.0);
+        vD = e; vHW = w; vA = alpha; vAlong = along; vKind = kind; vC = hsl(hslc.x, hslc.y, hslc.z);
+        vec2 p = P + vec2(-t.y, t.x) * e; gl_Position = ${TOCLIP};
+      }
+      void none() { vD = vHW = vA = vAlong = vKind = 0.0; vC = vec3(0.0); gl_Position = vec4(2.0, 2.0, 0.0, 1.0); }`;
+    const RVS = `#version 300 es
+      ${JLIB}
+      uniform sampler2D uChain; uniform int uK, uArm;       // uK: curve samples per segment
+      ${LOUT}
+      int ROW, N_;
+      vec2 at(int i) { return texelFetch(uChain, ivec2(clamp(i, 0, N_ - 1), ROW), 0).xy; }
+      vec2 curve(int m) {                                 // Catmull-Rom through the chain, sample m
+        m = clamp(m, 0, (N_ - 1) * uK);
+        int i = m / uK; float t = float(m - i * uK) / float(uK), t2 = t * t, t3 = t2 * t;
+        if (m == i * uK) return at(i);
+        return 0.5 * ((-t + 2.0 * t2 - t3) * at(i - 1) + (2.0 - 5.0 * t2 + 3.0 * t3) * at(i) + (t + 4.0 * t2 - 3.0 * t3) * at(i + 1) + (t3 - t2) * at(i + 2));
+      }
       void main() {
-        vD = aQ.x; vHW = aQ.y; vA = aQ.z; vAlong = aR.z; vKind = aR.w;
-        vC = hsl(aQ.w, aR.x, aR.y);
-        vec2 p = aP; gl_Position = ${TOCLIP};
+        bool arm = uArm == 1; int j = gl_InstanceID / (arm ? ${NA} : ${NT});
+        ROW = gl_InstanceID + (arm ? ${ARM0} : 0);
+        vec4 r0 = texelFetch(uRib, ivec2(0, ROW), 0), d4 = J(j, 4);   // phi, len, lag, ph | seed, hue, brightness, moon
+        if (r0.y <= 0.0) { none(); return; }
+        bool moon = d4.w > 0.5; N_ = arm ? (moon ? 8 : 16) : ${NP};
+        int M = (N_ - 1) * uK, m = min(gl_VertexID >> 1, M);   // shorter ones: the rest collapses into the tip
+        float s = float(m) / float(M), a = J(j, 2).x, hue = d4.y, br = d4.z;
+        vec2 P = curve(m), A = curve(m - 1), B = curve(m + 1);
+        if (!arm) {                                       // a thick pink bulb at the root, then a thin lavender line fading to the tip
+          float pink = sm(0.07, 0.02, s), tw = max(0.35, a * 0.006), tb = max(0.7, a * 0.015), back = sin(r0.x) * J(j, 1).z < 0.0 ? 0.6 : 1.0;
+          emit(P, A, B, tw * (1.0 - 0.55 * s) + (tb - tw) * pink, 1.0, (0.5 + 0.4 * pink) * pow(1.0 - s, 0.7) * br * back,
+               vec3(hue + 55.0 + 55.0 * pink, 0.45 + 0.15 * pink, 0.72 + 0.06 * pink), 0.0, 0.0);
+        } else {                                          // a broad translucent curtain, narrow at the mouth, widest a third down,
+          // tapering to a point; it twists slowly (width |cos|); crinkled edges and creases are drawn per pixel (kind 1)
+          float tw = 0.55 + 0.45 * abs(cos(s * PI * (moon ? 1.5 : 2.2) + uT * ${glf(hourly(0.5))} + r0.w));
+          float w = (a * (moon ? 0.07 : 0.31) * sm(0.0, 0.3, s) * pow(1.0 - s, 0.8) + a * 0.03 * (1.0 - s)) * tw;
+          emit(P, A, B, w, 1.22, (moon ? 0.5 : 0.75) * pow(1.0 - s, 0.5) * sm(0.0, 0.08, s + 0.02) * br * (1.3 - 0.3 * tw),
+               moon ? vec3(hue + 10.0, 0.25, 0.85) : vec3(hue + 5.0, 0.65, 0.62), s * r0.y / (a * 0.035), 1.0);
+        }
+      }`;
+    const HAIRS = 96;                                   // moon jelly: the fine fringe of short tentacles all round the margin
+    const HVS = `#version 300 es
+      ${JLIB}
+      ${LOUT}
+      void main() {
+        int j = gl_InstanceID / ${HAIRS}, k = gl_InstanceID % ${HAIRS}, i = gl_VertexID >> 1;
+        vec4 d2 = J(j, 2), d4 = J(j, 4);
+        if (d4.w < 0.5) { none(); return; }
+        float phi = float(k) * ${glf(TAU / HAIRS)}, c = cos(phi), s = sin(phi), a = d2.x, ae = d2.y;
+        float sway = 0.15 * sin(uT * ${glf(hourly(1.3))} + float(k) * 1.7), spread = 0.3 + 0.35 * J(j, 3).y;
+        float len = a * 0.14 * (0.75 + 0.5 * float((k * 7919) % 13) / 13.0);
+        vec3 d = normalize(vec3(c * spread - sway * s, -0.95, s * spread + sway * c));
+        vec2 q[3];
+        for (int n = 0; n < 3; n++) {
+          float f = float(n) * 0.5 * len, b = f * f / len * 0.2;
+          q[n] = proj(j, vec3(ae * c, 0.0, ae * s) + d * f + vec3(c, 0.0, s) * b);
+        }
+        emit(q[i], q[max(i - 1, 0)], q[min(i + 1, 2)], max(0.35, a * 0.004), 1.0, 0.45 * (1.0 - 0.35 * float(i)) * d4.z * (s * J(j, 1).z < 0.0 ? 0.6 : 1.0),
+             vec3(d4.y + 80.0, 0.3, 0.82), 0.0, 0.0);
       }`;
     const LFS = `#version 300 es
       precision highp float;
@@ -322,6 +467,7 @@
         vec3 V = vec3(0.0, st, ct);
         float mb = clamp(qb.y / max(fwidth(qb.y), 1e-3) + 0.5, 0.0, 1.0);
         float mf = clamp(qf.y / max(fwidth(qf.y), 1e-3) + 0.5, 0.0, 1.0);
+        if (sil <= 0.0 || max(mb, mf) <= 0.0) return vec3(0.0);   // beside the cap: done (after the derivatives)
         vec3 col = (moonShell(qb, a, h, hue, V) * mb * 0.3 + moonShell(qf, a, h, hue, V) * mf) * sil;
         ALPHA_ = 0.35 * sil * max(mb, mf);
         float yg = 0.3 * h, sst = ast < 1e-3 ? 1e-3 : st;
@@ -360,30 +506,30 @@
       }
       void rimAt(vec3 q) { float phi = atan(q.z, q.x); WR_ = rimR(phi); WY_ = rimY(phi) * R_; }
       // radius at height y; the margin sits at y = WY_ and the wobble fades out toward the apex
-      float prof(float y, float R, float H) {
-        float u = clamp((y - WY_) / (H - WY_), 0.0, 1.0);
-        return R * sqrt(max(1.0 - pow(u, K_), 0.0)) * (1.0 + FL_ * exp(-u * 9.0) + WR_ * exp(-u * 4.0));
-      }
-      float slope(float y, float R, float H) {          // d radius / d y, clamped (infinite at the apex)
-        float e = H * 0.01;
-        return clamp((prof(y + e, R, H) - prof(y - e, R, H)) / (2.0 * e), -4.0, 4.0);
+      // returns (radius, d radius / d y); the slope is clamped (infinite at the apex)
+      vec2 prof(float y, float R, float H) {
+        float w = 1.0 / (H - WY_), u = (y - WY_) * w;
+        if (u <= 0.0) return vec2(R * (1.0 + FL_ + WR_), 0.0);
+        if (u >= 1.0) return vec2(0.0);
+        float p = pow(u, K_), A = sqrt(max(1.0 - p, 1e-6)), e9 = FL_ * exp(-u * 9.0), e4 = WR_ * exp(-u * 4.0), B = 1.0 + e9 + e4;
+        return vec2(R * A * B, clamp(R * w * (-0.5 * K_ * p / (u * A) * B - A * (9.0 * e9 + 4.0 * e4)), -4.0, 4.0));
       }
       float outerD(vec3 q) {                            // pseudo-distance (px) to the outside, closed at the margin
-        float dr = slope(q.y, R_, H_);
-        return max((length(q.xz) - prof(q.y, R_, H_)) / sqrt(1.0 + dr * dr), max(WY_ - q.y, q.y - H_));
+        vec2 r = prof(q.y, R_, H_);
+        return max((length(q.xz) - r.x) / sqrt(1.0 + r.y * r.y), max(WY_ - q.y, q.y - H_));
       }
       float innerD(vec3 q) {                            // pseudo-distance to the cavity (open downward)
-        float Ri = R_ - TM_, Hi = H_ - TT_, dr = slope(q.y, Ri, Hi);
-        return max((length(q.xz) - prof(q.y, Ri, Hi)) / sqrt(1.0 + dr * dr), q.y - Hi);
+        float Hi = H_ - TT_; vec2 r = prof(q.y, R_ - TM_, Hi);
+        return max((length(q.xz) - r.x) / sqrt(1.0 + r.y * r.y), q.y - Hi);
       }
       float sdf(vec3 q) { rimAt(q); return max(outerD(q), -innerD(q)); }   // < 0 inside the jelly
-      float refine(vec3 O, vec3 D, float lo, float hi) {  // bisection: sdf changes sign between lo and hi
-        float flo = sdf(O + D * lo);
-        for (int k = 0; k < 6; k++) {
-          float m = 0.5 * (lo + hi), fm = sdf(O + D * m);
-          if ((fm > 0.0) == (flo > 0.0)) { lo = m; flo = fm; } else hi = m;
+      // where sdf crosses zero between lo and hi (values flo, fhi of opposite sign): false position, two refinements
+      float refine(vec3 O, vec3 D, vec4 c) {              // c = (lo, hi, flo, fhi)
+        for (int k = 0; k < 2; k++) {
+          float m = mix(c.x, c.y, clamp(c.z / (c.z - c.w), 0.05, 0.95)), fm = sdf(O + D * m);
+          if ((fm > 0.0) == (c.z > 0.0)) { c.x = m; c.z = fm; } else { c.y = m; c.w = fm; }
         }
-        return 0.5 * (lo + hi);
+        return mix(c.x, c.y, c.z / (c.z - c.w));
       }
       // a point where the view ray crosses a surface: shaded as the outer surface, the inner one or the rim face
       vec3 nettleSurf(vec3 q, vec3 V, float hue, float sd) {
@@ -394,7 +540,7 @@
         vec3 rim = hsl(hue - 15.0, 0.85, 0.7) * ring * 0.9 + hsl(hue + 110.0, 0.6, 0.78) * bulb * 0.8;
         bool inner = abs(innerD(q)) < abs(outerD(q));
         float Ri = R_ - TM_, Hi = H_ - TT_, R = inner ? Ri : R_, H = inner ? Hi : H_;
-        float dr = slope(q.y, R, H);
+        float dr = prof(q.y, R, H).y;
         vec3 n = rho > 1e-3 ? normalize(vec3(q.x / rho, -dr, q.z / rho)) : vec3(0.0, 1.0, 0.0);
         float fr = 1.0 - abs(dot(n, V)), u = clamp(ym / (H - WY_), 0.0, 1.0);
         if (inner) {                                    // subumbrella: fainter, with fine circular muscle bands
@@ -444,16 +590,19 @@
         float s0 = sqrt(dsc), t0 = -b - s0, t1 = -b + s0;
         // march: first entry / first exit / last entry / last exit, the closest approach, and the length of
         // ray inside the jelly (thick jelly glows more: the top, the rim seen edge-on)
+        // Steps are as long as the distance to the jelly allows (open water, the cavity), never shorter than dt (1/64 of
+        // the way, at least a pixel: small bells need fewer). Each crossing is kept as its bracket (t, t, sdf, sdf).
         const int N = 64;
-        float dt = (t1 - t0) / float(N), fp = sdf(O + D * t0), mn = fp, tmn = t0, L = 0.0;
-        float e1 = -1e9, x1 = -1e9, eL = -1e9, xL = -1e9;
-        for (int i = 1; i <= N; i++) {
-          float t = t0 + dt * float(i), f = sdf(O + D * t);
-          if (f < mn) { mn = f; tmn = t; }
-          if (fp > 0.0 && f <= 0.0) { if (e1 < -1e8) e1 = t; eL = t; }
-          if (fp <= 0.0 && f > 0.0) { if (x1 < -1e8) x1 = t; xL = t; }
-          L += dt * clamp(0.5 - f / dt, 0.0, 1.0);
-          fp = f;
+        float dt = max((t1 - t0) / float(N), 1.0), t = t0, fp = sdf(O + D * t0), mn = fp, tmn = t0, L = 0.0;
+        float e1 = -1e9, x1 = -1e9, eL = -1e9, xL = -1e9; vec4 ce, cx, cel, cxl;
+        for (int i = 1; i <= N && t < t1; i++) {
+          float ds = min(max(dt, 0.8 * abs(fp)), t1 - t + 1e-3), tn = t + ds, f = sdf(O + D * tn);
+          if (f < mn) { mn = f; tmn = tn; }
+          if (fp > 0.0 && f <= 0.0) { cel = vec4(t, tn, fp, f); eL = tn; if (e1 < -1e8) { e1 = tn; ce = cel; } }
+          if (fp <= 0.0 && f > 0.0) { cxl = vec4(t, tn, fp, f); xL = tn; if (x1 < -1e8) { x1 = tn; cx = cxl; } }
+          float lo = min(f, fp), hi = max(f, fp);
+          L += ds * (hi <= 0.0 ? 1.0 : lo >= 0.0 ? 0.0 : lo / (lo - hi));
+          fp = f; t = tn;
         }
         float cov = clamp(0.5 - mn, 0.0, 1.0);             // anti-aliased silhouette
         vec3 col = hsl(hue, 0.85, 0.6) * exp(-max(mn, 0.0) / (0.025 * R_ + 1.5)) * 0.22 * uGlow;   // glowing edge
@@ -464,11 +613,11 @@
         if (e1 < -1e8 || xL < -1e8) {                     // grazing: no clean crossing between samples
           col += nettleSurf(O + D * tmn, V, hue, sd) * cov;
         } else {
-          col += nettleSurf(O + D * refine(O, D, e1 - dt, e1), V, hue, sd) * 0.12 * cov;   // far side, seen through the jelly
-          col += nettleSurf(O + D * refine(O, D, xL - dt, xL), V, hue, sd) * cov;
+          col += nettleSurf(O + D * refine(O, D, ce), V, hue, sd) * 0.12 * cov;   // far side, seen through the jelly
+          col += nettleSurf(O + D * refine(O, D, cxl), V, hue, sd) * cov;
           if (two) {
-            col += nettleSurf(O + D * refine(O, D, x1 - dt, x1), V, hue, sd) * 0.2 * cov;
-            col += nettleSurf(O + D * refine(O, D, eL - dt, eL), V, hue, sd) * 0.7 * cov;
+            col += nettleSurf(O + D * refine(O, D, cx), V, hue, sd) * 0.2 * cov;
+            col += nettleSurf(O + D * refine(O, D, cel), V, hue, sd) * 0.7 * cov;
           }
         }
         col += nettleInside(X, Y, ct, st, hue, sd) * cov * (two ? 0.7 : 1.0);
@@ -531,7 +680,23 @@
       R.eu = compile(EUVS, NOFS, ['oA', 'oB']); R.euU = uniforms(R.eu, FIELD_U);
       R.ar = compile(ARVS, PFS); R.arU = uniforms(R.ar, ['uRes', 'uSize', 'uTime', 'uBright', 'uPB']);
       R.er = compile(ERVS, PFS); R.erU = uniforms(R.er, ['uRes', 'uSize', 'uTime', 'uBright', 'uVB']);
-      R.l = compile(LVS, LFS); R.lU = uniforms(R.l, ['uRes', 'uBright']); R.lG = geoVAO([2, 4, 4], LSTRIDE);
+      if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('no float render targets');
+      const JU = ['uJT', 'uRib', 'uHist', 'uChain', 'uT', 'uWob', 'uRes', 'uBright', 'uK', 'uArm'];
+      R.tc = compile(FULLVS, TCFS); R.tcU = uniforms(R.tc, JU);
+      R.ac = compile(FULLVS, ACFS); R.acU = uniforms(R.ac, JU);
+      R.r = compile(RVS, LFS); R.rU = uniforms(R.r, JU);
+      R.h = compile(HVS, LFS); R.hU = uniforms(R.h, JU);
+      R.ev = gl.createVertexArray();                    // the ribbons have no vertex buffers
+      const tex = (fmt, w, h) => {
+        const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        return t;
+      };
+      R.jt = tex(gl.RGBA32F, JT_W, MAX_J); R.ht = tex(gl.R32F, HN, 2 * MAX_J);
+      R.rt = tex(gl.RGBA32F, 3, MAX_J * (NT + NA)); R.ct = tex(gl.RGBA32F, NP, MAX_J * (NT + NA));
+      R.cf = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, R.cf);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.ct, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      ribsDirty = true;
       R.b = compile(BVS, BFS); R.bU = uniforms(R.b, ['uRes', 'uBright', 'uGlow', 'uWob']); R.bG = geoVAO([2, 2, 4, 4, 4], BSTRIDE);
       R.tf = gl.createTransformFeedback();
       R.vt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, R.vt);
@@ -572,6 +737,32 @@
       gl.bindVertexArray(null);
       P.cur = dst;
     }
+    const JTEX = [['uJT', 2, 'jt'], ['uHist', 3, 'ht'], ['uRib', 4, 'rt'], ['uChain', 5, 'ct']];   // texture units
+    function jellyUniforms(u, f) {
+      for (const [n, i] of JTEX) if (u[n]) gl.uniform1i(u[n], i);
+      gl.uniform1f(u.uT, f.time); if (u.uWob) gl.uniform1f(u.uWob, wobClock(f.time));
+      if (u.uRes) { gl.uniform2f(u.uRes, cv.width, cv.height); gl.uniform1f(u.uBright, S.brightness / 100); }
+    }
+    function chainPass(f) {                             // upload the poses, then work out every point of every tentacle and arm
+      const n = f.jn;
+      for (const [, i, t] of JTEX) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t === 'ct' ? null : R[t]); }
+      gl.activeTexture(gl.TEXTURE2); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, JT_W, n, gl.RGBA, gl.FLOAT, f.jt);
+      gl.activeTexture(gl.TEXTURE3); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HN, 2 * n, gl.RED, gl.FLOAT, f.hist);
+      if (ribsDirty) { gl.activeTexture(gl.TEXTURE4); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 3, MAX_J * (NT + NA), gl.RGBA, gl.FLOAT, packRibs()); ribsDirty = false; }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.cf); gl.disable(gl.BLEND); gl.bindVertexArray(R.ev);
+      gl.viewport(0, 0, NP, n * NT); gl.useProgram(R.tc); jellyUniforms(R.tcU, f); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.viewport(0, ARM0, 16, n * NA); gl.useProgram(R.ac); jellyUniforms(R.acU, f); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.enable(gl.BLEND); gl.bindVertexArray(null);
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, R.ct); gl.activeTexture(gl.TEXTURE0);
+    }
+    function drawLines(f) {
+      gl.bindVertexArray(R.ev);
+      gl.useProgram(R.r); jellyUniforms(R.rU, f);
+      const strip = (arm, n, k) => { gl.uniform1i(R.rU.uArm, arm); gl.uniform1i(R.rU.uK, k); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * ((arm ? 15 : NP - 1) * k + 1), n); };
+      strip(0, f.jn * NT, f.segMax > 24 ? 4 : 2); strip(1, f.jn * NA, 4);
+      gl.useProgram(R.h); jellyUniforms(R.hU, f); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 6, f.jn * HAIRS);
+      gl.bindVertexArray(null);
+    }
     function drawGeo(G, P, g) {
       gl.bindVertexArray(G.v);
       gl.bindBuffer(gl.ARRAY_BUFFER, G.b); gl.bufferData(gl.ARRAY_BUFFER, g.v.subarray(0, g.n * g.s), gl.STREAM_DRAW);
@@ -587,12 +778,18 @@
     return {
       get ok() { return ok && !gl.isContextLost(); },
       resize(w, h) { cv.width = w; cv.height = h; },
+      chain(j, k, arm) {                                // for tests: the points of jelly j's tentacle (or arm) k, [x, y, 0, 1] each
+        const d = new Float32Array(NP * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, R.cf);
+        gl.readPixels(0, arm ? ARM0 + j * NA + k : j * NT + k, NP, 1, gl.RGBA, gl.FLOAT, d); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return d;
+      },
       particleState(which) {                            // for tests: read particle state back from the GPU
         const P = which === 'e' ? EP : AP, d = new Float32Array(P.n * 8);
         gl.bindBuffer(gl.ARRAY_BUFFER, P.buf[P.cur]); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, d);
         return d;
       },
       draw(f) {
+        chainPass(f);
         gl.viewport(0, 0, cv.width, cv.height);
         gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE);   // everything is light: additive
@@ -621,10 +818,7 @@
         gl.uniform2f(R.erU.uRes, cv.width, cv.height); gl.uniform1f(R.erU.uSize, f.size); gl.uniform1f(R.erU.uTime, f.time);
         gl.uniform1f(R.erU.uBright, S.brightness / 100); gl.uniform1f(R.erU.uVB, S.vortexBright / 100);
         gl.bindVertexArray(EP.vao[EP.cur]); gl.drawArrays(gl.POINTS, 0, EP.n); gl.bindVertexArray(null);
-        if (f.lines.ni) {
-          gl.useProgram(R.l); gl.uniform2f(R.lU.uRes, cv.width, cv.height); gl.uniform1f(R.lU.uBright, S.brightness / 100);
-          drawGeo(R.lG, R.l, f.lines);
-        }
+        drawLines(f);
         if (f.bells.ni) {
           gl.useProgram(R.b); gl.uniform2f(R.bU.uRes, cv.width, cv.height); gl.uniform1f(R.bU.uBright, S.brightness / 100);
           gl.uniform1f(R.bU.uGlow, S.glow / 100); gl.uniform1f(R.bU.uWob, wobClock(f.time));
@@ -651,7 +845,7 @@
   }
 
   // ---------------- the water: slow current + vortices (same formulas as the particle shaders) ----------------
-  let simT = 0, partTime = 0, partDt = 0, hueShift = 0;
+  let partTime = 0, partDt = 0, hueShift = 0;
   const F = { x: 0, y: 0 };
   // the loop current's top speed: at 100% 3% of the screen's short side per second
   const curSpeed = () => S.current / 100 * 0.03 * unit;
@@ -663,35 +857,72 @@
   // A vortex: position, circulation G (signed), core radius. Shed in counter-rotating pairs (a 2D slice of a
   // vortex ring), which carry each other along and slowly spread out and fade.
   const vortices = [];
-  const vortG = v => v.G0 * Math.min(1, v.age / 0.15) * Math.exp(-v.age / (v.life * 0.45)) * clamp((v.life - v.age) / (v.life * 0.25), 0, 1);
+  const vortG = v => v.G0 * Math.min(1, v.age / 0.15) * Math.exp(-v.age / (v.life * 0.45)) * clamp((v.life - v.age) / (v.life * 0.25), 0, 1) * v.fade;
   const vortRc2 = v => v.rc0 * v.rc0 * (1 + 0.5 * v.age);
-  function pushVortex(x, y, G, rc, hue) {
+  // owner: the jelly that shed it (null: the cursor), for its fair share (shareVortices)
+  function pushVortex(x, y, G, rc, hue, owner = null) {
     const h = hue * Math.PI / 180;
-    vortices.push({ x, y, G0: G, rc0: rc, age: 0, life: S.vortexLife, hc: Math.cos(h), hs: Math.sin(h), G: 0, rc2: rc * rc });
-    while (vortices.length > MAX_V) vortices.shift();
+    vortices.push({ x, y, G0: G, rc0: rc, age: 0, life: S.vortexLife, hc: Math.cos(h), hs: Math.sin(h), G: 0, rc2: rc * rc, ux: 0, uy: 0, fresh: true, owner, fade: 1, out: false });
+    while (vortices.length > MAX_V) vortices.shift();   // a safety net only: shareVortices keeps it from getting here
   }
   // a pair centred on (cx, cy), half a span r apart, that drives the water between them along (dx, dy) at speed Uc
-  function addPair(cx, cy, dx, dy, r, Uc, rc, hue) {
+  function addPair(cx, cy, dx, dy, r, Uc, rc, hue, owner) {
     const nx = -dy, ny = dx, G = Uc * Math.PI * (r * r + rc * rc) / r;
-    pushVortex(cx + nx * r, cy + ny * r, G, rc, hue);
-    pushVortex(cx - nx * r, cy - ny * r, -G, rc, hue);
+    pushVortex(cx + nx * r, cy + ny * r, G, rc, hue, owner);
+    pushVortex(cx - nx * r, cy - ny * r, -G, rc, hue, owner);
   }
-  function induced(x, y, list, out, skip) {           // adds the velocity the vortices in list induce at (x, y)
-    for (let i = 0; i < list.length; i++) {
-      const v = list[i]; if (v === skip) continue;
-      const dx = x - v.x, dy = y - v.y, k = v.G * 0.15915494 / (dx * dx + dy * dy + v.rc2);
-      out.x -= dy * k; out.y += dx * k;
+  // The velocity every vortex gets from all others, each pair once, on flat arrays (n² / 2 pairs; ~5x faster than
+  // going through the objects). Recomputed at most ~40 times a second (VSTEP): positions still move every frame, and a
+  // vortex's velocity changes slowly. A new vortex gets its own at once.
+  const VSTEP = 1 / 45, VX = new Float64Array(MAX_V), VY = new Float64Array(MAX_V), VGk = new Float64Array(MAX_V), VR = new Float64Array(MAX_V);
+  const VUx = new Float64Array(MAX_V), VUy = new Float64Array(MAX_V), VU = { x: 0, y: 0 };
+  let vClock = 0;
+  function vortexVelocities(all) {
+    const n = vortices.length;
+    for (let i = 0; i < n; i++) { const v = vortices[i]; VX[i] = v.x; VY[i] = v.y; VGk[i] = v.G * 0.15915494; VR[i] = v.rc2; VUx[i] = VUy[i] = 0; }
+    for (let i = 0; i < n; i++) {
+      if (!all && !vortices[i].fresh) continue;
+      const x = VX[i], y = VY[i], gi = VGk[i], ri = VR[i]; let ux = 0, uy = 0;
+      if (all) for (let j = i + 1; j < n; j++) {
+        const dx = x - VX[j], dy = y - VY[j], d2 = dx * dx + dy * dy, a = VGk[j] / (d2 + VR[j]), b = gi / (d2 + ri);
+        ux -= dy * a; uy += dx * a; VUx[j] += dy * b; VUy[j] -= dx * b;
+      } else for (let j = 0; j < n; j++) {
+        if (j === i) continue;
+        const dx = x - VX[j], dy = y - VY[j], a = VGk[j] / (dx * dx + dy * dy + VR[j]);
+        ux -= dy * a; uy += dx * a;
+      }
+      VUx[i] += ux; VUy[i] += uy;
+    }
+    for (let i = 0; i < n; i++) {
+      const v = vortices[i]; if (!all && !v.fresh) continue;
+      flowAt(v.x, v.y, VU); v.ux = VU.x + VUx[i]; v.uy = VU.y + VUy[i]; v.fresh = false;
     }
   }
-  const VU = { x: 0, y: 0 };
+  // Fair shares: when the slots run short, every jelly may keep an equal share of them (the cursor two), and the
+  // oldest beyond that fade out within ~0.4 s. Nothing ever pops, and one busy jelly can't push out another's wake.
+  // With few jellies nobody reaches the limit.
+  const VSOFT = Math.round(MAX_V * 0.8), held = new Map();
+  function shareVortices() {
+    const live = vortices.length; if (live < VSOFT * 0.9) return;
+    const share = VSOFT / (jellies.length + (mouse.active > 0 ? 2 : 0));
+    held.clear();
+    for (let i = live - 1; i >= 0; i--) {               // newest first
+      const v = vortices[i]; if (v.out) continue;
+      const h = (held.get(v.owner) || 0) + 1; held.set(v.owner, h);
+      if (h > Math.max(2, share * (v.owner === null ? 2 : 1))) v.out = true;
+    }
+  }
   function updateVortices(dt) {
-    for (const v of vortices) { v.G = vortG(v); v.rc2 = vortRc2(v); }
+    let fresh = false, m = 0;
+    shareVortices();
+    for (const v of vortices) { if (v.out) v.fade = Math.max(0, v.fade - dt / 0.4); v.G = vortG(v); v.rc2 = vortRc2(v); fresh = fresh || v.fresh; }
+    const all = (vClock += dt) >= VSTEP; if (all) vClock = 0;
+    if (all || fresh) vortexVelocities(all);
     for (const v of vortices) {
-      flowAt(v.x, v.y, VU); induced(v.x, v.y, vortices, VU, v);
-      v.ux = VU.x; v.uy = VU.y;
+      v.x += v.ux * dt; v.y += v.uy * dt; v.age += dt;
+      if (v.age < v.life && v.fade > 0) vortices[m++] = v;
     }
-    for (const v of vortices) { v.x += v.ux * dt; v.y += v.uy * dt; v.age += dt; }
-    for (let i = vortices.length - 1; i >= 0; i--) if (vortices[i].age >= vortices[i].life) vortices.splice(i, 1);
+    vortices.length = m;
   }
 
   // ---- released particles: queued here, written into the GPU ring buffer on the next render ----
@@ -712,7 +943,6 @@
   // inward on each pump. The splay follows the margin's contraction with a delay growing toward the tip, so the
   // inward pull runs down each tentacle as a wave. The jelly keeps a short history of the trailing direction and
   // of the margin's contraction (HN samples, HDT apart).
-  const HN = 96, HDT = 1 / 30;
   const wobClock = t => (t % 60) / 60 * TAU;            // the margin waves' clock (shader uWob), seamless over the hourly wrap
   // One pulse, p in [0, 1): 0 = fully open, PEAK = fully contracted. A quick eased contraction, then a relaxation
   // (1-x)^3 (1+3x): fastest early on, then easing gently into fully open, with no second burst before the next
@@ -720,15 +950,24 @@
   // The margin runs MARGIN_LEAD ahead of the cap, so the brim starts moving inward before the cap has finished
   // widening.
   const PEAK = 0.22, MARGIN_LEAD = 0.07;
-  const NETTLE_SQUEEZE = 0.22;
-  const TIP_DRIFT = 1;                                  // experiment: tentacle ends drift with the water (0 = off)                          // how much a sea nettle's bell narrows when fully contracted
+  const NETTLE_SQUEEZE = 0.22;                          // how much a sea nettle's bell narrows when fully contracted
   const pulseShape = p => {
     p -= Math.floor(p);
     if (p < PEAK) return 0.5 - 0.5 * Math.cos(Math.PI * p / PEAK);
     const x = (p - PEAK) / (1 - PEAK), u = 1 - x;
     return u * u * u * (1 + 3 * x);
   };
-  const TX = new Float32Array(64), TY = new Float32Array(64);
+  // what the GPU needs (Jelly.pack, packRibs): poses and histories every frame, the fixed values of each tentacle and
+  // arm only when a jelly is (re)built
+  const jellyData = new Float32Array(MAX_J * JT_W * 4), histData = new Float32Array(MAX_J * 2 * HN), ribData = new Float32Array(MAX_J * (NT + NA) * 12);
+  function packRibs() {
+    ribData.fill(0);
+    jellies.forEach((j, i) => {
+      j.tents.forEach((T, k) => ribData.set([T.phi, T.len, T.lag, T.ph, T.tau, T.dv, T.fw, T.fk, T.fa], (i * NT + k) * 12));
+      j.arms.forEach((T, k) => ribData.set([T.phi, T.len, T.lag, T.ph], (MAX_J * NT + i * NA + k) * 12));
+    });
+    return ribData;
+  }
 
   // ---------------- jellyfish ----------------
   // Seen from the side. (x, y) is the centre of the bell's margin; theta is the heading of the bell's axis
@@ -737,6 +976,7 @@
   // coast. Life cycle (mode): 'up' = swim up; at the top 'sink' = weak, slow pulses while it floats down; near the
   // bottom it swims up again. The bell stays close to upright (user: sideways headings look wrong).
   let jellies = [], tiltSign = 1;
+  // tents / arms hold only fixed values and the arms' springs; their shapes live on the GPU
   class Jelly {
     constructor(moon) {
       this.moon = moon;
@@ -781,118 +1021,40 @@
       this.g = { a, ae, he, k, fl, rm: ae * (1 + fl), ux, uy, nx: -uy, ny: ux, ct: Math.cos(this.tilt), st: Math.sin(this.tilt) };
       return this.g;
     }
-    // the wavy margin, as in the shader (rimR: radius change, rimY: height, both as fractions of the radius)
-    rimR(phi, w) {
-      const sd = this.seed, lap = 0.5 - 0.5 * Math.cos(phi * 24 - sd * TAU);
-      return 0.04 * Math.sin(phi * 3 + sd * 17 + w * 3) + 0.025 * Math.sin(phi * 5 - sd * 9 - w * 5)
-           + 0.012 * Math.sin(phi * 11 + sd * 5 + w * 8) + 0.02 * lap;
-    }
-    rimY(phi, w) {
-      const sd = this.seed, lap = 0.5 - 0.5 * Math.cos(phi * 24 - sd * TAU);
-      return 0.045 * Math.sin(phi * 2 + sd * 11 + w * 3) + 0.028 * Math.sin(phi * 4 - sd * 7 - w * 4) - 0.035 * lap;
-    }
-    // bell frame (x across, y up the axis, z toward the viewer at tilt 0) -> screen; also returns depth
-    proj(qx, qy, qz, out) {
-      const g = this.g, X = qx, Y = qy * g.ct - qz * g.st;
-      out.x = this.x + g.nx * X + g.ux * Y; out.y = this.y + g.ny * X + g.uy * Y; out.z = qy * g.st + qz * g.ct;
-      return out;
-    }
     build() {
       const a = this.a, L = a * 2.6 * S.tentacleLen / 100;
       this.builtA = a; this.builtL = S.tentacleLen;
-      this.tents = []; this.arms = [];
-      if (!this.moon) for (let k = 0; k < 24; k++)
-        this.tents.push({ phi: (k + this.seed) / 24 * TAU, len: L * (0.7 + 0.6 * rand()), lag: 1.0 + 0.4 * rand(), ph: rand() * TAU,
-                         tau: 0.7 + 0.4 * rand(), dv: 0.7 + 0.6 * rand(), fw: 2 + 1.2 * rand(), fk: 13 + 7 * rand(), fa: 0.7 + 0.6 * rand() });
-      for (let k = 0; k < 4; k++)
-        this.arms.push({ phi: (k + 0.5) / 4 * TAU + rand() * 0.4, len: this.moon ? a * 0.65 : a * 2.4 * (0.85 + 0.3 * rand()) * S.tentacleLen / 100,
+      this.tents = []; this.arms = []; ribsDirty = true;
+      if (!this.moon) for (let k = 0; k < NT; k++)
+        this.tents.push({ phi: (k + this.seed) / NT * TAU, len: L * (0.7 + 0.6 * rand()), lag: 1.0 + 0.4 * rand(), ph: rand() * TAU,
+                         tau: 0.7 + 0.4 * rand(), dv: 0.7 + 0.6 * rand(), fw: hourly(2 + 1.2 * rand(), 10), fk: 13 + 7 * rand(), fa: 0.7 + 0.6 * rand() });
+      for (let k = 0; k < NA; k++)
+        this.arms.push({ phi: (k + 0.5) / NA * TAU + rand() * 0.4, len: this.moon ? a * 0.65 : a * 2.4 * (0.85 + 0.3 * rand()) * S.tentacleLen / 100,
                          lag: 0.9 + 0.3 * rand(), ph: rand() * TAU, sw: 0, swv: 0 });
       if (!this.hInit) { this.hist.fill(this.trail); this.cHist.fill(this.cm); this.hInit = true; }
     }
-    // a history value lag seconds ago (interpolated). History is sampled every HDT; younger than the newest sample,
-    // it blends from the current value (cur), so the roots move smoothly every frame, not in 30 Hz steps.
-    trailAt(lag, H = this.hist, cur = this.trail) {
-      if (lag < this.hT) return cur + (H[0] - cur) * (lag / this.hT);
-      const f = Math.min((lag - this.hT) / HDT, HN - 1.001), i = f | 0, u = f - i;
-      return H[i] + (H[i + 1] - H[i]) * u;
-    }
-    // one tentacle / arm: root (rx, ry), Xr = where across the margin it hangs (-1..1); writes TX/TY
-    // splay < 0: the tentacle version (see tentacle())
-    chain(rx, ry, T, n, Xr, splay, sway) {
-      if (splay < 0) return this.tentacle(rx, ry, T, n, Xr, sway);
-      const seg = T.len / (n - 1), q = this.pt, q2 = this.pt2;
-      // the ripple of this pulse (q) and of the one before (q2): enters at the root, runs down at ~0.85 lengths/s
-      const A = 0.3 * this.amp, r1 = A * Math.exp(-q * 1.3), r2 = A * Math.exp(-q2 * 1.3), f1 = q * 0.85, f2 = q2 * 0.85;
-      let x = rx, y = ry; TX[0] = x; TY[0] = y;
-      for (let i = 1; i < n; i++) {
-        const s = i / (n - 1);
-        const ang = this.trailAt(s * T.lag)
-          - Xr * splay * (1 - s) * (1 - s)
-          + sway * s * Math.sin(simT * 1.1 - s * 7 + T.ph)
-          + s * (r1 * smooth(0, 0.2, f1 - s) * Math.sin(q * 5 - s * 6 + T.ph * 0.3) + r2 * smooth(0, 0.2, f2 - s) * Math.sin(q2 * 5 - s * 6 + T.ph * 0.3))
-          + (T.sw || 0) * Math.pow(s, 1.3);
-        x += Math.cos(ang) * seg; y += Math.sin(ang) * seg; TX[i] = x; TY[i] = y;
-      }
-    }
-    // A sea nettle tentacle (as in the video; user's description): it leaves the rim, curves inward over its top
-    // sixth or so, and hangs straight down for the rest of its length, a little inside the contracted rim's radius. While the margin is
-    // contracting, the upper part is briefly flung outward beyond the rim: the start of a shockwave that then
-    // travels down the tentacle (each its own speed, tau), shrinking as it goes, and has faded by the time the
-    // bell has reopened. On top, every tentacle flutters (short travelling waves, also the ones at the front and
-    // back), strongest near the top and livelier after a pump, plus a small sway. Built as a straight hanging
-    // line (following the trailing direction) plus sideways offsets: bending angles would swing it like a rod.
-    // per-point tables shared by all of a jelly's tentacles this frame (n points): radial curve in, shockwave
-    // envelope, flutter envelope, tip drift weight
-    tentTables(n) {
-      const K = this.tk || (this.tk = { n: 0, soft: new Float32Array(64), shk: new Float32Array(64), flt: new Float32Array(64), tip: new Float32Array(64) });
-      if (K.n !== n) {
-        for (let i = 0; i < n; i++) {
-          const s = i / (n - 1);
-          K.shk[i] = smooth(0, 0.1, s) * Math.exp(-s * 3.8);
-          K.flt[i] = smooth(0, 0.06, s) * (1 - 0.6 * s);
-          K.tip[i] = Math.pow(smooth(0.8, 1, s), 1.5);
-        }
-        K.n = n;
-      }
-      const topLen = 0.35 + 0.2 * (1 - this.cm);       // the top's curve from the rim in (see tentacle())
-      for (let i = 0; i < n; i++) { const u = 1 - clamp(i / (n - 1) / topLen, 0, 1); K.soft[i] = 1 - u * u * u; }
-      return K;
-    }
-    tentacle(rx, ry, T, n, Xr, sway) {
-      const g = this.g, a = g.a, seg = T.len / (n - 1), q = this.pt, q2 = this.pt2, rm = g.rm, K = this.tk;
-      // the straight lower part hangs at a radius a little smaller than the rim at full compression (pose(): con =
-      // cm = 1 gives ae = (1 - NETTLE_SQUEEZE) a, flare -0.105). The top curves in from the rim over 35-55% of
-      // the length (K.soft, ease-out: heads toward the centre right at the rim, settles in gently below).
-      const rHang = 0.85 * a * (1 - NETTLE_SQUEEZE) * (1 + 0.035 - 0.14);
-      const ex = t => Math.exp(-t * 1.2) * smooth(0, 0.25, t);   // after-pump liveliness: ramps in, fades out
-      const live = (0.7 + 0.5 * (ex(q) + ex(q2))) * a * 0.008 * T.fa;
-      const Zr = Math.sqrt(Math.max(0, 1 - Xr * Xr));    // how much it hangs at the front / back
-      const kb = this.period * 2 * PEAK / Math.PI / (S.pulseRate / 100 || 1) / 0.1;   // margin contraction speed -> 0..1
+    // this jelly's pose and history for the GPU, row i. What the chain shaders (TCFS, ACFS) make of it:
+    // A sea nettle tentacle (as in the video; user's description) leaves the rim, curves inward over its top 35-55%
+    // (ease-out: toward the centre right at the rim, settling in gently below) and hangs straight down for the rest, at
+    // a radius a little smaller than the rim's at full compression (rHang; con = cm = 1 gives ae = (1 - NETTLE_SQUEEZE) a,
+    // flare -0.105). While the margin is contracting, the upper part is briefly flung outward beyond the rim: the start
+    // of a shockwave that then travels down the tentacle (each its own speed, tau), shrinking as it goes, and has
+    // faded by the time the bell has reopened. On top, every tentacle flutters (short travelling waves, also the ones
+    // at the front and back), strongest near the top and livelier after a pump, plus a small sway. Built as a straight
+    // hanging line (following the trailing direction) plus sideways offsets: bending angles would swing it like a rod.
+    pack(i) {
+      const g = this.g, a = g.a, v = jellyData; let o = i * JT_W * 4;
+      const put = (x, y, z, w) => { v[o] = x; v[o + 1] = y; v[o + 2] = z; v[o + 3] = w; o += 4; };
+      put(this.x, this.y, g.nx, g.ny);
+      put(g.ux, g.uy, g.ct, g.st);
+      put(a, g.ae, g.he, g.fl);
+      put(this.cm, this.con, this.trail, this.hT);
+      put(this.seed, this.hue, S.jellyBright / 100 * (1 - 0.45 * this.z), this.moon ? 1 : 0);
+      put(this.pt, this.pt2, this.amp, this.period * 2 * PEAK / Math.PI / (S.pulseRate / 100 || 1) / 0.1);   // w: margin contraction speed -> 0..1
       // shockwave size: a full pump only a little stronger (~1.3x) than the weak pumps while floating down (amp 0.4)
-      const shockA = 0.72 * (0.34 + 0.18 * this.amp) / Math.max(this.amp, 0.1) * rm, dR = rHang - rm;
-      const fa = (0.4 + 0.6 * Zr) * live, fb = 0.5 * live, tipK = TIP_DRIFT * T.dv;
-      // three travelling sine waves stepped along the tentacle by rotation (no sin per point)
-      const ds = 1 / (n - 1);
-      let s1 = Math.sin(simT * 1.6 + T.ph), c1 = Math.cos(simT * 1.6 + T.ph); const r1c = Math.cos(9 * ds), r1s = -Math.sin(9 * ds);
-      let s2 = Math.sin(simT * T.fw + T.ph), c2 = Math.cos(simT * T.fw + T.ph); const r2c = Math.cos(T.fk * ds), r2s = -Math.sin(T.fk * ds);
-      let s3 = Math.sin(simT * T.fw * 1.7 + T.ph * 2), c3 = Math.cos(simT * T.fw * 1.7 + T.ph * 2); const r3c = Math.cos(T.fk * 1.6 * ds), r3s = -Math.sin(T.fk * 1.6 * ds);
-      let x = rx, y = ry; TX[0] = x; TY[0] = y;
-      for (let i = 1; i < n; i++) {
-        const s = i * ds;
-        let t;
-        t = s1 * r1c + c1 * r1s; c1 = c1 * r1c - s1 * r1s; s1 = t;
-        t = s2 * r2c + c2 * r2s; c2 = c2 * r2c - s2 * r2s; s2 = t;
-        t = s3 * r3c + c3 * r3s; c3 = c3 * r3c - s3 * r3s; s3 = t;
-        const ang = this.trailAt(s * T.lag) + sway * s * s1;
-        x += Math.cos(ang) * seg; y += Math.sin(ang) * seg;
-        const lag = s * T.tau;
-        // shockwave: how fast the margin was contracting when this part got the impulse (0..1)
-        const sk = K.shk[i];
-        const shock = sk > 1e-4 ? clamp((this.trailAt(lag, this.cHist, this.cm) - this.trailAt(lag + 0.1, this.cHist, this.cm)) * kb, 0, 1.2) : 0;
-        const d = Xr * (dR * K.soft[i] + shockA * shock * sk) + K.flt[i] * (s2 * fa + s3 * fb);
-        const w = tipK * K.tip[i];                        // the loose ends (last ~20%) drift with the water
-        TX[i] = x + g.nx * d + this.tdx * w; TY[i] = y + g.ny * d + this.tdy * w;
-      }
+      put(this.tdx, this.tdy, 0.72 * (0.34 + 0.18 * this.amp) / Math.max(this.amp, 0.1) * g.rm, 0.85 * a * (1 - NETTLE_SQUEEZE) * (1 + 0.035 - 0.14) - g.rm);
+      put(this.arms[0].sw, this.arms[1].sw, this.arms[2].sw, this.arms[3].sw);
+      histData.set(this.hist, 2 * i * HN); histData.set(this.cHist, (2 * i + 1) * HN);
     }
     goUp() { this.mode = 'up'; this.modeT = 0; this.bumps = 0; this.bumpN = 1 + Math.floor(rand() * 3); this.bottomWait = 1 + 3 * rand(); }
     startle() {                                       // pulse right away: rush through the rest of the relaxation (no jump)
@@ -905,7 +1067,7 @@
       const hue = this.hue;
       if (!stop) {                                     // starting vortex: drives a jet backward out of the bell
         const cx = this.x - g.ux * a * 0.12, cy = this.y - g.uy * a * 0.12, r = g.rm * 0.92, rc = a * 0.22;
-        addPair(cx, cy, -g.ux, -g.uy, r, 1.5 * a * sp * vs * this.kick * this.amp, rc, hue);
+        addPair(cx, cy, -g.ux, -g.uy, r, 1.5 * a * sp * vs * this.kick * this.amp, rc, hue, this);
         for (const A of this.arms) A.swv += (rand() - 0.5) * 1.4 * this.amp;   // each pulse sets the oral arms swinging
         // particles: in the shear layer at each margin (they roll up into the cores) and in the jet between
         const K = Math.round(S.vortexParticles / 100 * 260 * a / (unit * 0.06) * this.amp), life = S.vortexLife;
@@ -927,7 +1089,7 @@
         }
       } else {                                         // stopping vortex: weaker, under the bell, turning the other way
         const cx = this.x - g.ux * a * 0.35, cy = this.y - g.uy * a * 0.35, r = g.rm * 0.55;
-        addPair(cx, cy, g.ux, g.uy, r, 0.35 * a * sp * vs * this.amp, a * 0.18, hue);
+        addPair(cx, cy, g.ux, g.uy, r, 0.35 * a * sp * vs * this.amp, a * 0.18, hue, this);
       }
     }
     update(dt) {
@@ -1027,54 +1189,9 @@
       for (const A of this.arms) { A.swv += (-5 * A.sw - 0.9 * A.swv) * dt; A.sw += A.swv * dt; }
       for (this.hT += dt; this.hT >= HDT; this.hT -= HDT) { this.hist.copyWithin(1, 0, HN - 1); this.hist[0] = this.trail; this.cHist.copyWithin(1, 0, HN - 1); this.cHist[0] = this.cm; }
     }
-    // ---- drawing (geometry only; colour and shading happen in the shaders) ----
-    draw(LG, BG) {
+    // ---- drawing: the bell's quad (tentacles, arms and fringe: pack() and the GPU) ----
+    draw(BG) {
       const g = this.g, a = g.a, hue = this.hue, br = S.jellyBright / 100 * (1 - 0.45 * this.z);
-      const P = { x: 0, y: 0, z: 0 };
-      // tentacles: a thick pink bulb at the root, then a thin lavender line fading toward the tip. Splayed out
-      // sideways while the bell is relaxed (its margin flares), hanging straight when contracted.
-      const tw = Math.max(0.35, a * 0.006), tb = Math.max(0.7, a * 0.015);
-      const wob = wobClock(partTime);
-      if (this.tents.length) this.tentTables(24);
-      for (const T of this.tents) {
-        const back = Math.sin(T.phi) * g.ct < 0 ? 0.6 : 1, c = Math.cos(T.phi);
-        const rr = this.moon ? g.rm : g.ae * (1 + g.fl + this.rimR(T.phi, wob)), ry = this.moon ? 0 : g.ae * this.rimY(T.phi, wob);
-        this.proj(rr * c, ry, rr * Math.sin(T.phi), P);
-        this.chain(P.x, P.y, T, 24, c, -1, 0.03);
-        const m = subdivide(TX, TY, 24, subFor(T.len / 23));
-        ST.tw = tw; ST.tb = tb; ST.br = br; ST.back = back; ST.hue = hue; TT = tabsFor(m);
-        ribbon(LG, m, tentStyle);
-      }
-      // oral arms: broad translucent curtains, narrow at the mouth, widest a third down, tapering to a point.
-      // They twist slowly (width |cos|); the crinkled edges and creases are drawn per pixel (kind 1).
-      for (const st of this.arms) {
-        const c = Math.cos(st.phi), n = this.moon ? 8 : 16;
-        this.proj(g.ae * 0.12 * c, g.he * 0.05, g.ae * 0.12 * Math.sin(st.phi), P);
-        this.chain(P.x, P.y, st, n, c, this.moon ? 0.5 : 0.2, this.moon ? 0.2 : 0.14);
-        const m = subdivide(TX, TY, n);
-        ST.w0 = this.moon ? a * 0.07 : a * 0.31; ST.a = a; ST.br = br; ST.hue = hue; ST.len = st.len; ST.ph = st.ph; ST.moon = this.moon;
-        TT = tabsFor(m);
-        ribbon(LG, m, armStyle);
-      }
-      // moon jelly: the fine fringe of short tentacles all round the margin
-      if (this.moon) {
-        const n = 96, hl = a * 0.14, hw = Math.max(0.35, a * 0.004);
-        for (let k = 0; k < n; k++) {
-          const phi = k / n * TAU, c = Math.cos(phi), s = Math.sin(phi);
-          const sway = 0.15 * Math.sin(simT * 1.3 + k * 1.7), out = 0.3 + 0.35 * this.con;
-          const len = hl * (0.75 + 0.5 * ((k * 7919) % 13) / 13);
-          let dx = c * out + sway * -s, dy = -0.95, dz = s * out + sway * c;
-          const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
-          for (let i = 0; i < 3; i++) {
-            const f = i / 2 * len;
-            this.proj(g.ae * c + dx * f + c * f * f / len * 0.2, dy * f, g.ae * s + dz * f + s * f * f / len * 0.2, P);
-            SX[i] = P.x; SY[i] = P.y;
-          }
-          const back = s * g.ct < 0 ? 0.6 : 1;
-          ST.tw = hw; ST.br = br * back; ST.hue = hue;
-          ribbon(LG, 3, fringeStyle);
-        }
-      }
       // the bell: one quad; the shader ray-traces it
       const rmx = g.ae * (1 + Math.max(g.fl, 0)), ast = Math.abs(g.st), yc = 0.5 * (g.he * g.ct - rmx * ast), rx = 1.6 * rmx, ry = 0.5 * (g.he * g.ct + rmx * ast) + 0.6 * rmx;
       BG.ensure(4, 6);
@@ -1090,83 +1207,6 @@
     }
   }
 
-  // ---- line helpers: Catmull-Rom subdivision (x2) into SX/SY, then a ribbon of quads with per-point style ----
-  const SX = new Float32Array(1024), SY = new Float32Array(1024);
-  const RB = { wL: 1, wR: 1, al: 1, h: 0, s: 0, l: 0, along: 0, kind: 0, pad: 1 };   // pad: room for per-pixel edge detail
-  const crW = ts => ts.map(t => [(-t + 2 * t * t - t * t * t) / 2, (2 - 5 * t * t + 3 * t * t * t) / 2,
-                                  (t + 4 * t * t - 3 * t * t * t) / 2, (-t * t + t * t * t) / 2]);
-  const CRK = { 1: [], 2: crW([0.5]), 4: crW([0.25, 0.5, 0.75]) };
-  // Catmull-Rom through the points, k samples per segment (1, 2 or 4). Thin lines need far fewer than broad
-  // ribbons: pick k from the segment's length on screen (subFor), not a fixed 4 (perf review: tentacles were
-  // ~90% of all line vertices).
-  const subFor = segPx => segPx > 24 ? 4 : segPx > 7 ? 2 : 1;
-  function subdivide(X, Y, n, k = 4) {
-    const CR = CRK[k];
-    let m = 0;
-    for (let i = 0; i < n - 1; i++) {
-      const i0 = Math.max(0, i - 1), i3 = Math.min(n - 1, i + 2);
-      SX[m] = X[i]; SY[m++] = Y[i];
-      for (const w of CR) {
-        SX[m] = w[0] * X[i0] + w[1] * X[i] + w[2] * X[i + 1] + w[3] * X[i3];
-        SY[m++] = w[0] * Y[i0] + w[1] * Y[i] + w[2] * Y[i + 1] + w[3] * Y[i3];
-      }
-    }
-    SX[m] = X[n - 1]; SY[m++] = Y[n - 1];
-    return m;
-  }
-  // hue is written raw: the shader's hsl() wraps it (no mod per vertex)
-  function lvert(G, x, y, d, hw) {
-    const o = G.n++ * LSTRIDE, v = G.v;
-    v[o] = x; v[o + 1] = y; v[o + 2] = d; v[o + 3] = hw; v[o + 4] = RB.al; v[o + 5] = RB.h;
-    v[o + 6] = RB.s; v[o + 7] = RB.l; v[o + 8] = RB.along; v[o + 9] = RB.kind;
-  }
-  // style(i, s): sets RB for point i of m (s = i / (m - 1)). Pass a shared function, not a new closure per ribbon.
-  function ribbon(G, m, style) {
-    G.ensure(m * 2, (m - 1) * 6);
-    const base = G.n, inv = 1 / (m - 1);
-    for (let i = 0; i < m; i++) {
-      const a = i > 0 ? i - 1 : 0, b = i < m - 1 ? i + 1 : m - 1;
-      let tx = SX[b] - SX[a], ty = SY[b] - SY[a]; const l = Math.sqrt(tx * tx + ty * ty) || 1; tx /= l; ty /= l;
-      style(i, i * inv);
-      const pL = Math.max(RB.wL, 0.6) * RB.pad + 1, pR = Math.max(RB.wR, 0.6) * RB.pad + 1;
-      lvert(G, SX[i] - ty * pL, SY[i] + tx * pL, pL, RB.wL);
-      lvert(G, SX[i] + ty * pR, SY[i] - tx * pR, -pR, RB.wR);
-    }
-    const I = G.i;
-    for (let i = 0; i < m - 1; i++) {
-      const v = base + i * 2;
-      I[G.ni++] = v; I[G.ni++] = v + 1; I[G.ni++] = v + 2; I[G.ni++] = v + 1; I[G.ni++] = v + 3; I[G.ni++] = v + 2;
-    }
-  }
-
-  // ---- ribbon styles: shared functions reading ST (per ribbon constants) and tables per point count m ----
-  const ST = { tw: 0, tb: 0, br: 0, back: 0, hue: 0, w0: 0, a: 0, len: 0, ph: 0, moon: false };
-  const styleTabs = new Map();
-  function tabsFor(m) {                                 // everything that depends only on the position along it
-    let t = styleTabs.get(m); if (t) return t;
-    const f = k => new Float32Array(m).map((_, i) => k(i / (m - 1)));
-    t = { pink: f(s => smooth(0.07, 0.02, s)), p07: f(s => Math.pow(1 - s, 0.7)),
-          armW: f(s => smooth(0, 0.3, s) * Math.pow(1 - s, 0.8)), armA: f(s => Math.pow(1 - s, 0.5) * smooth(0, 0.08, s + 0.02)) };
-    styleTabs.set(m, t); return t;
-  }
-  let TT = null;
-  function tentStyle(i, s) {                            // tentacle: pink bulb at the root, thin lavender line, fading
-    const pink = TT.pink[i];
-    RB.wL = RB.wR = ST.tw * (1 - 0.55 * s) + (ST.tb - ST.tw) * pink;
-    RB.al = (0.5 + 0.4 * pink) * TT.p07[i] * ST.br * ST.back;
-    RB.h = ST.hue + 55 + 55 * pink; RB.s = 0.45 + 0.15 * pink; RB.l = 0.72 + 0.06 * pink; RB.along = 0; RB.kind = 0; RB.pad = 1;
-  }
-  function fringeStyle(i, s) {                          // moon jelly fringe hair
-    RB.wL = RB.wR = ST.tw; RB.al = 0.45 * (1 - 0.7 * s) * ST.br; RB.h = ST.hue + 80; RB.s = 0.3; RB.l = 0.82; RB.along = 0; RB.kind = 0; RB.pad = 1;
-  }
-  function armStyle(i, s) {                             // oral arm: a twisting curtain (crinkle drawn per pixel)
-    const twist = 0.55 + 0.45 * Math.abs(Math.cos(s * Math.PI * (ST.moon ? 1.5 : 2.2) + simT * 0.5 + ST.ph));
-    RB.wL = RB.wR = (ST.w0 * TT.armW[i] + ST.a * 0.03 * (1 - s)) * twist; RB.pad = 1.22;
-    RB.al = (ST.moon ? 0.5 : 0.75) * TT.armA[i] * ST.br * (1.3 - 0.3 * twist);
-    RB.h = ST.moon ? ST.hue + 10 : ST.hue + 5; RB.s = ST.moon ? 0.25 : 0.65; RB.l = ST.moon ? 0.85 : 0.62;
-    RB.along = s * ST.len / (ST.a * 0.035); RB.kind = 1;
-  }
-
   function syncJellies() {
     const n = clamp(S.jellyCount | 0, 1, MAX_J), nm = Math.round(n * S.moonShare / 100);
     while (jellies.length > n) jellies.pop();
@@ -1177,6 +1217,7 @@
       if (m > nm && j.moon) { jellies[i] = new Jelly(false); m--; }
       else if (m < nm && !j.moon) { jellies[i] = new Jelly(true); m++; }
     }
+    ribsDirty = true;
   }
 
   // ---------------- mouse: a moving cursor stirs the water; touching a bell makes it pulse ----------------
@@ -1208,7 +1249,7 @@
 
   function step(dt) {
     dt = Math.max(0, dt);   // the first animation frame can be timestamped before start(): never step back
-    simT += dt; partDt += dt; partTime = (partTime + dt) % 3600;   // GPU clock wraps hourly (float32 precision)
+    partDt += dt; partTime = (partTime + dt) % 3600;   // GPU clock wraps hourly (float32 precision)
     hueShift = (hueShift + dt * S.hueDrift * 0.03) % 360;
     mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
     stirWater(dt);
@@ -1217,20 +1258,22 @@
   }
 
   // ---------------- per-frame data for the GPU ----------------
-  const LG = new Geo(LSTRIDE), BG = new Geo(BSTRIDE), drawOrder = [];
+  const BG = new Geo(BSTRIDE), drawOrder = [];
   const vortData = new Float32Array(MAX_V * 2 * 4), Jd = new Float32Array(MAX_J * 4), JVd = new Float32Array(MAX_J * 4);
   function render() {
     if (!GL || !GL.ok) return;
-    LG.reset(); BG.reset();
+    BG.reset();
     let nj = 0;
     drawOrder.length = 0; for (const j of jellies) drawOrder.push(j);
     drawOrder.sort((p, q) => q.z - p.z);                 // far to near: the bells partly cover what is behind
     for (const j of drawOrder) {
-      j.draw(LG, BG);
+      j.draw(BG);
       const g = j.g, o = nj++ * 4;
       Jd[o] = j.x + g.ux * g.he * 0.5 * g.ct; Jd[o + 1] = j.y + g.uy * g.he * 0.5 * g.ct; Jd[o + 2] = g.ae * 0.95; Jd[o + 3] = j.hue;
       JVd[o] = j.vx; JVd[o + 1] = j.vy; JVd[o + 2] = 0; JVd[o + 3] = 0.35 * S.jellyBright / 100 * (1 - 0.45 * j.z);
     }
+    let segMax = 0;                                     // longest tentacle segment, px: sets how finely the curves are drawn
+    jellies.forEach((j, i) => { j.pack(i); for (const T of j.tents) segMax = Math.max(segMax, T.len / (NP - 1)); });
     const nv = vortices.length;
     for (let i = 0; i < nv; i++) {
       const v = vortices[i], o = i * 4, o2 = (MAX_V + i) * 4;
@@ -1239,7 +1282,7 @@
     }
     const dt = Math.min(partDt, 0.1); partDt = 0;
     GL.draw({
-      lines: LG, bells: BG, vort: vortData, nv, J: Jd, JV: JVd, nj, dt, time: partTime, unit,
+      jt: jellyData, hist: histData, jn: jellies.length, segMax, bells: BG, vort: vortData, nv, J: Jd, JV: JVd, nj, dt, time: partTime, unit,
       na: S.particles ? Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6) : 0,
       size: Math.max(0.9, unit * 0.0006), spawn, ns
     });
@@ -1377,7 +1420,7 @@
   const warm = parseFloat(params.get('warmup') || '0');
   for (let t = 0, i = 0; t < warm; t += 1 / 60, i++) { step(1 / 60); if (i % 4 === 3) { partDt = Math.min(partDt, 1 / 15); render(); } }
   render();
-  window.__aq = { step, render, S, applySetting, jellies: () => jellies, vortices, mouse, gl: GL, chainPts: () => [TX, TY] };
+  window.__aq = { step, render, S, applySetting, jellies: () => jellies, vortices, mouse, gl: GL };
   setStats(true);
   start();
 })();
