@@ -14,7 +14,7 @@ for (const d of DEFS) {
 }
 const pj = {
   contentrating: 'Everyone',
-  description: 'A side view into a dark aquarium: translucent jellyfish pulse through pure black, and every pulse sheds glowing vortex rings of drifting particles. Real-time WebGL, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.',
+  description: 'A side view into a dark aquarium: translucent jellyfish pulse through pure black, and every pulse sheds glowing vortex rings of drifting particles. Clownfish dart between them, leaving zigzag trails of glowing orange swirls. Real-time WebGL, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.',
   file: 'index.html', preview: 'preview.jpg', tags: ['Abstract', 'Animal', 'Relaxing'], title: 'Night Aquarium (OLED)',
   type: 'web', visibility: 'private', general: { supportsaudioprocessing: false, properties: props }
 };

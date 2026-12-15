@@ -1,6 +1,6 @@
 {
 	"contentrating": "Everyone",
-	"description": "A side view into a dark aquarium: translucent jellyfish pulse through pure black, and every pulse sheds glowing vortex rings of drifting particles. Real-time WebGL, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.",
+	"description": "A side view into a dark aquarium: translucent jellyfish pulse through pure black, and every pulse sheds glowing vortex rings of drifting particles. Clownfish dart between them, leaving zigzag trails of glowing orange swirls. Real-time WebGL, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.",
 	"file": "index.html",
 	"preview": "preview.jpg",
 	"tags": [
@@ -141,8 +141,52 @@
 				"precision": 0,
 				"value": 100
 			},
-			"vortexstrength": {
+			"fishcount": {
 				"order": 12,
+				"text": "Number of clownfish",
+				"type": "slider",
+				"min": 0,
+				"max": 12,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 3
+			},
+			"fishsize": {
+				"order": 13,
+				"text": "Clownfish size (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"fishspeed": {
+				"order": 14,
+				"text": "Clownfish speed (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"fishwake": {
+				"order": 15,
+				"text": "Clownfish wake (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"vortexstrength": {
+				"order": 16,
 				"text": "Vortex strength (%)",
 				"type": "slider",
 				"min": 0,
@@ -153,7 +197,7 @@
 				"value": 100
 			},
 			"vortexlife": {
-				"order": 13,
+				"order": 17,
 				"text": "Vortex life (s)",
 				"type": "slider",
 				"min": 2,
@@ -164,7 +208,7 @@
 				"value": 6
 			},
 			"vortexparticles": {
-				"order": 14,
+				"order": 18,
 				"text": "Vortex particles (%)",
 				"type": "slider",
 				"min": 0,
@@ -175,7 +219,7 @@
 				"value": 50
 			},
 			"vortexbright": {
-				"order": 15,
+				"order": 19,
 				"text": "Vortex brightness (%)",
 				"type": "slider",
 				"min": 0,
@@ -186,13 +230,13 @@
 				"value": 100
 			},
 			"stir": {
-				"order": 16,
+				"order": 20,
 				"text": "Cursor stirs the water",
 				"type": "bool",
 				"value": true
 			},
 			"current": {
-				"order": 17,
+				"order": 21,
 				"text": "Water current (%)",
 				"type": "slider",
 				"min": 0,
@@ -203,13 +247,13 @@
 				"value": 40
 			},
 			"particles": {
-				"order": 18,
+				"order": 22,
 				"text": "Floating particles",
 				"type": "bool",
 				"value": true
 			},
 			"particledensity": {
-				"order": 19,
+				"order": 23,
 				"text": "Particle density (%)",
 				"type": "slider",
 				"min": 5,
@@ -220,7 +264,7 @@
 				"value": 30
 			},
 			"particlebright": {
-				"order": 20,
+				"order": 24,
 				"text": "Particle brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -231,7 +275,7 @@
 				"value": 130
 			},
 			"particlemix": {
-				"order": 21,
+				"order": 25,
 				"text": "Particle wander (%)",
 				"type": "slider",
 				"min": 0,
@@ -242,7 +286,7 @@
 				"value": 12.5
 			},
 			"brightness": {
-				"order": 22,
+				"order": 26,
 				"text": "Overall brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -253,7 +297,7 @@
 				"value": 90
 			},
 			"fpscap": {
-				"order": 23,
+				"order": 27,
 				"text": "Frame rate limit (fps)",
 				"type": "slider",
 				"min": 15,
@@ -264,13 +308,13 @@
 				"value": 60
 			},
 			"ownfps": {
-				"order": 24,
+				"order": 28,
 				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
 				"type": "bool",
 				"value": false
 			},
 			"showpanel": {
-				"order": 25,
+				"order": 29,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false
