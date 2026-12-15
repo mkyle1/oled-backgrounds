@@ -747,7 +747,7 @@
       this.side = rand() < 0.5 ? -1 : 1; this.lean = 0;
       this.ph = rand(); this.con = pulseShape(this.ph); this.cm = pulseShape(this.ph + MARGIN_LEAD); this.amp = 1; this.kick = 1;
       this.mode = 'up'; this.modeT = 0; this.bumps = 0; this.bumpN = 2; this.atTop = false; this.bottomWait = 2;
-      this.theta = (rand() - 0.5) * 0.6; this.t = rand() * 100;
+      this.theta = (rand() - 0.5) * 0.6; this.wish = this.theta; this.t = rand() * 100;
       // tipped a little toward or away from the viewer, alternating per jelly so both are equally common
       // (user: keep them close to upright)
       this.tilt0 = (tiltSign = -tiltSign) * (moon ? 0.1 + 0.3 * rand() : 0.04 + 0.2 * rand());
@@ -841,34 +841,56 @@
     // bell has reopened. On top, every tentacle flutters (short travelling waves, also the ones at the front and
     // back), strongest near the top and livelier after a pump, plus a small sway. Built as a straight hanging
     // line (following the trailing direction) plus sideways offsets: bending angles would swing it like a rod.
+    // per-point tables shared by all of a jelly's tentacles this frame (n points): radial curve in, shockwave
+    // envelope, flutter envelope, tip drift weight
+    tentTables(n) {
+      const K = this.tk || (this.tk = { n: 0, soft: new Float32Array(64), shk: new Float32Array(64), flt: new Float32Array(64), tip: new Float32Array(64) });
+      if (K.n !== n) {
+        for (let i = 0; i < n; i++) {
+          const s = i / (n - 1);
+          K.shk[i] = smooth(0, 0.1, s) * Math.exp(-s * 3.8);
+          K.flt[i] = smooth(0, 0.06, s) * (1 - 0.6 * s);
+          K.tip[i] = Math.pow(smooth(0.8, 1, s), 1.5);
+        }
+        K.n = n;
+      }
+      const topLen = 0.35 + 0.2 * (1 - this.cm);       // the top's curve from the rim in (see tentacle())
+      for (let i = 0; i < n; i++) { const u = 1 - clamp(i / (n - 1) / topLen, 0, 1); K.soft[i] = 1 - u * u * u; }
+      return K;
+    }
     tentacle(rx, ry, T, n, Xr, sway) {
-      const g = this.g, a = g.a, seg = T.len / (n - 1), q = this.pt, q2 = this.pt2, rm = g.rm;
+      const g = this.g, a = g.a, seg = T.len / (n - 1), q = this.pt, q2 = this.pt2, rm = g.rm, K = this.tk;
       // the straight lower part hangs at a radius a little smaller than the rim at full compression (pose(): con =
-      // cm = 1 gives ae = (1 - NETTLE_SQUEEZE) a, flare -0.105)
+      // cm = 1 gives ae = (1 - NETTLE_SQUEEZE) a, flare -0.105). The top curves in from the rim over 35-55% of
+      // the length (K.soft, ease-out: heads toward the centre right at the rim, settles in gently below).
       const rHang = 0.85 * a * (1 - NETTLE_SQUEEZE) * (1 + 0.035 - 0.14);
-      // the top's curve from the rim in to rHang: longer while the rim is open (55% of the length), shorter when
-      // contracted (35%). Ease-out: it heads toward the centre right at the rim and settles in gently below.
-      const topLen = 0.35 + 0.2 * (1 - this.cm), soft = u => { u = 1 - clamp(u, 0, 1); return 1 - u * u * u; };
       const ex = t => Math.exp(-t * 1.2) * smooth(0, 0.25, t);   // after-pump liveliness: ramps in, fades out
-      const live = (0.7 + 0.5 * (ex(q) + ex(q2))) * a * 0.008 * T.fa, t1 = simT * T.fw, t2 = simT * T.fw * 1.7;
+      const live = (0.7 + 0.5 * (ex(q) + ex(q2))) * a * 0.008 * T.fa;
       const Zr = Math.sqrt(Math.max(0, 1 - Xr * Xr));    // how much it hangs at the front / back
-      const kb = this.period * 2 * PEAK / Math.PI;       // margin contraction speed (per s) -> 0..1 (1 = its fastest)
+      const kb = this.period * 2 * PEAK / Math.PI / (S.pulseRate / 100 || 1) / 0.1;   // margin contraction speed -> 0..1
       // shockwave size: a full pump only a little stronger (~1.3x) than the weak pumps while floating down (amp 0.4)
-      const shockA = 0.72 * (0.34 + 0.18 * this.amp) / Math.max(this.amp, 0.1);
+      const shockA = 0.72 * (0.34 + 0.18 * this.amp) / Math.max(this.amp, 0.1) * rm, dR = rHang - rm;
+      const fa = (0.4 + 0.6 * Zr) * live, fb = 0.5 * live, tipK = TIP_DRIFT * T.dv;
+      // three travelling sine waves stepped along the tentacle by rotation (no sin per point)
+      const ds = 1 / (n - 1);
+      let s1 = Math.sin(simT * 1.6 + T.ph), c1 = Math.cos(simT * 1.6 + T.ph); const r1c = Math.cos(9 * ds), r1s = -Math.sin(9 * ds);
+      let s2 = Math.sin(simT * T.fw + T.ph), c2 = Math.cos(simT * T.fw + T.ph); const r2c = Math.cos(T.fk * ds), r2s = -Math.sin(T.fk * ds);
+      let s3 = Math.sin(simT * T.fw * 1.7 + T.ph * 2), c3 = Math.cos(simT * T.fw * 1.7 + T.ph * 2); const r3c = Math.cos(T.fk * 1.6 * ds), r3s = -Math.sin(T.fk * 1.6 * ds);
       let x = rx, y = ry; TX[0] = x; TY[0] = y;
       for (let i = 1; i < n; i++) {
-        const s = i / (n - 1);
-        const ang = this.trailAt(s * T.lag) + sway * s * Math.sin(simT * 1.6 - s * 9 + T.ph);
+        const s = i * ds;
+        let t;
+        t = s1 * r1c + c1 * r1s; c1 = c1 * r1c - s1 * r1s; s1 = t;
+        t = s2 * r2c + c2 * r2s; c2 = c2 * r2c - s2 * r2s; s2 = t;
+        t = s3 * r3c + c3 * r3s; c3 = c3 * r3c - s3 * r3s; s3 = t;
+        const ang = this.trailAt(s * T.lag) + sway * s * s1;
         x += Math.cos(ang) * seg; y += Math.sin(ang) * seg;
         const lag = s * T.tau;
         // shockwave: how fast the margin was contracting when this part got the impulse (0..1)
-        const shock = clamp((this.trailAt(lag, this.cHist, this.cm) - this.trailAt(lag + 0.1, this.cHist, this.cm)) / 0.1 * kb / (S.pulseRate / 100 || 1), 0, 1.2);
-        const radial = (rHang - rm) * soft(s / topLen)                    // in to just inside the contracted rim
-          + shockA * rm * shock * smooth(0, 0.1, s) * Math.exp(-s * 3.8);   // flung out beyond the rim, then runs down
-        const F = smooth(0, 0.06, s) * (1 - 0.6 * s) * live;
-        const flut = F * (Math.sin(t1 - s * T.fk + T.ph) * (0.4 + 0.6 * Zr) + 0.5 * Math.sin(t2 - s * T.fk * 1.6 + T.ph * 2));
-        const d = Xr * radial + flut;
-        const w = TIP_DRIFT * T.dv * Math.pow(smooth(0.8, 1, s), 1.5);   // the loose ends (last ~20%) drift with the water
+        const sk = K.shk[i];
+        const shock = sk > 1e-4 ? clamp((this.trailAt(lag, this.cHist, this.cm) - this.trailAt(lag + 0.1, this.cHist, this.cm)) * kb, 0, 1.2) : 0;
+        const d = Xr * (dR * K.soft[i] + shockA * shock * sk) + K.flt[i] * (s2 * fa + s3 * fb);
+        const w = tipK * K.tip[i];                        // the loose ends (last ~20%) drift with the water
         TX[i] = x + g.nx * d + this.tdx * w; TY[i] = y + g.ny * d + this.tdy * w;
       }
     }
@@ -957,8 +979,10 @@
         const ex = x - o.x, ey = y - o.y, d = Math.hypot(ex, ey) || 1, R = (a + o.a) * 1.6;
         if (d < R) { const f = (1 - d / R) * 1.5; dx += ex / d * f; dy += ey / d * f; }
       }
-      const lim = this.moon ? 0.35 : 0.22, tgt = clamp(Math.atan2(dx, -dy), -lim, lim);
-      this.theta += wrapAngle(tgt - this.theta) * Math.min(1, (0.12 + 0.9 * Math.max(0, dcon)) * dt);
+      const lim = this.moon ? 0.35 : 0.22, tgt = clamp(Math.atan2(dx, Math.max(-dy, 0.3 * Math.hypot(dx, dy))), -lim, lim);
+      // (plain atan2(dx, -dy) flips between -lim and +lim when avoidance points the wish downward: a heading jump)
+      this.wish += (tgt - this.wish) * Math.min(1, 3 * dt);   // eased: avoidance can swing the raw target across in 0.2 s
+      this.theta += wrapAngle(this.wish - this.theta) * Math.min(1, (0.12 + 0.9 * Math.max(0, dcon)) * dt);
       this.tilt = this.tilt0 + 0.08 * Math.sin(t * 0.09 + s * 3);
       // lean (video): while relaxing the bell rolls steadily to one side (~15 deg), then rights itself as it contracts
       this.lean = this.side * (this.moon ? 0.04 : 0.07) * Math.pow(1 - cc, 1.5) * (0.4 + 0.6 * this.amp);
@@ -1011,18 +1035,15 @@
       // sideways while the bell is relaxed (its margin flares), hanging straight when contracted.
       const tw = Math.max(0.35, a * 0.006), tb = Math.max(0.7, a * 0.015);
       const wob = wobClock(partTime);
+      if (this.tents.length) this.tentTables(24);
       for (const T of this.tents) {
         const back = Math.sin(T.phi) * g.ct < 0 ? 0.6 : 1, c = Math.cos(T.phi);
         const rr = this.moon ? g.rm : g.ae * (1 + g.fl + this.rimR(T.phi, wob)), ry = this.moon ? 0 : g.ae * this.rimY(T.phi, wob);
         this.proj(rr * c, ry, rr * Math.sin(T.phi), P);
         this.chain(P.x, P.y, T, 24, c, -1, 0.03);
-        const m = subdivide(TX, TY, 24);
-        ribbon(LG, m, (s) => {
-          const pink = smooth(0.07, 0.02, s);
-          RB.wL = RB.wR = tw * (1 - 0.55 * s) + (tb - tw) * pink;
-          RB.al = (0.5 + 0.4 * pink) * Math.pow(1 - s, 0.7) * br * back;
-          RB.h = hue + 55 + 55 * pink; RB.s = 0.45 + 0.15 * pink; RB.l = 0.72 + 0.06 * pink; RB.along = 0; RB.kind = 0; RB.pad = 1;
-        });
+        const m = subdivide(TX, TY, 24, subFor(T.len / 23));
+        ST.tw = tw; ST.tb = tb; ST.br = br; ST.back = back; ST.hue = hue; TT = tabsFor(m);
+        ribbon(LG, m, tentStyle);
       }
       // oral arms: broad translucent curtains, narrow at the mouth, widest a third down, tapering to a point.
       // They twist slowly (width |cos|); the crinkled edges and creases are drawn per pixel (kind 1).
@@ -1030,15 +1051,10 @@
         const c = Math.cos(st.phi), n = this.moon ? 8 : 16;
         this.proj(g.ae * 0.12 * c, g.he * 0.05, g.ae * 0.12 * Math.sin(st.phi), P);
         this.chain(P.x, P.y, st, n, c, this.moon ? 0.5 : 0.2, this.moon ? 0.2 : 0.14);
-        const m = subdivide(TX, TY, n), len = st.len, w0 = this.moon ? a * 0.07 : a * 0.31;
-        ribbon(LG, m, (s) => {
-          const twist = 0.55 + 0.45 * Math.abs(Math.cos(s * Math.PI * (this.moon ? 1.5 : 2.2) + simT * 0.5 + st.ph));
-          const w = (w0 * smooth(0, 0.3, s) * Math.pow(1 - s, 0.8) + a * 0.03 * (1 - s)) * twist;
-          RB.wL = RB.wR = w; RB.pad = 1.22;
-          RB.al = (this.moon ? 0.5 : 0.75) * Math.pow(1 - s, 0.5) * br * smooth(0, 0.08, s + 0.02) * (1.3 - 0.3 * twist);
-          RB.h = this.moon ? hue + 10 : hue + 5; RB.s = this.moon ? 0.25 : 0.65; RB.l = this.moon ? 0.85 : 0.62;
-          RB.along = s * len / (a * 0.035); RB.kind = 1;
-        });
+        const m = subdivide(TX, TY, n);
+        ST.w0 = this.moon ? a * 0.07 : a * 0.31; ST.a = a; ST.br = br; ST.hue = hue; ST.len = st.len; ST.ph = st.ph; ST.moon = this.moon;
+        TT = tabsFor(m);
+        ribbon(LG, m, armStyle);
       }
       // moon jelly: the fine fringe of short tentacles all round the margin
       if (this.moon) {
@@ -1055,7 +1071,8 @@
             SX[i] = P.x; SY[i] = P.y;
           }
           const back = s * g.ct < 0 ? 0.6 : 1;
-          ribbon(LG, 3, (u) => { RB.wL = RB.wR = hw; RB.al = 0.45 * (1 - 0.7 * u) * br * back; RB.h = hue + 80; RB.s = 0.3; RB.l = 0.82; RB.along = 0; RB.kind = 0; RB.pad = 1; });
+          ST.tw = hw; ST.br = br * back; ST.hue = hue;
+          ribbon(LG, 3, fringeStyle);
         }
       }
       // the bell: one quad; the shader ray-traces it
@@ -1076,9 +1093,15 @@
   // ---- line helpers: Catmull-Rom subdivision (x2) into SX/SY, then a ribbon of quads with per-point style ----
   const SX = new Float32Array(1024), SY = new Float32Array(1024);
   const RB = { wL: 1, wR: 1, al: 1, h: 0, s: 0, l: 0, along: 0, kind: 0, pad: 1 };   // pad: room for per-pixel edge detail
-  const CR = [0.25, 0.5, 0.75].map(t => [(-t + 2 * t * t - t * t * t) / 2, (2 - 5 * t * t + 3 * t * t * t) / 2,
-                                         (t + 4 * t * t - 3 * t * t * t) / 2, (-t * t + t * t * t) / 2]);
-  function subdivide(X, Y, n) {                        // Catmull-Rom through the points, 4 samples per segment
+  const crW = ts => ts.map(t => [(-t + 2 * t * t - t * t * t) / 2, (2 - 5 * t * t + 3 * t * t * t) / 2,
+                                  (t + 4 * t * t - 3 * t * t * t) / 2, (-t * t + t * t * t) / 2]);
+  const CRK = { 1: [], 2: crW([0.5]), 4: crW([0.25, 0.5, 0.75]) };
+  // Catmull-Rom through the points, k samples per segment (1, 2 or 4). Thin lines need far fewer than broad
+  // ribbons: pick k from the segment's length on screen (subFor), not a fixed 4 (perf review: tentacles were
+  // ~90% of all line vertices).
+  const subFor = segPx => segPx > 24 ? 4 : segPx > 7 ? 2 : 1;
+  function subdivide(X, Y, n, k = 4) {
+    const CR = CRK[k];
     let m = 0;
     for (let i = 0; i < n - 1; i++) {
       const i0 = Math.max(0, i - 1), i3 = Math.min(n - 1, i + 2);
@@ -1091,18 +1114,20 @@
     SX[m] = X[n - 1]; SY[m++] = Y[n - 1];
     return m;
   }
+  // hue is written raw: the shader's hsl() wraps it (no mod per vertex)
   function lvert(G, x, y, d, hw) {
     const o = G.n++ * LSTRIDE, v = G.v;
-    v[o] = x; v[o + 1] = y; v[o + 2] = d; v[o + 3] = hw; v[o + 4] = RB.al; v[o + 5] = mod360(RB.h);
+    v[o] = x; v[o + 1] = y; v[o + 2] = d; v[o + 3] = hw; v[o + 4] = RB.al; v[o + 5] = RB.h;
     v[o + 6] = RB.s; v[o + 7] = RB.l; v[o + 8] = RB.along; v[o + 9] = RB.kind;
   }
+  // style(i, s): sets RB for point i of m (s = i / (m - 1)). Pass a shared function, not a new closure per ribbon.
   function ribbon(G, m, style) {
     G.ensure(m * 2, (m - 1) * 6);
-    const base = G.n;
+    const base = G.n, inv = 1 / (m - 1);
     for (let i = 0; i < m; i++) {
-      const a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1);
-      let tx = SX[b] - SX[a], ty = SY[b] - SY[a]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
-      style(i / (m - 1));
+      const a = i > 0 ? i - 1 : 0, b = i < m - 1 ? i + 1 : m - 1;
+      let tx = SX[b] - SX[a], ty = SY[b] - SY[a]; const l = Math.sqrt(tx * tx + ty * ty) || 1; tx /= l; ty /= l;
+      style(i, i * inv);
       const pL = Math.max(RB.wL, 0.6) * RB.pad + 1, pR = Math.max(RB.wR, 0.6) * RB.pad + 1;
       lvert(G, SX[i] - ty * pL, SY[i] + tx * pL, pL, RB.wL);
       lvert(G, SX[i] + ty * pR, SY[i] - tx * pR, -pR, RB.wR);
@@ -1112,6 +1137,34 @@
       const v = base + i * 2;
       I[G.ni++] = v; I[G.ni++] = v + 1; I[G.ni++] = v + 2; I[G.ni++] = v + 1; I[G.ni++] = v + 3; I[G.ni++] = v + 2;
     }
+  }
+
+  // ---- ribbon styles: shared functions reading ST (per ribbon constants) and tables per point count m ----
+  const ST = { tw: 0, tb: 0, br: 0, back: 0, hue: 0, w0: 0, a: 0, len: 0, ph: 0, moon: false };
+  const styleTabs = new Map();
+  function tabsFor(m) {                                 // everything that depends only on the position along it
+    let t = styleTabs.get(m); if (t) return t;
+    const f = k => new Float32Array(m).map((_, i) => k(i / (m - 1)));
+    t = { pink: f(s => smooth(0.07, 0.02, s)), p07: f(s => Math.pow(1 - s, 0.7)),
+          armW: f(s => smooth(0, 0.3, s) * Math.pow(1 - s, 0.8)), armA: f(s => Math.pow(1 - s, 0.5) * smooth(0, 0.08, s + 0.02)) };
+    styleTabs.set(m, t); return t;
+  }
+  let TT = null;
+  function tentStyle(i, s) {                            // tentacle: pink bulb at the root, thin lavender line, fading
+    const pink = TT.pink[i];
+    RB.wL = RB.wR = ST.tw * (1 - 0.55 * s) + (ST.tb - ST.tw) * pink;
+    RB.al = (0.5 + 0.4 * pink) * TT.p07[i] * ST.br * ST.back;
+    RB.h = ST.hue + 55 + 55 * pink; RB.s = 0.45 + 0.15 * pink; RB.l = 0.72 + 0.06 * pink; RB.along = 0; RB.kind = 0; RB.pad = 1;
+  }
+  function fringeStyle(i, s) {                          // moon jelly fringe hair
+    RB.wL = RB.wR = ST.tw; RB.al = 0.45 * (1 - 0.7 * s) * ST.br; RB.h = ST.hue + 80; RB.s = 0.3; RB.l = 0.82; RB.along = 0; RB.kind = 0; RB.pad = 1;
+  }
+  function armStyle(i, s) {                             // oral arm: a twisting curtain (crinkle drawn per pixel)
+    const twist = 0.55 + 0.45 * Math.abs(Math.cos(s * Math.PI * (ST.moon ? 1.5 : 2.2) + simT * 0.5 + ST.ph));
+    RB.wL = RB.wR = (ST.w0 * TT.armW[i] + ST.a * 0.03 * (1 - s)) * twist; RB.pad = 1.22;
+    RB.al = (ST.moon ? 0.5 : 0.75) * TT.armA[i] * ST.br * (1.3 - 0.3 * twist);
+    RB.h = ST.moon ? ST.hue + 10 : ST.hue + 5; RB.s = ST.moon ? 0.25 : 0.65; RB.l = ST.moon ? 0.85 : 0.62;
+    RB.along = s * ST.len / (ST.a * 0.035); RB.kind = 1;
   }
 
   function syncJellies() {

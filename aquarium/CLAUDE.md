@@ -39,6 +39,7 @@ Nothing may change in one frame. Fixed and to keep that way:
 - Lean side flips only at the contraction peak, where the lean is 0 (it used to flip at the wrap, where it is largest).
 - The pump ripple enters at the root and runs down (front gate), and the previous pulse's ripple (`pt2`) keeps fading out; resetting the timer used to make the whole tentacle jump every pulse.
 - History lookups younger than the newest sample blend from the current value (`trailAt(lag, H, cur)`); otherwise the roots stepped at 30 Hz.
+- The steering target is eased (`wish`, ~0.3 s) before the heading follows it: avoidance of a jelly right below can swing the raw target from one limit to the other in 0.2 s, and the target maps a downward wish to "straight up", not to a full sideways turn (plain `atan2` flipped there). It was the largest jank-check spike (heading 0.13 → 0.016).
 - Touch never jumps the phase; pulse rate (`rf`), fast-forward (`rx`), pulse amplitude (`amp`) and the sinking force all ease.
 - Jank check (scratch test, rerun after animation changes): step all jellies at 1/60 s for 2 minutes, with and without touches, and look at the largest second difference per frame of bell parameters (x, y, ae, he, flare, heading, tilt, con, cm) and of tentacle points. Normal maxima: about 0.015 per frame (moon contraction); spikes several times that are bugs.
 - Measured live at 4K / 144 Hz: 2880 frames in 20 s, max interval 7.3 ms, no long tasks. Released particles alive: ~3k (7 jellies) / ~6k (16) of the 16384 ring.
@@ -51,4 +52,14 @@ Nothing may change in one frame. Fixed and to keep that way:
 ## Testing
 - URL parameters: `?seed=N`, `&warmup=S`, `&still=1`, `&jellies=N`, `&fps=1`.
 - `window.__aq`: `step(dt)`, `render()`, `S`, `applySetting(key)`, `jellies()`, `vortices`, `mouse`, `gl.particleState('a'|'e')`, `chainPts()` (the `TX`/`TY` buffers `Jelly.chain` writes). Particles only move when `render()` runs.
-- Measured at 4K, 60 fps cap (144 Hz screen, headless Chrome): holds the cap; JS 1.0 ms/frame with the defaults (7 jellies, ~76 vortices), 2.1 ms with 16 jellies (~160 vortices). Uncapped 4K with the thick-shell bell: ~980 fps with the defaults, ~340 fps with 16 jellies (mostly the O(n²) vortex JS), ~270 fps with 7 jellies at size 250%. Wavy margin: no measurable cost.
+
+## Performance (perf review, Dec 2026)
+- Where the time goes (4K, 16 jellies, per frame, headless Chrome on the dev machine; `step`/`render` JS timed, GPU by a 1-pixel `readPixels` sync):
+  - **JS geometry building is the main CPU cost**, not the vortices: `Jelly.draw` (tentacle chains, Catmull-Rom subdivision, ribbon vertices, styles). `updateVortices` (O(n²), ~130 vortices) is ~0.05 ms; switching vortices or particles off saves almost nothing.
+  - GPU: ray-traced bells ~55%, line ribbons ~35%, particles ~3%, clear/base the rest. The bell shader skips rays that miss a bounding sphere; inside it marches 64 samples.
+- Before → after the review: 16 jellies JS draw 2.10 → 1.01 ms, frame total (step + render + GPU) 4.24 → 2.69 ms; 7 jellies (default) total ~1.5 ms. What was changed:
+  - **Adaptive subdivision** (`subFor`): Catmull-Rom samples per segment (1, 2 or 4) from the segment's length on screen. Tentacles were ~90% of all line vertices at a fixed 4. Visually identical (3x zoom compare).
+  - **No per-point closures or repeated maths**: ribbon styles are shared functions (`tentStyle`, `armStyle`, `fringeStyle`) reading per-ribbon constants from `ST` and per-point tables cached by point count (`tabsFor`). Per-jelly tentacle envelopes (`tentTables`: curve-in, shockwave, flutter, tip weights) are computed once per frame, not per tentacle. The three travelling sines along a tentacle are stepped by rotation (no `sin` per point); the shockwave history lookups are skipped where its envelope is 0. Hue is written raw (the shader wraps it).
+  - Kept: `bufferData` per frame for the line/bell geometry (standard streaming; Chrome copies either way).
+- 2.7 ms per frame leaves plenty of room under the 16.7 ms of 60 fps. Rerun the perf script (step / render / GPU wait) and the jank check after changes to drawing.
+- Scaling to many creatures (planned fish): the main levers are moving procedural geometry to the GPU (instancing, vertex shader from per-creature parameters), level of detail by size, and a single velocity-field texture instead of per-particle loops over all vortices and bodies.
