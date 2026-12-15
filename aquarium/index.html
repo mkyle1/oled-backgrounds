@@ -518,47 +518,85 @@
       float bump(float t, float a, float b) { float u = clamp((t - a) / (b - a), 0.0, 1.0); return pow(sin(3.14159 * u), 0.7); }
       float bodyH(float t) { float b = clamp(t / 0.78, 0.0, 1.0); return 0.46 * sqrt(b) * pow(1.0 - b, 0.6) + 0.06 * b * b * b; }
       float cov(float d) { return clamp(0.5 - d / max(fwidth(d), 1e-5), 0.0, 1.0); }   // d: signed, > 0 outside
-      // a white band across the body with thin black edges: tc = its centre line, hw = half width
-      vec3 band(vec3 col, float t, float tc, float hw) {
-        float d = abs(t - tc) - hw;
-        col = mix(col, vec3(0.012), cov(d - 0.013) * (1.0 - cov(d)));
-        return mix(col, vec3(0.94, 0.93, 0.9), cov(d));
+      // value noise and a little fbm, in body coordinates (the pattern sticks to the fish); SD_ makes each fish different
+      float SD_;
+      float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vn(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      float fbm(vec2 p) { p += SD_ * 17.0; return (0.5 * vn(p) + 0.25 * vn(p * 2.03 + 3.1) + 0.125 * vn(p * 4.01 + 7.7)) / 0.875; }
+      // a white band across the body. Real ones are not drawn with a ruler: the centre line wanders, each edge is
+      // ragged, and the black border varies in width and fades softly into the orange (crisp only against the white)
+      vec3 band(vec3 col, float t, float y, float tc, float hw, float id) {
+        tc += 0.014 * (fbm(vec2(y * 7.0, id * 5.0)) - 0.5);
+        float side = t < tc ? -1.0 : 1.0;
+        float d = abs(t - tc) - hw * (0.9 + 0.2 * fbm(vec2(y * 5.0 + side * 3.0, id * 9.0))) + 0.006 * (vn(vec2(y * 40.0, id * 13.0 + side * 5.0)) - 0.5);
+        float ew = 0.008 + 0.014 * fbm(vec2(y * 6.0 + side * 2.0, id * 3.0 + 1.0));
+        float blk = (1.0 - smoothstep(ew * 0.5, ew * 1.6, d)) * (1.0 - cov(d));
+        col = mix(col, vec3(0.015, 0.01, 0.01), blk * 0.92);
+        vec3 white = vec3(0.97, 0.98, 1.0) * (0.9 + 0.1 * fbm(vec2(t * 30.0, y * 30.0)));   // pearly, slightly uneven
+        return mix(col, white * (1.0 - 0.25 * smoothstep(-0.02, 0.0, d)), cov(d));     // greyer right at its edge
       }
       const vec3 LD = vec3(0.32, 0.78, 0.53);           // light from above, a little in front
       void main() {
         float kind = vE.x, hue = vE.y, br = vE.z, rip = vE.w, t = vT.x, y = vT.y;
-        vec3 n = normalize(vN), orange = hsl(hue, 1.0, 0.5), col; float A;
-        if (kind < 0.5) {                               // ---- body: orange, three white bands edged in black, eye ----
+        SD_ = fract(hue * 7.13);
+        vec3 n = normalize(vN), col; float A;
+        if (kind < 0.5) {                               // ---- body ----
           float h = bodyH(t), yr = clamp(y / max(h, 1e-3), -1.0, 1.0);
-          vec3 bc = band(orange, t, 0.215 + 0.035 * (1.0 - yr * yr), 0.034);     // head band: bows back at the middle
-          bc = band(bc, t, 0.53 - 0.075 * max(0.0, 1.0 - abs(yr) * 1.6), 0.04);  // middle band: a wedge pointing forward
-          bc = band(bc, t, 0.765, 0.022);                                       // tail band
-          float lam = 0.36 + 0.64 * max(dot(n, LD), 0.0);
-          float spec = pow(max(dot(reflect(-LD, n), vec3(0.0, 0.0, 1.0)), 0.0), 16.0) * 0.22;
-          bc = bc * lam + spec + orange * pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0) * 0.35;   // + a warm rim light
-          vec2 e = vec2(t - 0.095, y - 0.06) / 0.038; float er = length(e);
-          bc = mix(bc, hsl(hue - 5.0, 0.9, 0.3), cov((er - 1.0) * 0.038));
-          bc = mix(bc, vec3(0.01), cov((er - 0.62) * 0.038));
-          bc += vec3(0.8) * cov((length(e - vec2(-0.3, 0.3)) - 0.2) * 0.038);   // glint
-          bc = mix(bc, vec3(0.02), cov(max(abs(y + 0.035) - 0.006, abs(t - 0.02) - 0.02)) * 0.7);   // mouth
-          col = bc; A = clamp(n.z / max(fwidth(n.z), 1e-4), 0.0, 1.0);
-        } else if (kind < 1.5) {                        // ---- fins in the mid-plane: orange, black margins, faint rays ----
+          // orange that is deeper and redder along the back, warmer and lighter toward the belly and cheeks, mottled
+          float m = fbm(vec2(t * 9.0, y * 9.0));
+          vec3 bc = mix(hsl(hue + 9.0, 1.0, 0.52), hsl(hue - 5.0, 0.95, 0.4), smoothstep(-0.6, 0.9, yr)) * (0.85 + 0.3 * m);
+          bc = mix(bc, hsl(hue + 14.0, 1.0, 0.56), 0.35 * smoothstep(0.25, 0.0, t) * (1.0 - abs(yr)));
+          // scales: staggered rows of small overlapping arcs, faded out where they would be smaller than ~2 px
+          // (thin rear edges of each scale, jittered, so they read as a fine texture, not as stripes)
+          vec2 sc = vec2(t * 50.0, y * 50.0); sc.y += 0.5 * floor(sc.x);
+          vec2 sf = fract(sc) - vec2(0.05, 0.5) + 0.12 * (vec2(h21(floor(sc)), h21(floor(sc) + 7.0)) - 0.5);
+          float scale = smoothstep(0.09, 0.0, abs(length(sf * vec2(1.0, 0.75)) - 0.5)) * step(0.0, sf.x);
+          float sfade = 1.0 - smoothstep(0.2, 0.5, fwidth(sc.x));
+          bc *= 1.0 - 0.09 * scale * sfade * smoothstep(0.03, 0.12, t);
+          // the gill cover's edge: a soft darker arc in front of the head band
+          bc *= 1.0 - 0.25 * exp(-pow((t - (0.17 + 0.03 * (1.0 - yr * yr))) / 0.012, 2.0)) * smoothstep(1.0, 0.5, abs(yr));
+          bc = band(bc, t, y, 0.215 + 0.035 * (1.0 - yr * yr), 0.034, 1.0);       // head band: bows back at the middle
+          bc = band(bc, t, y, 0.53 - 0.075 * max(0.0, 1.0 - abs(yr) * 1.6), 0.04, 2.0);   // middle band: a wedge forward
+          bc = band(bc, t, y, 0.765, 0.022, 3.0);                                // tail band
+          // light: soft (wrapped) diffuse, a broad dull sheen rather than a hard highlight, warm light at the rim
+          float lam = 0.3 + 0.7 * clamp((dot(n, LD) + 0.3) / 1.3, 0.0, 1.0);
+          float spec = pow(max(dot(reflect(-LD, n), vec3(0.0, 0.0, 1.0)), 0.0), 6.0) * 0.1 * (0.6 + 0.8 * m);
+          bc = bc * lam + spec + hsl(hue, 1.0, 0.5) * pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0) * 0.25;
+          // eye: a dark rim, a golden-orange iris, a big black pupil, a faint glint
+          vec2 e = vec2(t - 0.095, y - 0.06) / 0.04; float er = length(e);
+          bc = mix(bc, vec3(0.03, 0.02, 0.02), cov((er - 1.0) * 0.04) * 0.9);
+          bc = mix(bc, hsl(hue + 14.0, 0.9, 0.42) * (0.7 + 0.3 * vn(vec2(atan(e.y, e.x) * 4.0, er * 6.0))), cov((er - 0.82) * 0.04));
+          bc = mix(bc, vec3(0.008), cov((er - 0.52) * 0.04));
+          bc += vec3(0.55) * exp(-dot(e - vec2(-0.22, 0.25), e - vec2(-0.22, 0.25)) / 0.012);
+          bc = mix(bc, vec3(0.05, 0.02, 0.02), cov(max(abs(y + 0.035) - 0.005, abs(t - 0.02) - 0.02)) * 0.5);   // mouth
+          col = bc; A = smoothstep(0.0, 1.5 * max(fwidth(n.z), 1e-4), n.z);
+        } else if (kind < 1.5) {                        // ---- fins in the mid-plane: thin membrane on rays, ragged black margins ----
           float u = (t - 0.74) / 0.24;
+          float rag = 0.012 * (vn(vec2(t * 45.0, y * 45.0)) - 0.5) + 0.006 * sin(atan(y, t - 0.6) * 40.0);   // torn, scalloped between rays
           float hf = (0.07 + 0.21 * clamp(u, 0.0, 1.0)) * sqrt(max(1.0 - pow(clamp(u, 0.0, 1.0), 5.0), 0.0)) * (1.0 + 0.05 * sin(u * 8.0 - rip));
           float h = bodyH(t);
           float dT = max(abs(y) - hf, max(0.74 - t, t - 0.98));                                   // tail
-          float dd = 0.085 * bump(t, 0.2, 0.47) * (0.85 + 0.15 * abs(sin(t * 55.0))) + 0.105 * bump(t, 0.46, 0.75);
+          float dd = 0.085 * bump(t, 0.2, 0.47) * (0.8 + 0.2 * abs(sin(t * 55.0))) + 0.105 * bump(t, 0.46, 0.75);
           dd *= 1.0 + 0.07 * sin(t * 30.0 - rip * 1.3);
           float dD = max(max(y - h - dd, h - 0.03 - y), max(0.2 - t, t - 0.75));                 // dorsal
           float dA = max(max(-y - h - 0.1 * bump(t, 0.5, 0.74) * (1.0 + 0.06 * sin(t * 28.0 - rip)), h - 0.03 + y), max(0.5 - t, t - 0.74));
           float dP = max(max(-y - h - 0.075 * bump(t, 0.27, 0.42), h - 0.03 + y), max(0.27 - t, t - 0.42));
-          float dFin = min(min(dT, dD), min(dA, dP));
-          float rays = 0.85 + 0.15 * sin(atan(y, t - 0.6) * 40.0);
-          vec3 fc = mix(hsl(hue + 4.0, 1.0, 0.47) * rays, vec3(0.012), 1.0 - cov(dFin + 0.024));
-          col = band(fc, t, 0.765, 0.022) * (0.55 + 0.45 * abs(n.z)); A = cov(dFin) * 0.9 * smoothstep(0.04, 0.22, abs(n.z));   // edge-on: fades (no dark line)
+          float dFin = min(min(dT, dD), min(dA, dP)) + rag;
+          float ray = pow(0.5 + 0.5 * cos(atan(y, t - 0.6) * 40.0), 4.0);
+          float ew = 0.016 + 0.02 * fbm(vec2(t * 8.0, y * 8.0));                    // black margin, uneven
+          float blk = 1.0 - smoothstep(ew * 0.4, ew * 1.5, -dFin);
+          vec3 fc = hsl(hue + 4.0, 1.0, 0.45) * (0.88 + 0.2 * ray) * (0.85 + 0.3 * fbm(vec2(t * 12.0, y * 12.0)));
+          fc = band(mix(fc, vec3(0.02, 0.012, 0.01), blk * 0.9), t, y, 0.765, 0.022, 3.0);
+          col = fc * (0.55 + 0.45 * abs(n.z));
+          A = cov(dFin) * (0.72 + 0.12 * ray + 0.16 * blk) * smoothstep(0.04, 0.22, abs(n.z));   // membrane thinner than rays; edge-on fades
         } else {                                        // ---- pectoral fin: t along 0..1, y across -1..1 ----
-          float d = length(vec2((t - 0.5) / 0.5, y)) - 1.0;
-          col = mix(hsl(hue + 6.0, 1.0, 0.55), vec3(0.015), 1.0 - cov(d + 0.12)) * (0.5 + 0.5 * abs(n.z)); A = cov(d) * 0.75 * smoothstep(0.04, 0.22, abs(n.z));
+          float d = length(vec2((t - 0.5) / 0.5, y)) - 1.0 + 0.06 * (vn(vec2(t * 12.0, y * 6.0)) - 0.5);
+          float ray = pow(0.5 + 0.5 * cos(atan(y, t + 0.2) * 14.0), 3.0);
+          col = mix(hsl(hue + 8.0, 1.0, 0.55) * (0.7 + 0.4 * ray), vec3(0.02), (1.0 - smoothstep(0.04, 0.2, -d)) * 0.35) * (0.5 + 0.5 * abs(n.z));   // only a faint dark rim
+          A = cov(d) * (0.6 + 0.2 * ray) * smoothstep(0.04, 0.22, abs(n.z));
         }
         if (A < 0.004) discard;                          // no depth for empty parts of the fin plane
         o = vec4(col * br * uBright * A, A * min(br, 1.0));
