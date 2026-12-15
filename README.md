@@ -7,7 +7,7 @@ Each wallpaper lives in its own folder (for example `rainbow-kois/`) as a Wallpa
 |---|---|
 | [rainbow-kois](rainbow-kois/) | **Chroma Koi**: colour-shifting koi seen from above, gliding through black water with glowing wakes and drifting particles. Click to drop food. |
 | [jellyfish](jellyfish/) | **Night Jellyfish**: translucent jellyfish (sea nettles and moon jellies) pulse through dark water, and every pulse sheds glowing vortex rings of particles. Move the cursor to stir the water. |
-| [aquarium](aquarium/) | **Night Aquarium** (in progress): a side view into a dark aquarium. It started from the same jellyfish and is growing into a mixed aquarium with fish of many kinds. |
+| [aquarium](aquarium/) | **Night Aquarium** (in progress): a side view into a dark aquarium. It started from the same jellyfish and is growing into a mixed aquarium with fish of many kinds. First fish: clownfish, darting about in bursts and leaving zigzag trails of glowing orange swirls. |
 
 ## Import a wallpaper into Wallpaper Engine
 

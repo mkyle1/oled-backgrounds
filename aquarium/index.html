@@ -54,6 +54,11 @@
     { key: 'hueDrift',    we: 'huedrift',    label: 'Colour drift',         min: 0,  max: 100, step: 1, def: 10, unit: '%' },
     { key: 'jellyBright', we: 'jellybright', label: 'Jellyfish brightness', min: 20, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'glow',        we: 'glow',        label: 'Glow',                 min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Clownfish' },
+    { key: 'fishCount', we: 'fishcount', label: 'Number of clownfish', min: 0,  max: 12,  step: 1, def: 3 },
+    { key: 'fishSize',  we: 'fishsize',  label: 'Clownfish size',      min: 40, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'fishSpeed', we: 'fishspeed', label: 'Clownfish speed',     min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'fishWake',  we: 'fishwake',  label: 'Clownfish wake',      min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { g: 'Vortices' },
     { key: 'vortexStrength',  we: 'vortexstrength',  label: 'Vortex strength',   min: 0, max: 250, step: 1, def: 100, unit: '%' },
     { key: 'vortexLife',      we: 'vortexlife',      label: 'Vortex life',       min: 2, max: 15,  step: 0.5, def: 6, unit: ' s' },
@@ -75,6 +80,8 @@
   /*END*/
 
   const MAX_J = DEFS.find(d => d.key === 'jellyCount').max;
+  const MAX_F = DEFS.find(d => d.key === 'fishCount').max;
+  const MAX_B = MAX_J + 2 * MAX_F;                      // bodies that push and light particles: jellies + 2 per fish
   const S = {};
   DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
   let fpsLimit = 0;
@@ -100,6 +107,7 @@
   const MAX_V = 256;      // vortices at once (one texel column each)
   const E_MAX = 16384;    // particles released into vortices (ring buffer on the GPU)
   const LSTRIDE = 10;     // line vertex: x, y, d, hw, alpha, hue, sat, light, along, kind
+  const FSTRIDE = 12;     // fish vertex: x, y, depth, t, y, normal (3), kind, hue, bright, fin ripple phase
   const BSTRIDE = 16;     // bell vertex: x, y, X, Y, P0 (radius, height, tilt, moon), P1 (hue, contraction, bright, seed), P2 (profile k, margin flare, jelly thickness at the top, at the margin)
 
   // ---------------- geometry buffers (reused every frame) ----------------
@@ -116,7 +124,7 @@
   // WebGL2 renderer: particles (GPU simulated), tentacles / oral arms (lines), bells (ray-traced per pixel)
   // =====================================================================================================
   function createGL(cv) {
-    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: true, stencil: false });
     if (!gl) return null;
 
     const LIB = `
@@ -131,7 +139,7 @@
     // smoothed point vortex (Scully core): u = G / 2pi * perp(d) / (|d|^2 + rc^2).
     const FIELD = `
       uniform sampler2D uVort; uniform int uNV;
-      uniform vec4 uJ[${MAX_J}]; uniform vec4 uJV[${MAX_J}]; uniform int uNJ;
+      uniform vec4 uJ[${MAX_B}]; uniform vec4 uJV[${MAX_B}]; uniform int uNJ;
       uniform float uDt, uTime, uUnit; uniform vec3 uCur;   // current: (width, height, top speed)
       // slow wandering current + a gentle loop around the whole tank (up the left, along the top, down the right,
       // back along the bottom): the stream function sin(pi x / W) sin(pi y / H), so it's divergence-free
@@ -153,7 +161,7 @@
         }
         return u;
       }
-      // jellyfish bells push particles out of the way and light them up a little
+      // jellyfish bells and fish bodies push particles out of the way and light them up a little
       vec2 bodies(vec2 p, vec2 v, inout float lit, inout vec2 hv) {
         for (int j = 0; j < uNJ; j++) {
           vec4 J = uJ[j]; vec2 d = p - J.xy; float r = length(d), R = J.z;
@@ -488,6 +496,122 @@
         o = vec4(col * br * uBright, ALPHA_ * min(br, 1.0));
       }`;
 
+    // ---- clownfish: a small 3D mesh per fish, built in JS around a bent spine (body tube, the fins' mid-plane, two
+    // pectoral fins), so the tail beat is a real side-to-side wave of the body and a turn is a real U-turn: the head
+    // leads, the bend runs down the body, and for a moment the fish is folded, head already facing the new way, tail
+    // still the old. Depth-tested. Markings and fin outlines are drawn per pixel from body coordinates (t: 0 snout ..
+    // 1 tail-fin tip, y up, in fish lengths), so they stay crisp at any size; the body's silhouette is anti-aliased
+    // from the interpolated surface normal (n.z -> 0 at the edge), so it is round, not faceted.
+    // vertex: x, y, depth, t, y, normal (3), (kind: 0 body, 1 fins, 2 pectoral; hue; brightness; fin ripple phase)
+    const FVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec2 aP; layout(location = 1) in float aZ; layout(location = 2) in vec2 aT;
+      layout(location = 3) in vec3 aN; layout(location = 4) in vec4 aE;
+      uniform vec2 uRes;
+      out vec2 vT; out vec3 vN; flat out vec4 vE;
+      void main() { vT = aT; vN = aN; vE = aE; vec2 p = aP; gl_Position = ${TOCLIP}; gl_Position.z = aZ * 2.0 - 1.0; }`;
+    const FFS = `#version 300 es
+      precision highp float;
+      in vec2 vT; in vec3 vN; flat in vec4 vE;
+      uniform float uBright; out vec4 o;
+      ${LIB}
+      float bump(float t, float a, float b) { float u = clamp((t - a) / (b - a), 0.0, 1.0); return pow(sin(3.14159 * u), 0.7); }
+      float bodyH(float t) { float b = clamp(t / 0.78, 0.0, 1.0); return 0.46 * sqrt(b) * pow(1.0 - b, 0.6) + 0.06 * b * b * b; }
+      float cov(float d) { return clamp(0.5 - d / max(fwidth(d), 1e-5), 0.0, 1.0); }   // d: signed, > 0 outside
+      // value noise and a little fbm, in body coordinates (the pattern sticks to the fish); SD_ makes each fish different
+      float SD_;
+      float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vn(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      float fbm(vec2 p) { p += SD_ * 17.0; return (0.5 * vn(p) + 0.25 * vn(p * 2.03 + 3.1) + 0.125 * vn(p * 4.01 + 7.7)) / 0.875; }
+      // a white band across the body. Real ones are not drawn with a ruler: the centre line wanders, each edge is
+      // ragged, and the black border varies in width and fades softly into the orange (crisp only against the white)
+      vec3 band(vec3 col, float t, float y, float tc, float hw, float id) {
+        tc += 0.014 * (fbm(vec2(y * 7.0, id * 5.0)) - 0.5);
+        float side = t < tc ? -1.0 : 1.0;
+        float d = abs(t - tc) - hw * (0.9 + 0.2 * fbm(vec2(y * 5.0 + side * 3.0, id * 9.0))) + 0.006 * (vn(vec2(y * 40.0, id * 13.0 + side * 5.0)) - 0.5);
+        float ew = 0.008 + 0.014 * fbm(vec2(y * 6.0 + side * 2.0, id * 3.0 + 1.0));
+        float blk = (1.0 - smoothstep(ew * 0.5, ew * 1.6, d)) * (1.0 - cov(d));
+        col = mix(col, vec3(0.015, 0.01, 0.01), blk * 0.92);
+        vec3 white = vec3(0.97, 0.98, 1.0) * (0.9 + 0.1 * fbm(vec2(t * 30.0, y * 30.0)));   // pearly, slightly uneven
+        return mix(col, white * (1.0 - 0.25 * smoothstep(-0.02, 0.0, d)), cov(d));     // greyer right at its edge
+      }
+      const vec3 LD = vec3(0.32, 0.78, 0.53);           // light from above, a little in front
+      void main() {
+        float kind = vE.x, hue = vE.y, br = vE.z, rip = vE.w, t = vT.x, y = vT.y;
+        SD_ = fract(hue * 7.13);
+        vec3 n = normalize(vN), col; float A;
+        if (kind < 0.5) {                               // ---- body ----
+          float h = bodyH(t), yr = clamp(y / max(h, 1e-3), -1.0, 1.0);
+          // orange that is deeper and redder along the back, warmer and lighter toward the belly and cheeks, mottled
+          float m = fbm(vec2(t * 9.0, y * 9.0));
+          vec3 bc = mix(hsl(hue + 9.0, 0.92, 0.52), hsl(hue - 5.0, 0.88, 0.38), smoothstep(-0.6, 0.9, yr)) * (0.85 + 0.3 * m);
+          bc = mix(bc, hsl(hue + 14.0, 1.0, 0.56), 0.35 * smoothstep(0.25, 0.0, t) * (1.0 - abs(yr)));
+          // scales: staggered rows of small overlapping arcs, faded out where they would be smaller than ~2 px
+          // (thin rear edges of each scale, jittered, so they read as a fine texture, not as stripes)
+          vec2 sc = vec2(t * 50.0, y * 50.0); sc.y += 0.5 * floor(sc.x);
+          vec2 sf = fract(sc) - vec2(0.05, 0.5) + 0.12 * (vec2(h21(floor(sc)), h21(floor(sc) + 7.0)) - 0.5);
+          float scale = smoothstep(0.09, 0.0, abs(length(sf * vec2(1.0, 0.75)) - 0.5)) * step(0.0, sf.x);
+          float sfade = 1.0 - smoothstep(0.2, 0.5, fwidth(sc.x));
+          bc *= 1.0 - 0.09 * scale * sfade * smoothstep(0.03, 0.12, t);
+          // the gill cover's edge: a soft darker arc in front of the head band
+          bc *= 1.0 - 0.25 * exp(-pow((t - (0.17 + 0.03 * (1.0 - yr * yr))) / 0.012, 2.0)) * smoothstep(1.0, 0.5, abs(yr));
+          bc = band(bc, t, y, 0.215 + 0.035 * (1.0 - yr * yr), 0.034, 1.0);       // head band: bows back at the middle
+          bc = band(bc, t, y, 0.53 - 0.075 * max(0.0, 1.0 - abs(yr) * 1.6), 0.04, 2.0);   // middle band: a wedge forward
+          bc = band(bc, t, y, 0.765, 0.022, 3.0);                                // tail band
+          // past the tail band the stalk flattens into the tail fin: blend into the fin's rayed membrane
+          float ray = pow(0.5 + 0.5 * cos(atan(y, t - 0.6) * 40.0), 4.0);
+          bc = mix(bc, hsl(hue + 4.0, 1.0, 0.45) * (0.88 + 0.2 * ray) * (0.85 + 0.3 * m), smoothstep(0.79, 0.86, t));
+          // light, matte (user: plasticky): no broad highlight or rim glow. Wrapped diffuse whose shadow side turns a
+          // warm red-brown (light scattering in the tissue), darker toward the belly; the only shine is tiny glints on
+          // single scales that catch the light as the body moves, plus a faint wet sheen at grazing angles
+          float lit = clamp((dot(n, LD) + 0.35) / 1.35, 0.0, 1.0);
+          vec3 shade = mix(vec3(0.34, 0.17, 0.12), vec3(1.0, 0.96, 0.9), lit) * (0.82 + 0.18 * smoothstep(-0.9, 0.3, yr));
+          bc *= shade;
+          vec2 cell = floor(sc);
+          vec3 np = normalize(n + 0.45 * vec3(h21(cell) - 0.5, h21(cell + 3.7) - 0.5, 0.0));
+          float gl = pow(max(dot(reflect(-LD, np), vec3(0.0, 0.0, 1.0)), 0.0), 60.0) * step(0.8, h21(cell + 9.1));
+          bc += vec3(1.0, 0.92, 0.8) * gl * 0.45 * sfade * smoothstep(0.05, 0.15, t) * (1.0 - smoothstep(0.76, 0.8, t));
+          bc += vec3(0.9, 0.85, 0.8) * pow(1.0 - clamp(n.z, 0.0, 1.0), 4.0) * lit * 0.06;
+          // eye: a dark rim, a golden-orange iris, a big black pupil, a faint glint
+          vec2 e = vec2(t - 0.095, y - 0.06) / 0.04; float er = length(e);
+          bc = mix(bc, vec3(0.03, 0.02, 0.02), cov((er - 1.0) * 0.04) * 0.9);
+          bc = mix(bc, hsl(hue + 14.0, 0.9, 0.42) * (0.7 + 0.3 * vn(vec2(atan(e.y, e.x) * 4.0, er * 6.0))), cov((er - 0.82) * 0.04));
+          bc = mix(bc, vec3(0.008), cov((er - 0.52) * 0.04));
+          bc += vec3(0.55) * exp(-dot(e - vec2(-0.22, 0.25), e - vec2(-0.22, 0.25)) / 0.012);
+          bc = mix(bc, vec3(0.05, 0.02, 0.02), cov(max(abs(y + 0.035) - 0.005, abs(t - 0.02) - 0.02)) * 0.5);   // mouth
+          col = bc; A = smoothstep(0.0, 1.5 * max(fwidth(n.z), 1e-4), n.z) * mix(1.0, 0.82, smoothstep(0.8, 0.875, t));   // thin like the fin it becomes
+        } else if (kind < 1.5) {                        // ---- fins in the mid-plane: thin membrane on rays, ragged black margins ----
+          float u = (t - 0.74) / 0.24;
+          float rag = 0.012 * (vn(vec2(t * 45.0, y * 45.0)) - 0.5) + 0.006 * sin(atan(y, t - 0.6) * 40.0);   // torn, scalloped between rays
+          float hf = (0.07 + 0.21 * clamp(u, 0.0, 1.0)) * sqrt(max(1.0 - pow(clamp(u, 0.0, 1.0), 5.0), 0.0)) * (1.0 + 0.05 * sin(u * 8.0 - rip));
+          float h = bodyH(t);
+          float dT = max(abs(y) - hf, max(0.74 - t, t - 0.98));                                   // tail
+          float dd = 0.085 * bump(t, 0.2, 0.47) * (0.8 + 0.2 * abs(sin(t * 55.0))) + 0.105 * bump(t, 0.46, 0.75);
+          dd *= 1.0 + 0.07 * sin(t * 30.0 - rip * 1.3);
+          float dD = max(max(y - h - dd, h - 0.03 - y), max(0.2 - t, t - 0.75));                 // dorsal
+          float dA = max(max(-y - h - 0.1 * bump(t, 0.5, 0.74) * (1.0 + 0.06 * sin(t * 28.0 - rip)), h - 0.03 + y), max(0.5 - t, t - 0.74));
+          float dP = max(max(-y - h - 0.075 * bump(t, 0.27, 0.42), h - 0.03 + y), max(0.27 - t, t - 0.42));
+          float dFin = min(min(dT, dD), min(dA, dP)) + rag;
+          float ray = pow(0.5 + 0.5 * cos(atan(y, t - 0.6) * 40.0), 4.0);
+          float ew = 0.016 + 0.02 * fbm(vec2(t * 8.0, y * 8.0));                    // black margin, uneven
+          float blk = 1.0 - smoothstep(ew * 0.4, ew * 1.5, -dFin);
+          vec3 fc = hsl(hue + 4.0, 1.0, 0.45) * (0.88 + 0.2 * ray) * (0.85 + 0.3 * fbm(vec2(t * 12.0, y * 12.0)));
+          fc = mix(fc, vec3(0.02, 0.012, 0.01), blk * 0.9);
+          col = fc * (0.55 + 0.45 * abs(n.z));
+          A = cov(dFin) * (0.72 + 0.12 * ray + 0.16 * blk) * smoothstep(0.04, 0.22, abs(n.z));   // membrane thinner than rays; edge-on fades
+        } else {                                        // ---- pectoral fin: t along 0..1, y across -1..1 ----
+          float d = length(vec2((t - 0.5) / 0.5, y)) - 1.0 + 0.06 * (vn(vec2(t * 12.0, y * 6.0)) - 0.5);
+          float ray = pow(0.5 + 0.5 * cos(atan(y, t + 0.2) * 14.0), 3.0);
+          col = mix(hsl(hue + 8.0, 1.0, 0.55) * (0.7 + 0.4 * ray), vec3(0.02), (1.0 - smoothstep(0.04, 0.2, -d)) * 0.35) * (0.5 + 0.5 * abs(n.z));   // only a faint dark rim
+          A = cov(d) * (0.6 + 0.2 * ray) * smoothstep(0.04, 0.22, abs(n.z));
+        }
+        if (A < 0.004) discard;                          // no depth for empty parts of the fin plane
+        o = vec4(col * br * uBright * A, A * min(br, 1.0));
+      }`;
+
     const compile = (vs, fs, tf) => {
       const p = gl.createProgram();
       for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
@@ -533,6 +657,7 @@
       R.er = compile(ERVS, PFS); R.erU = uniforms(R.er, ['uRes', 'uSize', 'uTime', 'uBright', 'uVB']);
       R.l = compile(LVS, LFS); R.lU = uniforms(R.l, ['uRes', 'uBright']); R.lG = geoVAO([2, 4, 4], LSTRIDE);
       R.b = compile(BVS, BFS); R.bU = uniforms(R.b, ['uRes', 'uBright', 'uGlow', 'uWob']); R.bG = geoVAO([2, 2, 4, 4, 4], BSTRIDE);
+      R.f = compile(FVS, FFS); R.fU = uniforms(R.f, ['uRes', 'uBright']); R.fG = geoVAO([2, 1, 2, 3, 4], FSTRIDE);
       R.tf = gl.createTransformFeedback();
       R.vt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, R.vt);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -594,7 +719,7 @@
       },
       draw(f) {
         gl.viewport(0, 0, cv.width, cv.height);
-        gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.clearColor(0, 0, 0, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE);   // everything is light: additive
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.vt);
         if (f.nv) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_V, 2, gl.RGBA, gl.FLOAT, f.vort);
@@ -621,6 +746,15 @@
         gl.uniform2f(R.erU.uRes, cv.width, cv.height); gl.uniform1f(R.erU.uSize, f.size); gl.uniform1f(R.erU.uTime, f.time);
         gl.uniform1f(R.erU.uBright, S.brightness / 100); gl.uniform1f(R.erU.uVB, S.vortexBright / 100);
         gl.bindVertexArray(EP.vao[EP.cur]); gl.drawArrays(gl.POINTS, 0, EP.n); gl.bindVertexArray(null);
+        // fish: partly covering (premultiplied), far ones behind the jellies, near ones in front of them
+        const fish = G => {
+          if (!G.ni) return;
+          gl.useProgram(R.f); gl.uniform2f(R.fU.uRes, cv.width, cv.height); gl.uniform1f(R.fU.uBright, S.brightness / 100);
+          gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);   // only the fish use depth (a folded body hides itself)
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); drawGeo(R.fG, R.f, G); gl.blendFunc(gl.ONE, gl.ONE);
+          gl.disable(gl.DEPTH_TEST);
+        };
+        fish(f.fishFar);
         if (f.lines.ni) {
           gl.useProgram(R.l); gl.uniform2f(R.lU.uRes, cv.width, cv.height); gl.uniform1f(R.lU.uBright, S.brightness / 100);
           drawGeo(R.lG, R.l, f.lines);
@@ -632,6 +766,7 @@
           drawGeo(R.bG, R.b, f.bells);
           gl.blendFunc(gl.ONE, gl.ONE);
         }
+        fish(f.fishNear);
       }
     };
   }
@@ -647,7 +782,7 @@
     W = Math.max(1, Math.round(window.innerWidth * dpr)); H = Math.max(1, Math.round(window.innerHeight * dpr));
     unit = Math.min(W, H);
     if (GL) GL.resize(W, H);
-    if (ready) { for (const j of jellies) j.keepInside(); render(); }   // resizing clears the canvas: redraw at once
+    if (ready) { for (const j of jellies) j.keepInside(); for (const fi of fishes) fi.keepInside(); render(); }   // resizing clears the canvas: redraw at once
   }
 
   // ---------------- the water: slow current + vortices (same formulas as the particle shaders) ----------------
@@ -1090,6 +1225,285 @@
     }
   }
 
+  // ---------------- clownfish ----------------
+  // Seen from the side, swimming back and forth across the tank. (x, y) is the middle of the body. The body is a
+  // flexible spine (FN samples, t = 0 snout .. 1 tail-fin tip) whose heading psi(t) is the fish's yaw plus a
+  // travelling wave (the tail beat: the body swings side to side, i.e. toward and away from the viewer) plus, in a
+  // turn, a head-led U-turn: the head turns first and the turn runs down the body (FLAG), so mid-turn the fish is
+  // folded, head facing the new way and tail the old, until the tail whips round. pitch tips it in the screen plane.
+  // Swimming: bursts of tail beats, glides, and now and then a hover on sculling pectoral fins. The wake: every tail
+  // stroke during a burst sheds one vortex at the tail tip, on alternating sides, so a burst leaves a zigzag street of
+  // small glowing orange spirals (a reverse Karman street, the way real fish push water back); the tail whip at the
+  // end of each turn throws off a bigger swirl. Hovering, the pectorals shed a few slow sparks.
+  const FISH_HUE = 22;                                  // classic clownfish orange
+  const FN = 25, FM = 16, FLAG = 0.8;                   // spine samples, segments round the body, how far the head leads a turn
+  const fishH = t => { const b = clamp(t / 0.78, 0, 1); return 0.46 * Math.sqrt(b) * Math.pow(1 - b, 0.6) + 0.06 * b * b * b; };   // as bodyH in FFS
+  // The body tube does not stop at the tail's root: past t 0.72 its height flares into the tail fin's outline while
+  // its thickness runs out, so the stalk flattens smoothly into the fin (user: the tail looked stuck on). Half
+  // thickness: a clownfish is flat-sided (laterally compressed), ~0.36 of its half height.
+  const finEnv = t => 0.92 * (0.07 + 0.21 * clamp((t - 0.74) / 0.24, 0, 1));
+  const tubeH = t => t < 0.72 ? fishH(t) : fishH(t) + (finEnv(t) - fishH(t)) * smooth(0.72, 0.875, t);
+  const fishWd = t => 0.36 * fishH(t) * (1 - smooth(0.68, 0.875, t)) + 0.004;
+  const SUP = 2.6;                                      // superellipse cross-section: flatter sides than an ellipse
+  const FTAB = { h: new Float32Array(FN), w: new Float32Array(FN), c: new Float32Array(FM), s: new Float32Array(FM), nc: new Float32Array(FM), ns: new Float32Array(FM) };
+  for (let i = 0; i < FN; i++) { const t = i / (FN - 1); FTAB.h[i] = tubeH(t); FTAB.w[i] = fishWd(t); }
+  for (let j = 0; j < FM; j++) {                      // superellipse points (c, s) and the normal's weights (nc, ns)
+    const c = Math.cos(j / FM * TAU), s = Math.sin(j / FM * TAU), e = 2 / SUP;
+    FTAB.c[j] = Math.sign(c) * Math.pow(Math.abs(c), e); FTAB.s[j] = Math.sign(s) * Math.pow(Math.abs(s), e);
+    FTAB.nc[j] = Math.sign(c) * Math.pow(Math.abs(c), 2 - e); FTAB.ns[j] = Math.sign(s) * Math.pow(Math.abs(s), 2 - e);
+  }
+  const NB = Math.round(0.875 * (FN - 1)) + 1;          // rings of the body tube (it flattens out into the tail fin by t 0.875)
+  let fishes = [];
+  const FU = { x: 0, y: 0 }, FQ = { x: 0, y: 0, z: 0 }, FQ2 = { x: 0, y: 0, z: 0 };
+  class Fish {
+    constructor() {
+      this.z = rand(); this.sv = 0.85 + 0.3 * rand(); this.pace = 0.85 + 0.3 * rand(); this.hueV = (rand() - 0.5) * 8;
+      this.yaw = rand() < 0.5 ? 0 : Math.PI; this.turning = false; this.turnT = 0; this.turnDur = 1; this.turnSide = 1; this.lastTurn = -9;
+      this.vx = 0; this.vy = 0; this.pitch = 0; this.t = rand() * 100;
+      this.bp = rand() * TAU; this.beat = 0; this.kick = 1; this.pecPh = rand() * TAU; this.rip = 0; this.sparkT = 0; this.scareT = -9;
+      this.mode = 'glide'; this.modeT = 0; this.modeDur = 0.5 + rand();
+      this.ps = new Float32Array(FN); this.px = new Float32Array(FN); this.pz = new Float32Array(FN); this.rc = 1; this.rs = 0;
+      this.place(); this.ty = this.y; this.tyT = 2 + 4 * rand();
+      this.spine();
+    }
+    get L() { return unit * 0.075 * S.fishSize / 100 * this.sv * (1 - 0.3 * this.z); }
+    get f() { return Math.cos(this.yaw); }              // +1 facing right, -1 facing left (the front half's heading)
+    get hue() { return FISH_HUE + this.hueV; }
+    place() {                                            // best of 20 spots: away from the other fish and the jellies
+      const L = this.L; let bd = -1;
+      for (let k = 0; k < 20; k++) {
+        const x = L + rand() * Math.max(1, W - 2 * L), y = H * (0.15 + 0.7 * rand());
+        let d = Infinity;
+        for (const o of fishes) if (o !== this) d = Math.min(d, Math.hypot(o.x - x, o.y - y));
+        for (const j of jellies) d = Math.min(d, Math.hypot(j.x - x, j.y - y) * 1.5);
+        if (d > bd) { bd = d; this.x = x; this.y = y; }
+      }
+    }
+    keepInside() { const L = this.L; this.x = clamp(this.x, L * 0.5, W - L * 0.5); this.y = clamp(this.y, L * 0.5, H - L * 0.5); this.ty = clamp(this.ty, H * 0.1, H * 0.9); }
+    setMode(m) {
+      this.mode = m; this.modeT = 0;
+      this.modeDur = m === 'burst' ? 0.5 + 0.6 * rand() : m === 'glide' ? 0.7 + 1.1 * rand() : 1.5 + 2.5 * rand();
+    }
+    // how far the turn has got at body position s (0 head .. 1 tail): the head leads, the tail follows
+    turnAt(s) { return smooth(0, 1, clamp(this.turnT / this.turnDur, 0, 1) * (1 + FLAG) - FLAG * s); }
+    // heading of the spine at s: yaw (+ the turn) + the tail beat, a wave running back and growing toward the tail
+    psiAt(s) {
+      const base = this.turning ? this.yaw0 + Math.PI * this.turnSide * this.turnAt(s) : this.yaw;
+      return base + (0.12 + 0.5 * this.beat) * Math.pow(s, 1.6) * Math.sin(this.bp - 6 * s) - 0.04 * this.beat * Math.sin(this.bp + 1) * (1 - s);
+    }
+    // the spine in the fish's own 3D frame (x right, z toward the viewer, centred on t = 0.42): walk from the snout back
+    spine() {
+      const L = this.L, ds = 1 / (FN - 1), ps = this.ps, px = this.px, pz = this.pz;
+      let x = 0, z = 0;
+      for (let i = 0; i < FN; i++) {
+        ps[i] = this.psiAt(i * ds);
+        if (i > 0) { const pm = 0.5 * (ps[i] + ps[i - 1]); x -= Math.cos(pm) * ds * L; z -= Math.sin(pm) * ds * L; }
+        px[i] = x; pz[i] = z;
+      }
+      const fc = 0.42 * (FN - 1), ic = fc | 0, uc = fc - ic;
+      const cx = px[ic] + (px[ic + 1] - px[ic]) * uc, cz = pz[ic] + (pz[ic + 1] - pz[ic]) * uc;
+      for (let i = 0; i < FN; i++) { px[i] -= cx; pz[i] -= cz; }
+      const rot = this.pitch * Math.cos(this.yaw); this.rc = Math.cos(rot); this.rs = Math.sin(rot);
+    }
+    // a point of the fish's frame (x right, y up, z toward the viewer) on screen; nearer parts slightly larger
+    toScreen(x, y, z, out) {
+      const k = 1 + 0.12 * z / this.L, X = (x * this.rc - y * this.rs) * k, Y = (x * this.rs + y * this.rc) * k;
+      out.x = this.x + X; out.y = this.y - Y; out.z = z;
+      return out;
+    }
+    // a point on the midline plane (t: 0 snout .. 1 tail tip, yb up, both in lengths) on screen
+    at(t, yb, out) {
+      const f = clamp(t, 0, 1) * (FN - 1), i = Math.min(f | 0, FN - 2), u = f - i;
+      return this.toScreen(this.px[i] + (this.px[i + 1] - this.px[i]) * u, yb * this.L, this.pz[i] + (this.pz[i + 1] - this.pz[i]) * u, out);
+    }
+    startTurn(fast) {
+      if (this.turning) return;
+      this.turning = true; this.turnT = 0; this.turnDur = (fast ? 0.6 : 0.85 + 0.25 * rand()) / Math.sqrt(S.fishSpeed / 100);
+      this.yaw0 = this.yaw; this.turnSide = rand() < 0.5 ? -1 : 1;   // head swings toward the viewer or away
+      this.lastTurn = this.t; this.whipped = false;
+    }
+    startle(mx, my) {                                   // the cursor: dart away (turning first if it came from ahead)
+      if (this.t - this.scareT < 1.2) return;
+      this.scareT = this.t;
+      const ahead = (mx - this.x) * (this.f < 0 ? -1 : 1) > 0;
+      if (ahead) this.startTurn(true);
+      this.setMode('burst'); this.modeDur = 0.9; this.kick = 1.9;
+      this.vy += Math.sign(this.y - my || 1) * this.L * 1.2;
+      this.ty = clamp(this.y + Math.sign(this.y - my || 1) * H * 0.15, H * 0.1, H * 0.9);
+    }
+    // the tail's direction on screen (backward), falling back to "behind the nose" when it points at the viewer
+    tailDir(out) {
+      const tip = this.at(1, 0, FQ), pre = this.at(0.85, 0, FQ2);
+      let dx = tip.x - pre.x, dy = tip.y - pre.y; const l = Math.hypot(dx, dy);
+      if (l < this.L * 0.04) { dx = this.f < 0 ? 1 : -1; dy = 0; } else { dx /= l; dy /= l; }
+      out.x = dx; out.y = dy; return tip;
+    }
+    // one vortex at the tail tip; side alternates with each stroke. Placed like one half of addPair() driving
+    // the water backward, so neighbours pair up into a street that drifts away behind the fish.
+    shedStroke(side) {
+      const k = S.fishWake / 100; if (k <= 0) return;
+      const L = this.L, sp = S.fishSpeed / 100, D = { x: 0, y: 0 }, tip = this.tailDir(D);
+      const nx = -D.y, ny = D.x, r = L * 0.08, rc = L * 0.06;
+      const Uc = L * 0.7 * sp * this.beat * this.kick * k, G = Uc * Math.PI * (r * r + rc * rc) / r;
+      const vx = tip.x + nx * r * side, vy = tip.y + ny * r * side;
+      pushVortex(vx, vy, side * G, rc, this.hue + 4);
+      const K = Math.round(26 * k * S.vortexParticles / 50 * this.beat);
+      for (let i = 0; i < K; i++) release(vx + gauss() * rc * 0.8, vy + gauss() * rc * 0.8, this.hue + 4 + gauss() * 6, S.vortexLife * (0.45 + 0.35 * Math.random()));
+    }
+    shedTurn() {                                        // the tail whip at the end of a turn: a bigger swirl and a ring of sparks
+      const k = S.fishWake / 100; if (k <= 0) return;
+      const L = this.L, sp = S.fishSpeed / 100, d = Math.cos(this.yaw0) < 0 ? -1 : 1, tip = this.at(0.9, 0, FQ);
+      const cx = tip.x, cy = tip.y, r = L * 0.2, rc = L * 0.09;
+      addPair(cx, cy, d, 0, r, L * 0.9 * sp * k, rc, this.hue);
+      const K = Math.round(40 * k * S.vortexParticles / 50);
+      for (let i = 0; i < K; i++) {
+        const a = Math.random() * TAU, rr = r * (0.7 + 0.5 * Math.random());
+        release(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.8, this.hue + gauss() * 8, S.vortexLife * (0.5 + 0.4 * Math.random()));
+      }
+    }
+    update(dt) {
+      const L = this.L, sp = S.fishSpeed / 100 * this.pace;
+      this.t += dt; this.modeT += dt;
+      // ---- burst / glide / hover ----
+      if (this.modeT > this.modeDur && !this.turning) {
+        if (this.mode === 'burst') this.setMode('glide');
+        else if (this.mode === 'glide') this.setMode(rand() < 0.72 ? 'burst' : 'hover');
+        else this.setMode('burst');
+      }
+      const want = this.turning ? 0.25 : this.mode === 'burst' ? 1 : this.mode === 'glide' ? 0.12 : 0.04;
+      this.beat += (want - this.beat) * Math.min(1, dt * 6);
+      this.kick += (1 - this.kick) * Math.min(1, dt * 1.5);
+      // tail beats: faster and wider in a burst; every stroke (sin crossing 0) sheds a vortex while it's strong
+      const b0 = Math.floor(this.bp / Math.PI);
+      this.bp += TAU * (1.2 + 3.3 * this.beat) * (0.75 + 0.25 * sp) * dt;
+      const b1 = Math.floor(this.bp / Math.PI);
+      if (b1 !== b0 && this.beat > 0.45 && !this.turning) this.shedStroke(b1 % 2 ? 1 : -1);
+      if (this.bp > 1e4) this.bp -= 2000 * Math.PI;       // keep the phase small (stroke parity is kept: even multiple)
+      // pectoral fins: quick sculling when hovering, a lazy paddle otherwise
+      this.pecPh += TAU * (this.mode === 'hover' ? 3.0 : 1.6) * dt;
+      this.rip += dt * (3 + 5 * this.beat);
+      // ---- turning: the front half's heading drives the swimming; the tail whip throws off the swirl ----
+      if (this.turning) {
+        this.turnT += dt;
+        this.yaw = this.yaw0 + Math.PI * this.turnSide * this.turnAt(0.2);
+        if (!this.whipped && this.turnAt(1) > 0.5) { this.whipped = true; this.shedTurn(); }
+        if (this.turnT >= this.turnDur) { this.turning = false; this.yaw = wrapAngle(this.yaw0 + Math.PI * this.turnSide); this.setMode('burst'); }
+      }
+      const f = this.f, sgn = f < 0 ? -1 : 1;
+      // walls ahead (allowing for its speed): turn round; now and then it turns on its own
+      const ahead = this.x + sgn * (L * 0.9 + Math.abs(this.vx) * 0.8);
+      if (!this.turning && this.t - this.lastTurn > 0.8) {
+        if ((sgn > 0 && ahead > W - L * 0.4) || (sgn < 0 && ahead < L * 0.4)) this.startTurn(false);
+        else if (this.mode !== 'burst' && rand() < 0.025 * dt) this.startTurn(false);
+      }
+      // ---- depth: a target that wanders; steer around jelly bells ahead and away from other fish ----
+      if ((this.tyT -= dt) <= 0) { this.ty = clamp(this.y + (rand() - 0.5) * H * 0.5, H * 0.12, H * 0.88); this.tyT = 3 + 6 * rand(); }
+      let ay = (this.ty - this.y) * 0.9 - this.vy * 1.8;
+      const px = this.x + sgn * L * 0.7;
+      for (const j of jellies) {
+        const g = j.g, bx = j.x + g.ux * g.he * 0.5, by = j.y + g.uy * g.he * 0.5, R = j.a * 1.3 + L * 0.6;
+        const ex = px - bx, ey = this.y - by, d = Math.hypot(ex, ey);
+        if (d < R * 1.6) ay += ey / (Math.abs(ey) + 0.25 * R) * (1 - d / (R * 1.6)) * L * 6;   // soft sign: no flip straight across
+      }
+      for (const o of fishes) {
+        if (o === this) continue;
+        const ex = this.x - o.x, ey = this.y - o.y, d = Math.hypot(ex, ey), R = (L + o.L) * 0.7;
+        if (d < R) ay += ey / (Math.abs(ey) + 0.25 * R) * (1 - d / R) * L * 4;
+      }
+      const em = L * 1.2;                                // top and bottom: a soft push long before the hard stop
+      if (this.y < em) ay += (em - this.y) / em * L * 8; else if (this.y > H - em) ay -= (this.y - (H - em)) / em * L * 8;
+      if (this.mode === 'hover') ay += Math.sin(this.pecPh) * L * 0.6;   // a little bob with each pectoral stroke
+      this.vy += ay * dt;
+      // ---- thrust along the nose (weak mid-turn), drag: it coasts through a glide, stops quickly in a hover ----
+      const thrust = f * this.beat * (0.7 + 0.6 * Math.abs(Math.sin(this.bp))) * 2.4 * L * sp * this.kick;
+      this.vx += thrust * dt;
+      const drag = this.turning ? 2.6 : this.mode === 'hover' ? 2.5 : 1.1;
+      this.vx *= Math.exp(-drag * dt); this.vy *= Math.exp(-0.6 * dt);
+      flowAt(this.x, this.y, FU);
+      this.x += (this.vx + FU.x * 0.5) * dt; this.y += (this.vy + FU.y * 0.5) * dt;
+      if (this.y < L * 0.5) { this.y = L * 0.5; this.vy = Math.max(0, this.vy); }
+      if (this.y > H - L * 0.5) { this.y = H - L * 0.5; this.vy = Math.min(0, this.vy); }
+      if (this.x < L * 0.3) { this.x = L * 0.3; this.vx = Math.max(0, this.vx); }
+      if (this.x > W - L * 0.3) { this.x = W - L * 0.3; this.vx = Math.min(0, this.vx); }
+      // ---- pitch: the nose follows the climb a little; a turn dips or lifts the head ----
+      const climb = Math.atan2(-this.vy, Math.abs(this.vx) + L * 0.6) * 0.7;
+      const bank = this.turning ? 0.18 * this.turnSide * Math.sin(Math.PI * clamp(this.turnT / this.turnDur, 0, 1)) : 0;
+      this.pitch += (clamp(climb, -0.4, 0.4) + bank - this.pitch) * Math.min(1, dt * 4);
+      this.spine();
+      // ---- the cursor ----
+      if (mouse.active > 0.5 && Math.hypot(mouse.x - this.x, mouse.y - this.y) < L * 0.75) this.startle(mouse.x, mouse.y);
+      // ---- hovering: the sculling pectorals shed a few slow sparks ----
+      if (this.mode === 'hover' && S.fishWake > 0 && (this.sparkT -= dt) <= 0) {
+        this.sparkT = 0.12 + 0.2 * Math.random();
+        const P = this.at(0.38, -0.06, FQ);
+        release(P.x + gauss() * L * 0.03, P.y + gauss() * L * 0.03, this.hue + 12, S.vortexLife * 0.4);
+      }
+    }
+    // ---- the mesh: fin plane, then the body tube, then the pectorals (drawn in that order: the body's soft edge
+    // blends over the fins). dm, dh: this fish's slice of the depth range (nearer fish get smaller depths). ----
+    draw(G, dm, dh) {
+      const L = this.L, hue = this.hue, br = S.jellyBright / 100 * (1 - 0.4 * this.z), rc = this.rc, rs = this.rs;
+      const px = this.px, pz = this.pz, ps = this.ps, P = FQ;
+      const vert = (x, y, z, t, yb, nx, ny, nz, kind) => {
+        this.toScreen(x, y, z, P);
+        const o = G.n++ * FSTRIDE, v = G.v;
+        v[o] = P.x; v[o + 1] = P.y; v[o + 2] = dm - clamp(z / (L * 1.3), -1, 1) * dh;
+        v[o + 3] = t; v[o + 4] = yb; v[o + 5] = nx * rc - ny * rs; v[o + 6] = nx * rs + ny * rc; v[o + 7] = nz;
+        v[o + 8] = kind; v[o + 9] = hue; v[o + 10] = br; v[o + 11] = this.rip;
+      };
+      const quad = (a, b, c, d) => { const I = G.i; I[G.ni++] = a; I[G.ni++] = b; I[G.ni++] = c; I[G.ni++] = b; I[G.ni++] = d; I[G.ni++] = c; };
+      const i0 = 4, nf = FN - i0, nb = NB;
+      G.ensure(nf * 2 + nb * FM + 1 + 8, (nf - 1) * 6 + (nb - 1) * FM * 6 + FM * 3 + 12);
+      // fin plane: the spine's vertical plane, t 0.17..1, y -0.45..0.45 (the fins' outlines are drawn per pixel)
+      let b = G.n;
+      for (let i = i0; i < FN; i++) {
+        const t = i / (FN - 1), nx = -Math.sin(ps[i]), nz = Math.cos(ps[i]);
+        vert(px[i], L * 0.45, pz[i], t, 0.45, nx, 0, nz, 1);
+        vert(px[i], -L * 0.45, pz[i], t, -0.45, nx, 0, nz, 1);
+      }
+      for (let i = 0; i < nf - 1; i++) quad(b + i * 2, b + i * 2 + 2, b + i * 2 + 1, b + i * 2 + 3);
+      // body tube: an elliptical ring at each spine sample (height h, thickness w, both from the side profile)
+      b = G.n;
+      for (let i = 0; i < nb; i++) {
+        const t = i / (FN - 1), h = FTAB.h[i], w = FTAB.w[i], sx = -Math.sin(ps[i]), sz = Math.cos(ps[i]);
+        const hn = Math.max(h, 0.02), wn = Math.max(w, 0.01);
+        for (let j = 0; j < FM; j++) {
+          const c = FTAB.c[j], s = FTAB.s[j];
+          const ncj = FTAB.nc[j], nsj = FTAB.ns[j];
+          let nx = sx * ncj / wn, ny = nsj / hn, nz = sz * ncj / wn;
+          if (i === 0) { nx = Math.cos(ps[0]); ny = 0; nz = Math.sin(ps[0]); }    // the snout: facing forward
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          vert(px[i] + sx * w * c * L, h * s * L, pz[i] + sz * w * c * L, t, h * s, nx / nl, ny / nl, nz / nl, 0);
+        }
+      }
+      for (let i = 0; i < nb - 1; i++) for (let j = 0; j < FM; j++) {
+        const a = b + i * FM + j, c = b + i * FM + (j + 1) % FM;
+        quad(a, c, a + FM, c + FM);
+      }
+      const e = nb - 1, cap = G.n, te = e / (FN - 1);      // cap at the tail's root, facing back
+      vert(px[e], 0, pz[e], te, 0, -Math.cos(ps[e]), 0, -Math.sin(ps[e]), 0);
+      for (let j = 0; j < FM; j++) { const I = G.i; I[G.ni++] = cap; I[G.ni++] = b + e * FM + j; I[G.ni++] = b + e * FM + (j + 1) % FM; }
+      // pectoral fins: one each side behind the gill, paddling out and back
+      const ip = Math.round(0.3 * (FN - 1)), cp = Math.cos(ps[ip]), sp = Math.sin(ps[ip]), wp = FTAB.w[ip] * 0.85 * L;
+      for (const side of [1, -1]) {
+        const a = 0.35 + 0.45 * Math.sin(this.pecPh + (side < 0 ? 0.4 : 0)), ca = Math.cos(a) * 0.9, sa = Math.sin(a) * 0.9;
+        const sx = -sp * side, sz = cp * side;                    // outward
+        let Ax = -cp * ca + sx * sa, Ay = -0.43, Az = -sp * ca + sz * sa; const al = Math.hypot(Ax, Ay, Az); Ax /= al; Ay /= al; Az /= al;
+        let Bx = -Ay * Ax, By = 1 - Ay * Ay, Bz = -Ay * Az; const bl = Math.hypot(Bx, By, Bz); Bx /= bl; By /= bl; Bz /= bl;   // up, made perpendicular to A
+        const nx = Ay * Bz - Az * By, ny = Az * Bx - Ax * Bz, nz = Ax * By - Ay * Bx;
+        const rx = px[ip] + sx * wp, ry = -0.05 * L, rz = pz[ip] + sz * wp, len = 0.17 * L, wid = 0.07 * L, q = G.n;
+        for (const [u, vv] of [[0, -1], [1, -1], [0, 1], [1, 1]])
+          vert(rx + (Ax * u * len + Bx * vv * wid), ry + (Ay * u * len + By * vv * wid), rz + (Az * u * len + Bz * vv * wid), u, vv, nx, ny, nz, 2);
+        quad(q, q + 1, q + 2, q + 3);
+      }
+    }
+  }
+  function syncFish() {
+    const n = clamp(S.fishCount | 0, 0, MAX_F);
+    while (fishes.length > n) fishes.pop();
+    while (fishes.length < n) fishes.push(new Fish());
+  }
+
   // ---- line helpers: Catmull-Rom subdivision (x2) into SX/SY, then a ribbon of quads with per-point style ----
   const SX = new Float32Array(1024), SY = new Float32Array(1024);
   const RB = { wL: 1, wR: 1, al: 1, h: 0, s: 0, l: 0, along: 0, kind: 0, pad: 1 };   // pad: room for per-pixel edge detail
@@ -1190,6 +1604,7 @@
     if (e.button !== 0 || e.target.closest('#panel, #gear')) return;
     const dpr = window.devicePixelRatio || 1, x = e.clientX * dpr, y = e.clientY * dpr;
     for (const j of jellies) if (Math.hypot(j.x - x, j.y - y) < unit * 0.25) j.startle();
+    for (const fi of fishes) if (Math.hypot(fi.x - x, fi.y - y) < unit * 0.2) fi.startle(x, y);
   });
   function stirWater(dt) {
     const dx = mouse.x - mouse.ex, dy = mouse.y - mouse.ey, d = Math.hypot(dx, dy);
@@ -1213,15 +1628,17 @@
     mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
     stirWater(dt);
     for (const j of jellies) j.update(dt);
+    for (const fi of fishes) fi.update(dt);
     updateVortices(dt);
   }
 
   // ---------------- per-frame data for the GPU ----------------
-  const LG = new Geo(LSTRIDE), BG = new Geo(BSTRIDE), drawOrder = [];
-  const vortData = new Float32Array(MAX_V * 2 * 4), Jd = new Float32Array(MAX_J * 4), JVd = new Float32Array(MAX_J * 4);
+  const LG = new Geo(LSTRIDE), BG = new Geo(BSTRIDE), FGfar = new Geo(FSTRIDE), FGnear = new Geo(FSTRIDE), drawOrder = [], fishOrder = [];
+  const vortData = new Float32Array(MAX_V * 2 * 4), Jd = new Float32Array(MAX_B * 4), JVd = new Float32Array(MAX_B * 4);
+  const FP = { x: 0, y: 0 };
   function render() {
     if (!GL || !GL.ok) return;
-    LG.reset(); BG.reset();
+    LG.reset(); BG.reset(); FGfar.reset(); FGnear.reset();
     let nj = 0;
     drawOrder.length = 0; for (const j of jellies) drawOrder.push(j);
     drawOrder.sort((p, q) => q.z - p.z);                 // far to near: the bells partly cover what is behind
@@ -1231,6 +1648,21 @@
       Jd[o] = j.x + g.ux * g.he * 0.5 * g.ct; Jd[o + 1] = j.y + g.uy * g.he * 0.5 * g.ct; Jd[o + 2] = g.ae * 0.95; Jd[o + 3] = j.hue;
       JVd[o] = j.vx; JVd[o + 1] = j.vy; JVd[o + 2] = 0; JVd[o + 3] = 0.35 * S.jellyBright / 100 * (1 - 0.45 * j.z);
     }
+    // fish: far ones (z > 0.5) behind the jellies, near ones in front; each body pushes and lights particles at two
+    // points (front and back half)
+    fishOrder.length = 0; for (const fi of fishes) fishOrder.push(fi);
+    fishOrder.sort((p, q) => q.z - p.z);
+    const nfo = fishOrder.length;
+    for (let k = 0; k < nfo; k++) {
+      const fi = fishOrder[k];
+      fi.draw(fi.z > 0.5 ? FGfar : FGnear, 1 - (k + 0.5) / (nfo + 1), 0.45 / (nfo + 1));   // its own slice of the depth range
+      const L = fi.L, lit = 0.3 * (1 - 0.4 * fi.z);
+      for (const t of [0.28, 0.6]) {
+        fi.at(t, 0, FP); const o = nj++ * 4;
+        Jd[o] = FP.x; Jd[o + 1] = FP.y; Jd[o + 2] = L * (0.2 + 0.25 * Math.abs(fi.f)); Jd[o + 3] = fi.hue + 4;
+        JVd[o] = fi.vx; JVd[o + 1] = fi.vy; JVd[o + 2] = 0; JVd[o + 3] = lit;
+      }
+    }
     const nv = vortices.length;
     for (let i = 0; i < nv; i++) {
       const v = vortices[i], o = i * 4, o2 = (MAX_V + i) * 4;
@@ -1239,7 +1671,7 @@
     }
     const dt = Math.min(partDt, 0.1); partDt = 0;
     GL.draw({
-      lines: LG, bells: BG, vort: vortData, nv, J: Jd, JV: JVd, nj, dt, time: partTime, unit,
+      lines: LG, bells: BG, fishFar: FGfar, fishNear: FGnear, vort: vortData, nv, J: Jd, JV: JVd, nj, dt, time: partTime, unit,
       na: S.particles ? Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6) : 0,
       size: Math.max(0.9, unit * 0.0006), spawn, ns
     });
@@ -1248,6 +1680,7 @@
 
   function applySetting(key) {
     if (key === 'jellyCount' || key === 'moonShare') syncJellies();
+    else if (key === 'fishCount') syncFish();
     else if (key === 'showPanel') updateGear();
   }
 
@@ -1371,13 +1804,15 @@
   resize();
   if (params.get('jellies')) S.jellyCount = parseInt(params.get('jellies'), 10);
   syncJellies();
+  if (params.get('fish')) S.fishCount = parseInt(params.get('fish'), 10);
+  syncFish();
   ready = true;
   buildPanel(); updateGear();
   // warmup: simulate S seconds first. Particles only move when rendered, so render every few steps.
   const warm = parseFloat(params.get('warmup') || '0');
   for (let t = 0, i = 0; t < warm; t += 1 / 60, i++) { step(1 / 60); if (i % 4 === 3) { partDt = Math.min(partDt, 1 / 15); render(); } }
   render();
-  window.__aq = { step, render, S, applySetting, jellies: () => jellies, vortices, mouse, gl: GL, chainPts: () => [TX, TY] };
+  window.__aq = { step, render, S, applySetting, jellies: () => jellies, fish: () => fishes, vortices, mouse, gl: GL, chainPts: () => [TX, TY] };
   setStats(true);
   start();
 })();
