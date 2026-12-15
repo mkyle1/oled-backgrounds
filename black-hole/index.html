@@ -47,20 +47,20 @@
     { key: 'lens',       we: 'lens',       label: 'Gravity lens strength', min: 0, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'glint',      we: 'glint',      label: 'Rim glint when something is swallowed', min: 0, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'wander',     we: 'wander',     label: 'Slow drift of the hole (burn-in protection)', min: 0, max: 100, step: 1, def: 50, unit: '%' },
-    { g: 'Objects' },
-    { key: 'count',      we: 'count',      label: 'Objects at a time (at most)', min: 0, max: 3, step: 1, def: 3 },
-    { key: 'planets',    we: 'planets',    label: 'Planets (share)',      min: 0,  max: 100, step: 1, def: 35 },
-    { key: 'rocks',      we: 'rocks',      label: 'Asteroids and comets (share)', min: 0, max: 100, step: 1, def: 35 },
-    { key: 'craft',      we: 'craft',      label: 'Spacecraft (share)',   min: 0,  max: 100, step: 1, def: 40 },
-    { key: 'size',       we: 'size',       label: 'Object size',          min: 30, max: 250, step: 1, def: 100, unit: '%' },
+    { g: 'Planets' },
+    { key: 'count',      we: 'count',      label: 'Planets at a time (at most)', min: 0, max: 3, step: 1, def: 3 },
+    { key: 'size',       we: 'size',       label: 'Planet size',          min: 30, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'spin',       we: 'spin',       label: 'Planet rotation speed', min: 0, max: 300, step: 1, def: 100, unit: '%' },
     { key: 'speed',      we: 'speed',      label: 'Orbit speed',          min: 10, max: 300, step: 1, def: 100, unit: '%' },
     { key: 'pull',       we: 'pull',       label: 'Pull (how fast they fall in)', min: 10, max: 400, step: 1, def: 100, unit: '%' },
-    { key: 'objBright',  we: 'objbright',  label: 'Object brightness',    min: 20, max: 200, step: 1, def: 100, unit: '%' },
-    { g: 'Dust and debris' },
-    { key: 'debris',     we: 'debris',     label: 'Debris from torn objects', min: 0, max: 200, step: 1, def: 100, unit: '%' },
-    { key: 'wisps',      we: 'wisps',      label: 'Drifting dust wisps',  min: 0,  max: 200, step: 1, def: 100, unit: '%' },
-    { key: 'dustBright', we: 'dustbright', label: 'Dust brightness',      min: 20, max: 300, step: 1, def: 100, unit: '%' },
-    { key: 'click',      we: 'click',      label: 'Click drops a puff of dust', type: 'bool', def: true },
+    { key: 'orbits',     we: 'orbits',     label: 'Orbit lines',          min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'lineWidth',  we: 'linewidth',  label: 'Neon line width',      min: 50, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'objBright',  we: 'objbright',  label: 'Planet brightness',    min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Light trails and sparks' },
+    { key: 'trailCount', we: 'trailcount', label: 'Number of light trails', min: 0, max: 150, step: 1, def: 30 },
+    { key: 'debris',     we: 'debris',     label: 'Sparks from falling planets', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'dustBright', we: 'dustbright', label: 'Trail and spark brightness', min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'click',      we: 'click',      label: 'Click drops a puff of sparks', type: 'bool', def: true },
     { g: 'Stars' },
     { key: 'stars',      we: 'stars',      label: 'Number of stars',      min: 0,  max: 100, step: 1, def: 40, unit: '%' },
     { key: 'starBright', we: 'starbright', label: 'Star brightness',      min: 20, max: 300, step: 1, def: 100, unit: '%' },
@@ -73,10 +73,11 @@
   ];
   /*END*/
 
+  const MAX_O = DEFS.find(d => d.key === 'count').max;
   const S = {};
   DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
   let fpsLimit = 0;
-  const STORE = 'blackhole.settings.v2';
+  const STORE = 'blackhole.settings.v3';
   try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
 
@@ -97,12 +98,13 @@
   // Units: 1 = the hole's (shadow) radius, origin = the hole's centre, x right, y up, z away from the viewer.
   const CAM = 26;             // camera distance
   const W0 = 1.26;            // orbital speed: omega = W0 r^-1.5
-  const LENS_K = 0.87;        // Einstein radius² of a source z behind the hole ~ LENS_K z CAM / (CAM + z)  (physical: 4M = 0.77);
-                              // z is eased in as z² / (z + 0.7), so nothing jerks as it passes from in front to behind
+  const LENS_K = 1.09;        // Einstein radius² of a source z behind the hole ~ LENS_K z CAM / (CAM + z)  (physical: 4M = 0.77);
+                              // z is eased in as z² / (z + 2), the same for objects, dust, trails and orbit lines: no jerk and no kink where
+                              // something passes from in front to behind, and objects sit exactly on their lines
   const LENS_SKY = 4.4;       // the same for the stars (smaller than physical, so the ring fits on the screen)
   const P_MAX = 65536;        // dust particles (ring buffer on the GPU)
   const OBJ_SCALE = 0.4;      // object sizes below are relative to each other; this sets them against the hole
-  const STAR_MAX = 9000, STAR_SEG = 12, OBJ_SEG = 48, GLINTS = 8;
+  const STAR_MAX = 9000, STAR_SEG = 12, TRAIL_SEG = 72, TRAIL_MAX = 200, ORBIT_SEG = 360, GLINTS = 8;
 
   // =====================================================================================================
   // WebGL2 renderer: stars, dust (GPU simulated), objects (ray-traced per pixel), rim glints
@@ -123,10 +125,10 @@
     const SVS = `${HEAD}
       layout(location = 0) in vec4 aS; layout(location = 1) in vec4 aK;   // x, y (0..1), layer, radius | colour, seed
       uniform vec2 uOff[3], uSpan; uniform float uE2, uTime, uPx; uniform int uSide;
-      out vec2 vQ; out vec3 vC;
+      out vec2 vQ; out vec3 vC; flat out float vX;
       ${CLIP}
       void main() {
-        gl_Position = vec4(2.0, 2.0, 0.0, 1.0); vQ = vec2(0.0); vC = vec3(0.0);
+        gl_Position = vec4(2.0, 2.0, 0.0, 1.0); vQ = vec2(0.0); vC = vec3(0.0); vX = step(2.5, aS.w);
         vec2 q = mod(aS.xy * uSpan + uOff[int(aS.z)], uSpan) - (uSpan - uRes) * 0.5;
         vec2 b = (q - uC) / uR; float B = max(length(b), 1e-3), s = sqrt(B * B + 4.0 * uE2);
         vec2 d = b / B; float th, dth;
@@ -151,6 +153,14 @@
     const GFS = `#version 300 es
       precision highp float; in vec2 vQ; in vec3 vC; out vec4 o;
       void main() { o = vec4(vC * max(0.0, exp(-dot(vQ, vQ)) - 0.004), 0.0); }`;
+
+    const SFS = `#version 300 es
+      precision highp float; in vec2 vQ; in vec3 vC; flat in float vX; out vec4 o;
+      void main() {                                       // a dot, or a four-pointed sparkle
+        vec2 a = abs(vQ); float g = exp(-dot(vQ, vQ));
+        float x = exp(-dot(vQ, vQ) * 16.0) + 0.75 * (exp(-a.x * 1.9 - a.y * a.y * 90.0) + exp(-a.y * 1.9 - a.x * a.x * 90.0)) * smoothstep(2.4, 1.2, max(a.x, a.y)) + 0.07 * g;
+        o = vec4(vC * max(0.0, mix(g, x, vX) - 0.004), 0.0);
+      }`;
 
     // ---- dust: A = position, age; B = velocity, life, in the frame of the orbital plane (y = its normal)
     const DUVS = `#version 300 es
@@ -177,7 +187,7 @@
       ${CLIP}
       vec2 img(vec3 p, out float mu, out vec2 dir) {
         float s = ${CAM}.0 / (${CAM}.0 + p.z); vec2 b = p.xy * s; float B = max(length(b), 1e-3); dir = b / B;
-        float E2 = p.z > 0.0 ? uLens * s * p.z * p.z / (p.z + 0.7) : 0.0, q = sqrt(B * B + 4.0 * E2), u2 = B * B / max(E2, 1e-6);
+        float E2 = p.z > 0.0 ? uLens * s * p.z * p.z / (p.z + 2.0) : 0.0, q = sqrt(B * B + 4.0 * E2), u2 = B * B / max(E2, 1e-6);
         float m = E2 > 1e-5 ? (u2 + 2.0) / (2.0 * sqrt(u2 * (u2 + 4.0))) : 0.5;
         if (uSide == 0) { mu = m + 0.5; return dir * 0.5 * (B + q); }
         mu = m - 0.5; return -dir * 0.5 * (q - B);
@@ -195,7 +205,7 @@
         if (back) k *= smoothstep(1.0, 1.04, th);
         float dop = clamp(1.0 - 0.55 * w.z / uVs, 0.45, 1.9);   // the side coming toward us is brighter and bluer
         float hot = smoothstep(2.6, 1.2, r);
-        vec3 c = mix(aK.rgb, vec3(1.0, 0.62, 0.3), hot * 0.6) * mix(vec3(1.1, 0.95, 0.8), vec3(0.85, 1.0, 1.25), smoothstep(0.7, 1.5, dop));
+        vec3 c = mix(aK.rgb, vec3(1.0, 0.75, 0.95), hot * 0.12) * 1.0;
         vec2 t = a - b; float l = length(t); t = l > 1e-5 ? t / l : vec2(1.0, 0.0);
         float wd = uW * (0.7 + 0.8 * sd * sd) / uR, hl = 0.5 * l + wd;
         vC = c * k * dop * dop * (0.35 + 0.65 * sd) * (0.8 + 0.9 * hot) * sqrt(wd / hl) * uDB * uBr;
@@ -226,316 +236,158 @@
         o = vec4(c * uBr, 0.0);
       }`;
 
-    // ---- objects. The vertex shader covers exactly where the lensed image can be (a sector of a ring, per image);
-    // the fragment shader maps each pixel back through the lens to the object's own plane and ray-traces it there.
+    // ---- planets: one square each, ray-traced in the fragment shader. The lens moves them along their (bent) orbit line
+    // but never bends their shape: they stay round balls.
     const OVS = `${HEAD}
-      uniform vec2 uP; uniform float uS, uE2, uB, uSt; out vec2 vP; ${CLIP}
-      float hi(float b) { return 0.5 * (b + sqrt(b * b + 4.0 * uE2)); }
-      float lo(float b) { return 0.5 * (sqrt(b * b + 4.0 * uE2) - b); }
+      uniform vec2 uP; uniform float uS, uLw; out vec2 vP; ${CLIP}
       void main() {
-        float u = float(gl_VertexID >> 1) / ${OBJ_SEG}.0 * 2.0 - 1.0, v = float(gl_VertexID & 1), R = uS * uB * uSt + 2.0 / uR;
-        if (uE2 < 1e-5) {
-          vP = uP + R * vec2(u, v * 2.0 - 1.0); gl_Position = gl_InstanceID == 0 ? toClip(vP) : vec4(2.0, 2.0, 0.0, 1.0); return;
-        }
-        float B = length(uP), a0 = atan(uP.y, uP.x), da = B <= R * 1.02 ? 3.14159265 : asin(R / B), b0 = B <= R * 1.02 ? 0.0 : B - R, r;
-        if (gl_InstanceID == 0) r = mix(hi(b0) * 0.998, hi(B + R) * (1.0 + da * da / (2.0 * ${OBJ_SEG * OBJ_SEG}.0) + 0.001), v);
-        else { a0 += 3.14159265; r = mix(lo(B + R), lo(b0) * (1.002 + da * da / (2.0 * ${OBJ_SEG * OBJ_SEG}.0)), v); }
-        vP = vec2(cos(a0 + u * da), sin(a0 + u * da)) * r; gl_Position = toClip(vP);
+        vP = uP + (uS + (2.0 + 13.0 * uLw) / uR) * (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0); gl_Position = toClip(vP);
       }`;
     const OHEAD = `${HEAD}
-      uniform vec2 uP, uDir; uniform float uS, uE2, uB, uSt, uClip, uFade, uHeat, uDis, uSeed, uStyle, uTime;
-      uniform mat3 uM; uniform vec3 uL, uH;                  // view -> object; light and hole directions (view)
+      uniform vec2 uP; uniform float uS, uClip, uFade, uHeat, uSeed, uStyle, uLw;
+      uniform mat3 uM; uniform vec3 uCol, uCol2;             // view -> object; the planet's two neon colours
       in vec2 vP; out vec4 o;
       float h31(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-      vec3 h33(vec3 p) { return vec3(h31(p), h31(p + 17.3), h31(p + 41.7)); }
       float noise(vec3 x) {
         vec3 i = floor(x), f = x - i; f = f * f * (3.0 - 2.0 * f); i += 200.0;
         return mix(mix(mix(h31(i), h31(i + vec3(1, 0, 0)), f.x), mix(h31(i + vec3(0, 1, 0)), h31(i + vec3(1, 1, 0)), f.x), f.y),
                    mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), f.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
       }
-      float fbm(vec3 p, int n) { float a = 0.5, s = 0.0; for (int i = 0; i < n; i++) { s += a * noise(p); p = p * 2.03 + 7.1; a *= 0.5; } return s; }
-      const vec3 HOT = vec3(1.0, 0.36, 0.09);
-      // being torn: the surface breaks up along noise, with glowing edges; bias: goes sooner. Returns what is left (0..1)
-      float tear(vec3 p, float bias, out float ember) {
-        ember = 0.0; if (uHeat <= 0.0) return 1.0;
-        float n = fbm(p * 3.1 + uSeed * 31.0, 3) * 1.15 - bias * uDis, t = uDis * 1.05;
-        float cr = 1.0 - abs(2.0 * fbm(p * 2.3 + uSeed * 17.0, 3) - 0.875) * 2.2;                  // glowing cracks
-        ember = uHeat * (smoothstep(0.72, 1.0, cr) * 0.6 + 1.1 * smoothstep(t + 0.16, t, n) * step(0.001, uDis));
-        return smoothstep(t - 0.03, t + 0.01, n);
-      }`;
+      // a neon line: d = distance from it in pixels; a crisp core of constant width plus a soft glow
+      float glow(float d) { return 0.22 * exp(-d / (uLw * 3.0)) * max(0.0, 1.0 - d / (uLw * 12.0)); }
+      float neon(float d) { return clamp(uLw + 0.5 - d, 0.0, 1.0) + glow(d); }
+      vec3 hotter(vec3 c) { return mix(c, vec3(1.0, 0.8, 0.95), 0.15 * uHeat) * (1.0 + 0.5 * uHeat); }`;
     const OMAIN = `
       void main() {
-        float t2 = dot(vP, vP); vec2 b = vP * (1.0 - uE2 / max(t2, 1e-4)), q = (b - uP) / uS, pd = vec2(-uDir.y, uDir.x);
-        q = uDir * dot(q, uDir) / uSt + pd * dot(q, pd) * sqrt(uSt);          // tidal stretching toward the hole
-        vec2 dx = dFdx(q), dy = dFdy(q);
-        if (dot(q, q) > uB * uB * 1.1) discard;
-        vec4 c = shade(q, dx, dy, max(length(dx), length(dy)));
-        c *= mix(1.0, smoothstep(0.0, 1.5, (sqrt(t2) - 1.0) * uR), uClip) * uFade;
-        o = vec4((1.0 - exp(-1.2 * c.rgb)) * uBr, c.a);       // soft shoulder: nothing burns out to flat white
+        vec2 q = (vP - uP) / uS;
+        vec2 dx = dFdx(q), dy = dFdy(q); float px = max(length(dx), length(dy));
+        if (length(q) > 1.0 + px * uLw * 13.0) discard;
+        vec4 c = shade(q, dx, dy, px);
+        c *= mix(1.0, smoothstep(0.0, 1.5, (length(vP) - 1.0) * uR), uClip) * uFade;
+        o = vec4((1.0 - exp(-c.rgb * (1.5 + 1.6 * smoothstep(0.2, 0.9, max(c.r, max(c.g, c.b)))))) * uBr, c.a);   // lines saturate toward white-hot, fills stay dark
       }`;
 
+    // planets: a dark ball between two coloured lights that stand slightly behind it, so each draws a crescent: one on
+    // the side facing the hole, one on the far side. The surface is made of small flakes, each tilted its own way, so
+    // the light breaks up into shards toward the dark middle.
     const PLANET = `${OHEAD}
-      vec3 ramp(vec3 a, vec3 b, vec3 c, float t) { return t < 0.5 ? mix(a, b, t * 2.0) : mix(b, c, t * 2.0 - 1.0); }
-      float crater(vec3 p) {                                 // bowls with raised rims
-        float h = 0.0, a = 1.0;
-        for (int k = 0; k < 3; k++) {
-          vec3 i = floor(p), f = p - i; float m = 9.0;
-          for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-            vec3 g = vec3(x, y, z), r = h33(i + g + 100.0); m = min(m, length(g + r * 0.8 - f) / (0.25 + 0.35 * r.x));
+      uniform float uRing; uniform vec3 uK1, uK2;            // the two lights (view; not normalised: their length is their strength)
+      vec4 flake(vec3 p) {                                   // the flake this point lies in: random tilt, random value
+        vec3 i = floor(p), f = p - i, id = i; float m = 9.0;
+        for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+          vec3 g = i + vec3(x, y, z), r = vec3(h31(g + 100.0), h31(g + 117.3), h31(g + 141.7)), d = g + r - p; float l = dot(d, d);
+          if (l < m) { m = l; id = g; }
+        }
+        return vec4(h31(id + 203.1), h31(id + 219.7), h31(id + 237.9), h31(id + 251.3));
+      }
+      vec3 surface(vec2 s) {
+        float r2 = min(dot(s, s), 0.999); vec3 n = vec3(s, -sqrt(1.0 - r2)), p = uM * n, st = mix(vec3(4.0, 7.0, 4.0), vec3(3.0, 13.0, 3.0), uStyle);
+        p += 0.12 * (noise(p * 3.0 + uSeed * 30.0) - 0.5);
+        vec4 a = flake(p * st + uSeed * 37.0), b = flake(p * st * 2.3 + uSeed * 71.0);
+        vec3 t = n + ((a.xyz - 0.5) * 0.75 + (b.xyz - 0.5) * 0.5) * uM;    // (the flakes turn with the planet, so they catch the light and lose it again)
+        float tex = 0.35 + 0.65 * a.w * (0.5 + b.w), rim = pow(1.0 - sqrt(1.0 - r2), 2.0);
+        float k1 = max(dot(t, uK1), 0.0), k2 = max(dot(t, uK2), 0.0), e1 = max(dot(n, uK1), 0.0), e2 = max(dot(n, uK2), 0.0);
+        k1 = k1 * k1 * tex * 0.9 * smoothstep(0.0, 0.25, e1 + 0.12) + e1 * e1 * rim * 1.5; k2 = k2 * k2 * tex * 0.9 * smoothstep(0.0, 0.25, e2 + 0.12) + e2 * e2 * rim * 1.5;
+        vec3 A = hotter(uCol), B = hotter(uCol2);            // dim light is deeper in hue (colour squared), bright light purer
+        return mix(A * A, A, min(k1 * 1.6, 1.0)) * k1 + mix(B * B, B, min(k2 * 1.6, 1.0)) * k2;
+      }
+      // the ring is a band of dust and ice, not a light: it only shows what the planet's two lights throw on it
+      float lit(vec3 v, float rr, vec3 K) {                  // brighter on the side of the light, dark in the planet's shadow
+        vec3 d = normalize(K); float b = dot(v, d), side = 0.5 + 0.5 * dot(v.xy / rr, normalize(K.xy));
+        return (0.05 + 0.95 * side * side * side) * (b < 0.0 ? smoothstep(0.88, 1.06, sqrt(max(0.0, dot(v, v) - b * b))) : 1.0);
+      }
+      vec4 ring(vec3 h, float rr, float g, vec3 v) {         // point on the ring (object space), radius, pixel size, the same point in the view
+        float cov = clamp((min(rr + 0.5 * g, 2.1) - max(rr - 0.5 * g, 1.32)) / g, 0.0, 1.0); if (cov <= 0.0) return vec4(0.0);
+        float fine = smoothstep(0.12, 0.03, g), n1 = noise(vec3(rr * 9.0, uSeed * 70.0, 3.0)), n2 = noise(vec3(rr * 26.0, uSeed * 90.0, 8.0));
+        float dens = mix(0.55, 0.2 + 0.55 * n1 + 0.45 * (n2 - 0.3) * fine, smoothstep(0.35, 0.1, g));       // grooves; they blur out when too small to see
+        dens *= 1.0 - 0.85 * smoothstep(0.045 + g, 0.02, abs(rr - 1.8)) * smoothstep(0.2, 0.05, g);          // the gap
+        dens *= smoothstep(1.32 - g, 1.5, rr) * smoothstep(2.1 + g, 2.0, rr);
+        float grain = 0.7 + 0.6 * noise(vec3(h.x, rr * 3.0, h.z) * 7.0 + uSeed * 50.0) * fine + 0.3 * (1.0 - fine);
+        float k1 = lit(v, rr, uK1) * dens * grain, k2 = lit(v, rr, uK2) * dens * grain; vec3 A = hotter(uCol), B = hotter(uCol2);
+        return vec4(mix(A * A, A, min(k1 * 1.6, 1.0)) * k1 + mix(B * B, B, min(k2 * 1.6, 1.0)) * k2, clamp(0.35 + dens, 0.0, 0.92)) * cov;
+      }
+      vec4 shade(vec2 q, vec2 dx, vec2 dy, float px) {
+        float pr = uRing > 0.5 ? 0.46 : 1.0; vec2 s = q / pr; px /= pr; dx /= pr; dy /= pr;
+        float r = length(s), in_ = clamp((1.0 - r) / px + 0.5, 0.0, 1.0);
+        vec2 u = s / max(r, 1e-3); float l1 = max(dot(u, uK1.xy), 0.0), l2 = max(dot(u, uK2.xy), 0.0);
+        vec3 A = hotter(uCol), B = hotter(uCol2), edge = A * (l1 * l1 * 1.3 + 0.07) + B * (l2 * l2 * 1.3 + 0.07), c = vec3(0.0);
+        if (in_ > 0.0) {
+          for (int i = 0; i < 4; i++) {                      // (one call in a loop: inlined copies take forever to compile)
+            vec2 o2 = i == 0 ? vec2(-0.125, -0.375) : i == 1 ? vec2(0.375, -0.125) : i == 2 ? vec2(0.125, 0.375) : vec2(-0.375, 0.125);
+            c += surface(s + dx * o2.x + dy * o2.y) * 0.25;
           }
-          h += a * (smoothstep(0.75, 1.0, m) * (1.0 - smoothstep(1.0, 1.5, m)) * 0.6 - (1.0 - smoothstep(0.3, 1.0, m)));
-          p = p * 2.1 + 5.0; a *= 0.55;
+          c = (c + edge * neon((1.0 - r) / px)) * in_;
         }
-        return h;
-      }
-      float height(vec3 p) {
-        if (uStyle < 0.5) return crater(p * 1.9 + uSeed * 9.0) * 0.5 + fbm(p * 5.0 + uSeed * 9.0, 4);
-        return fbm(p * 3.0 + uSeed * 9.0, 6) * 1.6;
-      }
-      // 0 cratered, 1 gas giant, 2 ocean world, 3 ice, 4 lava, 5 desert, 6 ice giant
-      vec4 surface(vec3 p, out float spec, out vec3 em) {    // colour, cloud cover
-        spec = 0.0; em = vec3(0.0); vec3 s = p + uSeed * 9.0; float f = fract(uSeed * 7.3);
-        if (uStyle < 0.5) { float n = fbm(s * 2.0, 5); return vec4(mix(vec3(0.24, 0.22, 0.21), mix(vec3(0.62, 0.58, 0.54), vec3(0.66, 0.5, 0.38), f), smoothstep(0.25, 0.7, n)), 0.0); }
-        if (uStyle < 1.5) {
-          float w = fbm(vec3(s.x * 2.5, s.y * 7.0, s.z * 2.5) + uTime * 0.01, 5), y = p.y + (w - 0.48) * 0.16;
-          float n = 0.55 * noise(vec3(y * 9.0, uSeed * 50.0, 0.5)) + 0.45 * noise(vec3(y * 23.0, uSeed * 80.0, 3.5));
-          vec3 d = p - normalize(vec3(0.7, -0.35, 0.6)); float sp = smoothstep(0.2, 0.1, length(d * vec3(0.75, 1.6, 0.75)));
-          vec3 c = f < 0.6 ? ramp(vec3(0.42, 0.22, 0.12), vec3(0.8, 0.6, 0.4), vec3(0.95, 0.88, 0.76), smoothstep(0.2, 0.8, n))
-                           : ramp(vec3(0.5, 0.38, 0.2), vec3(0.83, 0.72, 0.48), vec3(0.95, 0.9, 0.72), smoothstep(0.2, 0.8, n));
-          return vec4(mix(c * (0.8 + 0.4 * w), vec3(0.7, 0.26, 0.14), sp * 0.8), 0.0);
-        }
-        if (uStyle < 2.5) {
-          float n = fbm(s * 1.8, 6), land = smoothstep(0.5, 0.515, n), ice = smoothstep(0.78, 0.86, abs(p.y) + (n - 0.5) * 0.3);
-          vec3 c = mix(mix(vec3(0.01, 0.05, 0.16), vec3(0.03, 0.2, 0.34), smoothstep(0.36, 0.5, n)), mix(vec3(0.1, 0.24, 0.08), vec3(0.45, 0.36, 0.2), smoothstep(0.52, 0.66, n)), land);
-          c = mix(c, vec3(0.88, 0.93, 1.0), ice); spec = (1.0 - land) * (1.0 - ice) * 0.9;
-          float cl = smoothstep(0.5, 0.74, fbm(s * vec3(2.6, 4.2, 2.6) + fbm(s * 4.0, 3) * 1.1 + uTime * 0.008, 5));
-          return vec4(c, cl);
-        }
-        if (uStyle < 3.5) {
-          float n = fbm(s * 2.2, 5), cr = smoothstep(0.05, 0.0, abs(fbm(s * 2.6 + 3.0, 5) - 0.48)); spec = 0.35;
-          return vec4(mix(mix(vec3(0.5, 0.64, 0.76), vec3(0.9, 0.95, 1.0), smoothstep(0.3, 0.6, n)), vec3(0.32, 0.22, 0.2), cr * 0.65), 0.0);
-        }
-        if (uStyle < 4.5) {
-          float v = abs(fbm(s * 2.8, 6) - 0.48), g = smoothstep(0.045, 0.0, v);
-          em = mix(vec3(0.9, 0.12, 0.01), vec3(1.0, 0.6, 0.18), g) * (g + 0.12 * smoothstep(0.14, 0.0, v)) * 0.8;
-          return vec4(vec3(0.16, 0.12, 0.11) * (0.5 + fbm(s * 6.0, 4)), 0.0);
-        }
-        if (uStyle < 5.5) {
-          float n = fbm(s * vec3(1.8, 3.0, 1.8), 6), ice = smoothstep(0.9, 0.95, abs(p.y) + (n - 0.5) * 0.2);
-          return vec4(mix(ramp(vec3(0.3, 0.12, 0.06), vec3(0.66, 0.32, 0.16), vec3(0.85, 0.6, 0.4), smoothstep(0.28, 0.7, n)), vec3(0.95), ice), 0.0);
-        }
-        float y = p.y + (fbm(s * vec3(2.0, 5.0, 2.0), 4) - 0.47) * 0.1, n = noise(vec3(y * 7.0, uSeed * 60.0, 1.5));
-        return vec4(mix(f < 0.5 ? vec3(0.12, 0.28, 0.66) : vec3(0.36, 0.66, 0.72), f < 0.5 ? vec3(0.34, 0.56, 0.9) : vec3(0.62, 0.85, 0.86), n), 0.0);
-      }
-      uniform float uRing;
-      vec4 planet(vec2 q, float px) {
-        float pr = uRing > 0.5 ? 0.46 : 1.0; vec2 s = q / pr; px /= pr; float r = length(s), z = sqrt(max(0.0, 1.0 - r * r));
-        vec3 n = r < 1.0 ? vec3(s, -z) : vec3(s / r, 0.0), p = uM * n, L = uM * uL; vec4 c = vec4(0.0);
-        float cov = clamp((1.0 - r) / px + 0.5, 0.0, 1.0), gas = (uStyle > 0.5 && uStyle < 1.5) || uStyle > 5.5 ? 1.0 : 0.0;
-        if (cov > 0.0) {
-          float spec, ember; vec3 em; vec4 a = surface(p, spec, em);
-          float nl = dot(n, uL), sh = 1.0;
-          if (gas < 0.5) { float e = 0.02; sh = clamp(1.0 + (height(p) - height(normalize(p + L * e))) / e * (uStyle < 0.5 ? 0.11 : uStyle < 2.5 ? 0.05 : 0.1), 0.3, 1.8); sh = mix(1.0, sh, smoothstep(0.14, 0.03, px)); }
-          float li = smoothstep(-0.06, 0.3, nl) * max(nl, 0.0) * mix(sh, 1.0, a.a) + smoothstep(-0.2, 0.25, nl) * 0.03;
-          if (uRing > 0.5 && L.y * p.y < 0.0) {              // the ring's shadow on the planet
-            vec3 h = p - L * (p.y / L.y); float rr = length(h); li *= 1.0 - 0.65 * smoothstep(1.25, 1.35, rr) * smoothstep(2.15, 2.0, rr);
-          }
-          vec3 alb = mix(a.rgb, vec3(0.95), a.a * 0.9), hv = normalize(uL + vec3(0.0, 0.0, -1.0));
-          vec3 col = alb * li * 1.25 + vec3(1.0, 0.9, 0.75) * spec * (1.0 - a.a) * pow(max(dot(n, hv), 0.0), 60.0) * 0.7 + em;
-          col += alb * vec3(1.0, 0.5, 0.22) * max(dot(n, uH), 0.0) * uHeat * 0.9;                   // lit by the hot debris
-          vec3 air = uStyle > 1.5 && uStyle < 2.5 ? vec3(0.25, 0.55, 1.0) : uStyle > 5.5 ? vec3(0.4, 0.7, 1.0) : gas > 0.5 ? vec3(0.7, 0.5, 0.3) : vec3(0.0);
-          col += air * pow(1.0 - z, 3.0) * smoothstep(-0.25, 0.5, nl) * 0.7;
-          float left = tear(p, 0.75 * (1.0 - z), ember); col += mix(HOT, vec3(1.0, 0.75, 0.4), clamp(ember - 0.7, 0.0, 1.0)) * ember;
-          c = vec4(col, 1.0) * cov * left;
-        }
+        c += edge * neon(max(r - 1.0, 0.0) / px) * (1.0 - in_);
+        vec4 res = vec4(c, in_);
         if (uRing > 0.5) {
           vec3 o0 = uM * vec3(s, -4.0), d = uM * vec3(0.0, 0.0, 1.0);
           if (abs(d.y) > 0.02) {
-            float t = -o0.y / d.y; vec3 h = o0 + d * t; float rr = length(h.xz), ap = px / max(abs(d.y), 0.15);
-            float g = 0.35 + 0.65 * noise(vec3(rr * 22.0, uSeed * 20.0, 0.5)); g *= 0.5 + 0.5 * noise(vec3(rr * 60.0, 2.0, 0.5));
-            g *= smoothstep(1.28, 1.28 + ap + 0.05, rr) * smoothstep(2.12, 2.1 - ap, rr) * (1.0 - 0.85 * smoothstep(0.035 + ap, 0.02, abs(rr - 1.78)));
-            float bb = dot(h, L), cc = dot(h, h) - bb * bb, shd = bb < 0.0 ? smoothstep(0.96, 1.04, sqrt(max(cc, 0.0))) : 1.0;
-            float lit = (0.35 + 0.65 * abs(L.y)) * (d.y * L.y < 0.0 ? 1.0 : 0.45) * shd, e2, lf = tear(h * 0.6, 0.3, e2);
-            g *= lf; vec4 rc = vec4((mix(vec3(0.85, 0.72, 0.55), vec3(0.75, 0.75, 0.78), fract(uSeed * 3.7)) * lit + HOT * uHeat * 0.3) * g, g * 0.85);
-            if (r < 1.0 && t > 4.0 - z) c = c + rc * (1.0 - c.a); else c = rc + c * (1.0 - rc.a);
+            float t = -o0.y / d.y, z = sqrt(max(0.0, 1.0 - r * r)); vec3 h = o0 + d * t; float rr = length(h.xz), g = px * length(vec2(1.0, length(h.xz / rr * d.xz) / abs(d.y)));
+            if (!(r < 1.0 && t > 4.0 - z)) { vec4 k = ring(h, rr, g, vec3(s, t - 4.0)); res = k + res * (1.0 - k.a); }
           }
         }
-        return c;
-      }
-      vec4 shade(vec2 q, vec2 dx, vec2 dy, float px) {         // small on the screen: 4 samples per pixel, so fine detail doesn't shimmer
-        int n = px < 0.012 ? 1 : 4; vec4 c = vec4(0.0);          // (one call in a loop: four inlined copies took 30 s to compile)
-        for (int i = 0; i < n; i++) {
-          vec2 o2 = n == 1 ? vec2(0.0) : i == 0 ? vec2(-0.125, -0.375) : i == 1 ? vec2(0.375, -0.125) : i == 2 ? vec2(0.125, 0.375) : vec2(-0.375, 0.125);
-          c += planet(q + dx * o2.x + dy * o2.y, px);
-        }
-        return c / float(n);
+        return res;
       }
       ${OMAIN}`;
 
-    // ---- everything that isn't a sphere: a distance function `vec2 map(p)` (distance, material), ray-marched
-    const solid = (map, mats, SS, slope) => `${OHEAD}
-      uniform float uComa;
-      float box(vec3 p, vec3 b) { vec3 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, max(d.y, d.z)), 0.0); }
-      float cyl(vec3 p, float r, float h) { vec2 d = vec2(length(p.xz) - r, abs(p.y) - h); return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }   // axis y
-      float cap(vec3 p, vec3 a, vec3 b, float r) { vec3 q = p - a, d = b - a; return length(q - d * clamp(dot(q, d) / dot(d, d), 0.0, 1.0)) - r; }
-      float cone(vec3 p, float r0, float r1, float h) {      // axis y, radius r0 at -h, r1 at +h
-        float t = clamp(p.y / h * 0.5 + 0.5, 0.0, 1.0), k = (r0 - r1) / (2.0 * h); return max((length(p.xz) - mix(r0, r1, t)) / sqrt(1.0 + k * k), abs(p.y) - h);
+    // ---- light trails: long glowing threads that spiral into the hole. No simulation: the orbit has a closed form
+    // (r^1.5 falls linearly with time, so the angle is a logarithm). One instanced ribbon, lensed vertex by vertex.
+    const TVS = `${HEAD}
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aC; layout(location = 3) in vec4 aD;   // phi0, r0, k, age | length (rad), height, node, brightness | head colour | tail colour
+      uniform mat3 uV; uniform int uSide; uniform float uLens, uW; out vec3 vC; out vec4 vQ;   // across (px), z, x, y
+      ${CLIP}
+      vec3 orbit(float t) {
+        float q0 = pow(aA.y, 1.5), q = max(q0 - 1.5 * aA.z * max(t, 0.0), 0.9), r = pow(q, 0.6666667), ph = aA.x - ${W0} / (1.5 * aA.z) * log(q / q0);
+        return vec3(r * cos(ph), aB.y * r * cos(ph - aB.z), r * sin(ph));
       }
-      float bowl(vec3 p, float R, float r) {                 // shallow dish opening toward +y, rim radius r
-        float a = abs(length(p - vec3(0.0, R, 0.0)) - R) - 0.008; return max(a, length(p.xz) - r) + max(0.0, p.y - R) * 0.8;
+      vec2 img(vec3 p, out vec2 dir) {
+        float s = ${CAM}.0 / (${CAM}.0 + p.z); vec2 b = p.xy * s; float B = max(length(b), 1e-3); dir = b / B;
+        float q = sqrt(B * B + 4.0 * (p.z > 0.0 ? uLens * s * p.z * p.z / (p.z + 2.0) : 0.0));
+        return uSide == 0 ? dir * 0.5 * (B + q) : -dir * 0.5 * (q - B);
       }
-      void U(inout vec2 a, float d, float m) { if (d < a.x) a = vec2(d, m); }
-      ${map}
-      vec3 normal(vec3 p, float e) {
-        vec2 k = vec2(1.0, -1.0);
-        return normalize(k.xyy * map(p + k.xyy * e).x + k.yyx * map(p + k.yyx * e).x + k.yxy * map(p + k.yxy * e).x + k.xxx * map(p + k.xxx * e).x);
+      void main() {
+        float s = float(gl_VertexID >> 1) / ${TRAIL_SEG}.0, hr = length(orbit(aA.w)), T = aB.x * pow(hr, 1.5) / ${W0}, t = aA.w - s * T, e = T / ${TRAIL_SEG}.0;
+        vec3 p = uV * orbit(t), p2 = uV * orbit(t - e), p1 = uV * orbit(t + e * step(0.5, float(gl_VertexID >> 1))); vec2 d, d1, d2, a = img(p, d), b = img(p1, d1), c = img(p2, d2);
+        vec2 tn = b - c; float l = length(tn); tn = l > 1e-6 ? tn / l : vec2(1.0, 0.0);
+        float v = (gl_VertexID & 1) == 0 ? -1.0 : 1.0, r = length(p), w = uW * 7.0 + 1.0;
+        float k = pow(1.0 - s, 1.6) * smoothstep(0.0, 3.0, aA.w) * smoothstep(0.1, 1.5, t) * smoothstep(1.0, 1.7, r) * aB.w * step(0.6, dot(d1, d2));
+        vC = mix(aD.rgb, aC.rgb, (1.0 - s) * (1.0 - s)) * k * uBr * (1.0 + 0.8 * smoothstep(0.06, 0.0, s));
+        vec2 P = a + vec2(-tn.y, tn.x) * v * w / uR; vQ = vec4(v * w, p.z, P); gl_Position = toClip(P);
+      }`;
+    // ---- orbit lines: the ellipse each object is on right now (it shrinks and turns with it), lensed exactly like the
+    // object, so that the object always sits on its line. Bright in front, faint behind; colour runs around the ellipse.
+    const LVS = `${HEAD}
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aC; layout(location = 3) in vec4 aD;   // a, e, w, brightness | inclination, node, colour phase | colours
+      uniform mat3 uV; uniform int uSide; uniform float uLens, uW; out vec3 vC; out vec4 vQ;
+      ${CLIP}
+      vec3 at(float nu) {                                    // same as Body.place
+        float r = aA.x * (1.0 - aA.y * aA.y) / (1.0 + aA.y * cos(nu)), th = nu + aA.z, x = r * cos(th), z = r * sin(th), cn = cos(aB.y), sn = sin(aB.y);
+        float x1 = x * cn + z * sn, z1 = -x * sn + z * cn, z2 = z1 * cos(aB.x);
+        return vec3(x1 * cn - z2 * sn, -z1 * sin(aB.x), x1 * sn + z2 * cn);
       }
-      vec4 trace(vec2 q, float px) {
-        vec3 ro = uM * vec3(q, -1.25), rd = uM * vec3(0.0, 0.0, 1.0); float t = 0.0; vec2 h = vec2(1.0, 0.0); bool hit = false;
-        for (int i = 0; i < 72; i++) {
-          h = map(ro + rd * t); if (h.x < px * 0.3) { hit = true; break; }
-          t += h.x * ${slope}; if (t > 2.5) break;
-        }
-        if (!hit) return vec4(0.0);
-        vec3 p = ro + rd * t, n = normal(p, max(px * 0.5, 0.002)), L = uM * uL, alb; float gl = 0.0, em = 0.0, ember;
-        if (dot(n, rd) > 0.0) n = -n;
-        ${mats}
-        float nl = max(dot(n, L), 0.0), left = tear(p * 1.3, 0.0, ember); if (left < 0.5) return vec4(0.0);
-        if (nl > 0.0) {                                      // shadow of its own parts
-          float s = 0.03 + px; for (int i = 0; i < 18; i++) { float d = map(p + n * 0.012 + L * s).x; if (d < 0.002) { nl = 0.0; break; } s += max(d, 0.015); if (s > 1.6) break; }
-        }
-        vec3 hv = normalize(L - rd), c = alb * (nl * 1.3 + 0.035 + 0.03 * max(dot(n, -rd), 0.0));
-        c += gl * pow(max(dot(n, hv), 0.0), 30.0) * step(0.001, nl) * vec3(1.0, 0.95, 0.85);
-        c += alb * em + alb * vec3(1.0, 0.5, 0.22) * max(dot(n, uM * uH), 0.0) * uHeat * 0.9 + mix(HOT, vec3(1.0, 0.75, 0.4), clamp(ember - 0.7, 0.0, 1.0)) * ember;
-        return vec4(c, 1.0);
+      vec2 img(vec3 p, out vec2 dir) {
+        float s = ${CAM}.0 / (${CAM}.0 + p.z); vec2 b = p.xy * s; float B = max(length(b), 1e-3); dir = b / B;
+        float q = sqrt(B * B + 4.0 * (p.z > 0.0 ? uLens * s * p.z * p.z / (p.z + 2.0) : 0.0));
+        return uSide == 0 ? dir * 0.5 * (B + q) : -dir * 0.5 * (q - B);
       }
-      vec4 shade(vec2 q, vec2 dx, vec2 dy, float px) {
-        vec4 c = vec4(0.0);
-        if (dot(q, q) < 1.12) {
-          ${SS > 1 ? `for (int i = 0; i < 4; i++) {                       // 4 rays per pixel: thin booms and panels stay clean
-            vec2 o2 = i == 0 ? vec2(-0.125, -0.375) : i == 1 ? vec2(0.375, -0.125) : i == 2 ? vec2(0.125, 0.375) : vec2(-0.375, 0.125);
-            c += min(trace(q + dx * o2.x + dy * o2.y, px * 0.6), vec4(1.5)) * 0.25;
-          }` : `c = trace(q, px);`}
-        }
-        if (uComa > 0.0) { float r = length(q) / uB; c.rgb += vec3(0.35, 0.62, 0.8) * uComa * (exp(-r * 7.0) * 0.5 + exp(-r * 18.0) * 0.5) * smoothstep(1.0, 0.6, r) * (1.0 - 0.6 * c.a); }
-        return c;
-      }
-      ${OMAIN}`;
-
-    const SOLAR = `vec2 g = abs(fract(uv) - 0.5); float ln = smoothstep(0.5 - 0.05, 0.5, max(g.x, g.y)); alb = mix(vec3(0.05, 0.09, 0.3), vec3(0.45, 0.48, 0.55), ln * 0.6); gl = 0.7;`;
-    const SOLIDS = {
-      rock: solid(`
-        vec2 map(vec3 p) {
-          vec3 s = p * vec3(1.0 + 0.5 * fract(uSeed * 5.1), 1.15 + 0.5 * fract(uSeed * 9.7), 1.0) ; float l = length(p);
-          if (l > 1.1) return vec2(l - 1.0, 1.0);
-          float d = length(s) - 0.86, n = fbm(p * 1.7 + uSeed * 40.0, 3) - 0.44;
-          d -= n * 0.55;
-          vec3 u = p * 2.4 + uSeed * 13.0, i = floor(u), f = u - i; float m = 9.0;
-          for (int z = 0; z <= 1; z++) for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) {
-            vec3 g = vec3(x, y, z) , r = h33(i + g + 100.0); m = min(m, length(g + (r - 0.5) * 0.5 - f) / (0.28 + 0.3 * r.y));
-          }
-          d += 0.07 * (1.0 - smoothstep(0.2, 1.0, m)) - 0.02 * smoothstep(0.7, 1.0, m) * (1.0 - smoothstep(1.0, 1.35, m));
-          return vec2(d, 1.0);
-        }`, `
-        float k = fbm(p * 9.0 + uSeed * 7.0, 4), f = fract(uSeed * 3.3); alb = mix(vec3(0.2, 0.18, 0.17), f < 0.4 ? vec3(0.6, 0.5, 0.42) : vec3(0.52, 0.51, 0.5), smoothstep(0.25, 0.7, k));
-        n = normalize(n + 0.5 * smoothstep(0.05, 0.012, px) * (vec3(noise(p * 17.0), noise(p * 17.0 + 9.0), noise(p * 17.0 + 21.0)) - 0.5) + 0.35 * smoothstep(0.022, 0.005, px) * (vec3(noise(p * 37.0), noise(p * 37.0 + 9.0), noise(p * 37.0 + 21.0)) - 0.5));
-        if (uStyle > 0.5) { alb = mix(vec3(0.16, 0.2, 0.25), vec3(0.6, 0.7, 0.78), smoothstep(0.35, 0.6, k)); gl = 0.25; }`, 4, '0.6'),
-
-      satellite: solid(`
-        vec2 map(vec3 p) {
-          vec2 r = vec2(box(p, vec3(0.15, 0.2, 0.15)) - 0.01, 1.0); vec3 a = vec3(abs(p.x), p.yz);
-          U(r, box(a - vec3(0.64, 0.0, 0.0), vec3(0.34, 0.17, 0.008)), 2.0);
-          U(r, cap(a, vec3(0.1, 0.0, 0.0), vec3(0.32, 0.0, 0.0), 0.014), 3.0);
-          U(r, bowl(p - vec3(0.0, 0.25, 0.0), 0.22, 0.17), 4.0);
-          U(r, cap(p, vec3(0.0, 0.25, 0.0), vec3(0.0, 0.42, 0.0), 0.01), 3.0);
-          U(r, length(p - vec3(0.0, 0.42, 0.0)) - 0.025, 3.0);
-          U(r, cyl(p + vec3(0.0, 0.25, 0.0), 0.07, 0.06), 5.0);
-          return r;
-        }`, `
-        if (h.y < 1.5) { alb = vec3(0.85, 0.58, 0.2) * (0.6 + 0.5 * noise(p * 26.0)); n = normalize(n + 0.5 * (vec3(noise(p * 21.0), noise(p * 21.0 + 5.0), noise(p * 21.0 + 11.0)) - 0.5)); gl = 0.9; }
-        else if (h.y < 2.5) { vec2 uv = vec2(p.x * 11.75, p.y * 11.75 + 0.5); ${SOLAR} }
-        else if (h.y < 3.5) { alb = vec3(0.6); gl = 0.5; } else if (h.y < 4.5) { alb = vec3(0.85); gl = 0.2; } else { alb = vec3(0.22); gl = 0.4; }`, 4, '0.95'),
-
-      station: solid(`
-        vec2 map(vec3 p) {
-          vec3 a = abs(p); vec2 r = vec2(box(p, vec3(0.93, 0.022, 0.022)), 3.0);
-          vec3 w = vec3(abs(a.x - 0.76) - 0.085, a.y, p.z); U(r, box(w - vec3(0.0, 0.27, 0.0), vec3(0.062, 0.225, 0.005)), 2.0);
-          U(r, box(vec3(a.x - 0.27, p.y + 0.02, p.z - 0.15), vec3(0.06, 0.005, 0.14)), 4.0);
-          U(r, cyl(p.xzy - vec3(0.0, -0.05, -0.07), 0.062, 0.3), 1.0);
-          U(r, cyl(p.yxz - vec3(-0.07, 0.0, -0.2), 0.055, 0.2), 1.0);
-          U(r, cyl(p.yxz - vec3(-0.07, 0.0, 0.03), 0.05, 0.12), 1.0);
-          U(r, cyl(p - vec3(0.0, -0.15, -0.1), 0.05, 0.1), 1.0);
-          U(r, box(vec3(a.x - 0.1, p.y + 0.07, p.z - 0.2), vec3(0.11, 0.04, 0.004)), 2.0);
-          return r;
-        }`, `
-        if (h.y < 1.5) { alb = vec3(0.78, 0.77, 0.74) * (0.75 + 0.25 * step(0.12, fract(p.z * 9.0))) * (0.85 + 0.3 * noise(p * 30.0)); gl = 0.35; }
-        else if (h.y < 2.5) { vec2 uv = vec2(p.x * 16.0, p.y * 24.0); ${SOLAR} alb = mix(alb, vec3(0.5, 0.28, 0.1), 0.45); }
-        else if (h.y < 3.5) { alb = vec3(0.55) * (0.5 + 0.5 * step(0.35, fract(p.x * 22.0))); gl = 0.3; } else { alb = vec3(0.9) * (0.8 + 0.2 * step(0.1, fract(p.z * 18.0))); }`, 4, '0.95'),
-
-      probe: solid(`
-        vec2 map(vec3 p) {
-          p.x += 0.12;
-          vec2 r = vec2(bowl(p - vec3(0.0, 0.08, 0.0), 0.62, 0.4), 4.0);
-          U(r, cyl(p + vec3(0.0, 0.03, 0.0), 0.17, 0.07), 1.0);
-          float an = atan(p.z, p.x), k = 2.0943951; an = abs(mod(an + k * 0.5, k) - k * 0.5); vec3 c = vec3(length(p.xz) * cos(an), p.y, length(p.xz) * sin(an));
-          U(r, cap(c, vec3(0.3, 0.16, 0.0), vec3(0.04, 0.44, 0.0), 0.008), 3.0); U(r, cyl(p - vec3(0.0, 0.44, 0.0), 0.055, 0.015), 4.0);
-          U(r, cap(p, vec3(0.1, -0.05, 0.0), vec3(1.08, -0.1, 0.0), 0.009), 3.0); U(r, box(p - vec3(1.06, -0.1, 0.0), vec3(0.03)), 5.0);
-          U(r, cap(p, vec3(-0.1, -0.05, 0.0), vec3(-0.4, -0.18, 0.0), 0.01), 3.0); U(r, cap(p, vec3(-0.4, -0.18, 0.0), vec3(-0.72, -0.32, 0.0), 0.045), 5.0);
-          U(r, cap(p, vec3(0.0, -0.05, 0.1), vec3(0.06, -0.14, 0.46), 0.01), 3.0); U(r, box(p - vec3(0.06, -0.15, 0.48), vec3(0.06, 0.07, 0.05)), 1.0);
-          U(r, cap(p, vec3(0.0, -0.08, -0.12), vec3(0.4, -0.25, -0.7), 0.005), 3.0); U(r, cap(p, vec3(0.0, -0.08, -0.12), vec3(-0.4, -0.25, -0.7), 0.005), 3.0);
-          return r;
-        }`, `
-        if (h.y < 1.5) { alb = vec3(0.75, 0.52, 0.22) * (0.5 + 0.7 * noise(p * 24.0)); gl = 0.7; } else if (h.y < 3.5) { alb = vec3(0.62); gl = 0.3; }
-        else if (h.y < 4.5) { alb = vec3(0.86, 0.86, 0.84); gl = 0.15; } else { alb = vec3(0.2); gl = 0.4; }`, 4, '0.9'),
-
-      rocket: solid(`
-        vec2 map(vec3 p) {
-          vec2 r = vec2(cyl(p + vec3(0.0, 0.12, 0.0), 0.15, 0.5), 1.0);
-          U(r, cone(p - vec3(0.0, 0.45, 0.0), 0.15, 0.1, 0.07), 1.0); U(r, cyl(p - vec3(0.0, 0.6, 0.0), 0.1, 0.09), 1.0);
-          U(r, cone(p - vec3(0.0, 0.78, 0.0), 0.1, 0.012, 0.09), 5.0); U(r, cap(p, vec3(0.0, 0.85, 0.0), vec3(0.0, 0.97, 0.0), 0.008), 3.0);
-          vec3 a = vec3(abs(p.x), p.y, abs(p.z)); if (a.z > a.x) a = a.zyx;
-          float f = box(a - vec3(0.21, -0.55, 0.0), vec3(0.09, 0.14, 0.009)); U(r, max(f, (a.x + a.y * 0.7 + 0.12) * 0.82), 5.0);
-          U(r, cone(p + vec3(0.0, 0.72, 0.0), 0.11, 0.05, 0.09), 4.0);
-          return r;
-        }`, `
-        if (h.y < 1.5) { float an = atan(p.z, p.x) * 0.6366, b = step(0.5, fract(an + 0.25)), y = p.y;
-          alb = vec3(0.9, 0.89, 0.86); if ((y > -0.6 && y < -0.42) || (y > 0.2 && y < 0.36)) alb = mix(alb, vec3(0.05), b); if (abs(y + 0.08) < 0.012 || abs(y - 0.38) < 0.01) alb = vec3(0.1); if (abs(y - 0.6) < 0.015) alb = vec3(0.7, 0.1, 0.06); gl = 0.35; }
-        else if (h.y < 3.5) { alb = vec3(0.6); gl = 0.4; } else if (h.y < 4.5) { alb = vec3(0.25, 0.23, 0.22); gl = 0.8; } else { alb = vec3(0.68, 0.12, 0.07); gl = 0.3; }`, 4, '0.9'),
-
-      telescope: solid(`
-        vec2 map(vec3 p) {
-          vec2 r = vec2(max(cyl(p - vec3(0.0, 0.12, 0.0), 0.19, 0.48), -cyl(p - vec3(0.0, 0.62, 0.0), 0.17, 0.3)), 1.0);
-          U(r, cyl(p + vec3(0.0, 0.5, 0.0), 0.25, 0.16), 5.0);
-          vec3 d = p - vec3(0.0, 0.6, 0.2); float c = cos(1.0), s = sin(1.0); d = vec3(d.x, c * d.y - s * d.z, s * d.y + c * d.z); U(r, cyl(vec3(d.x, d.z, d.y - 0.18), 0.19, 0.008), 4.0);
-          vec3 a = vec3(abs(p.x), p.yz); U(r, box(a - vec3(0.52, 0.0, 0.0), vec3(0.15, 0.5, 0.007)), 2.0); U(r, cap(a, vec3(0.18, 0.0, 0.0), vec3(0.4, 0.0, 0.0), 0.015), 3.0);
-          U(r, cap(vec3(p.xy, abs(p.z)), vec3(0.0, -0.1, 0.18), vec3(0.0, -0.1, 0.45), 0.009), 3.0); U(r, cyl((vec3(p.xy, abs(p.z)) - vec3(0.0, -0.1, 0.46)).xzy, 0.07, 0.008), 4.0);
-          return r;
-        }`, `
-        if (h.y < 1.5) { alb = vec3(0.72, 0.73, 0.76) * (0.8 + 0.2 * step(0.08, fract(p.y * 8.0))); gl = 0.8; if (length(p.xz) < 0.175) alb = vec3(0.03); }
-        else if (h.y < 2.5) { vec2 uv = vec2(p.x * 10.0 + 0.3, p.y * 14.0); ${SOLAR} } else if (h.y < 3.5) { alb = vec3(0.6, 0.5, 0.25); gl = 0.4; }
-        else if (h.y < 4.5) { alb = vec3(0.8); gl = 0.5; } else { alb = vec3(0.6, 0.61, 0.64) * (0.8 + 0.3 * noise(p * 20.0)); gl = 0.7; }`, 4, '0.9'),
-
-      astronaut: solid(`
-        float S2(float a, float b, float k) { float q = max(k - abs(a - b), 0.0) / k; return min(a, b) - q * q * k * 0.25; }
-        vec2 map(vec3 p) {
-          float w = sin(uTime * 0.5 + uSeed * 40.0) * 0.1, v = cos(uTime * 0.37 + uSeed * 20.0) * 0.1;
-          float b = box(p - vec3(0.0, 0.1, 0.0), vec3(0.15, 0.2, 0.08)) - 0.07;
-          b = S2(b, cap(p, vec3(0.2, 0.24, 0.0), vec3(0.46, 0.1 + w, -0.1), 0.085), 0.08); b = S2(b, cap(p, vec3(0.46, 0.1 + w, -0.1), vec3(0.56, 0.32 + w, -0.26), 0.075), 0.04);
-          b = S2(b, cap(p, vec3(-0.2, 0.24, 0.0), vec3(-0.44, 0.02 + v, -0.06), 0.085), 0.08); b = S2(b, cap(p, vec3(-0.44, 0.02 + v, -0.06), vec3(-0.5, -0.2 + v, -0.22), 0.075), 0.04);
-          b = S2(b, cap(p, vec3(0.11, -0.14, 0.0), vec3(0.17, -0.45, -0.14 + v), 0.1), 0.08); b = S2(b, cap(p, vec3(0.17, -0.45, -0.14 + v), vec3(0.2, -0.78, 0.04 + v), 0.085), 0.04);
-          b = S2(b, cap(p, vec3(-0.11, -0.14, 0.0), vec3(-0.19, -0.44, -0.08 - v), 0.1), 0.08); b = S2(b, cap(p, vec3(-0.19, -0.44, -0.08 - v), vec3(-0.18, -0.74, 0.16 - v), 0.085), 0.04);
-          vec2 r = vec2(b, 1.0);
-          U(r, length(p - vec3(0.0, 0.55, 0.0)) - 0.185, 1.0);
-          U(r, length((p - vec3(0.0, 0.55, -0.06)) * vec3(1.0, 1.12, 1.0)) - 0.158, 2.0);
-          U(r, box(p - vec3(0.0, 0.15, 0.22), vec3(0.17, 0.27, 0.07)) - 0.03, 3.0);
-          U(r, box(p - vec3(0.0, 0.1, -0.17), vec3(0.08, 0.05, 0.02)) - 0.01, 4.0);
-          U(r, cap(p, vec3(0.2, -0.8, 0.04 + v), vec3(0.21, -0.82, -0.08 + v), 0.085), 4.0); U(r, cap(p, vec3(-0.18, -0.76, 0.16 - v), vec3(-0.19, -0.79, 0.04 - v), 0.085), 4.0);
-          return r;
-        }`, `
-        if (h.y < 1.5) { alb = vec3(0.86, 0.86, 0.84) * (0.8 + 0.3 * noise(p * 14.0)); if (abs(p.y + 0.36) < 0.022 && p.y < 0.0) alb = vec3(0.7, 0.12, 0.08); }
-        else if (h.y < 2.5) { alb = vec3(0.5, 0.32, 0.08); gl = 1.6; vec3 rf = reflect(rd, n); em = 0.5 * smoothstep(0.2, 0.9, dot(rf, L)) + 0.12 * smoothstep(0.0, 0.4, dot(rf, vec3(0.0, 1.0, 0.0))); }
-        else if (h.y < 3.5) { alb = vec3(0.72, 0.73, 0.75); gl = 0.2; } else { alb = vec3(0.32, 0.36, 0.42); }`, 4, '0.9')
-    };
+      void main() {
+        float nu = float(gl_VertexID >> 1) / ${ORBIT_SEG}.0 * 6.2831853, e = 0.012;
+        vec3 p = uV * at(nu); vec2 d, d1, d2, a = img(p, d), b = img(uV * at(nu + e), d1), c = img(uV * at(nu - e), d2);
+        vec2 tn = b - c; float l = length(tn); tn = l > 1e-6 ? tn / l : vec2(1.0, 0.0);
+        float v = (gl_VertexID & 1) == 0 ? -1.0 : 1.0, w = uW * 7.0 + 1.0, r = length(p);
+        float k = mix(0.13, 1.0, smoothstep(0.75, -0.45, p.z / r)) * smoothstep(1.0, 1.6, r) * aA.w * step(0.6, dot(d1, d2)) * (uSide == 1 ? 0.6 : 1.0);
+        vC = mix(aD.rgb, aC.rgb, smoothstep(-0.75, 0.75, cos(nu + aA.z + aB.z))) * k * uBr;
+        vec2 P = a + vec2(-tn.y, tn.x) * v * w / uR; vQ = vec4(v * w, p.z, P); gl_Position = toClip(P);
+      }`;
+    const TFS = `${HEAD}
+      uniform int uBack; uniform float uW; in vec3 vC; in vec4 vQ; out vec4 o;
+      void main() {
+        if ((vQ.y > 0.0) != (uBack == 1)) discard;
+        float d = abs(vQ.x), a = exp(-d * d / (uW * uW)) + 0.16 * max(0.0, exp(-d / (uW * 2.4)) - 0.055);
+        if (uBack == 1) a *= smoothstep(0.0, 1.5, (length(vQ.zw) - 1.0) * uR);
+        o = vec4(vC * a, 0.0);
+      }`;
 
     // ---- setup ----
     function compile(vs, fs, tf) {
@@ -558,11 +410,10 @@
       if (!P.bad) gl.useProgram(P.p);
       return P.bad ? null : P.u;
     }
-    let PR, buf, vao, tfo, cur, empty, starBuf, starVao;
+    let PR, buf, vao, tfo, cur, empty, starBuf, starVao, trailBuf, trailVao, orbitBuf, orbitVao;
     function attr(b, loc, stride, off, div) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); }
     function init() {
-      PR = { star: compile(SVS, GFS), upd: compile(DUVS, NOFS, ['oA', 'oB']), dust: compile(DRVS, GFS), rim: compile(RVS, RFS), planet: compile(OVS, PLANET) };
-      for (const k in SOLIDS) PR[k] = compile(OVS, SOLIDS[k]);
+      PR = { star: compile(SVS, SFS), trail: compile(TVS, TFS), orbit: compile(LVS, TFS), upd: compile(DUVS, NOFS, ['oA', 'oB']), dust: compile(DRVS, GFS), rim: compile(RVS, RFS), planet: compile(OVS, PLANET) };
       const mk = (d, u) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, u); return b; };
       const zero = new Float32Array(P_MAX * 4), K = mk(zero, gl.DYNAMIC_DRAW);
       buf = [0, 1].map(() => ({ A: mk(zero, gl.DYNAMIC_COPY), B: mk(zero, gl.DYNAMIC_COPY), K }));
@@ -571,6 +422,8 @@
       tfo = buf.map(b => { const t = gl.createTransformFeedback(); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, t); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, b.A); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 1, b.B); return t; });
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null);
       cur = 0; empty = gl.createVertexArray();
+      trailBuf = mk(new Float32Array(TRAIL_MAX * 16), gl.DYNAMIC_DRAW); trailVao = gl.createVertexArray(); gl.bindVertexArray(trailVao); for (let i = 0; i < 4; i++) attr(trailBuf, i, 64, i * 16, 1);
+      orbitBuf = mk(new Float32Array(MAX_O * 16), gl.DYNAMIC_DRAW); orbitVao = gl.createVertexArray(); gl.bindVertexArray(orbitVao); for (let i = 0; i < 4; i++) attr(orbitBuf, i, 64, i * 16, 1); gl.bindVertexArray(null);
       starBuf = mk(makeStars(), gl.STATIC_DRAW); starVao = gl.createVertexArray(); gl.bindVertexArray(starVao); attr(starBuf, 0, 32, 0, 1); attr(starBuf, 1, 32, 16, 1); gl.bindVertexArray(null);
       gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.clearColor(0, 0, 0, 1);
     }
@@ -607,24 +460,34 @@
           gl.bindVertexArray(vao[cur][1]);
           for (let s = 0; s <= back; s++) { gl.uniform1i(u.uSide, s); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P_MAX); }
         };
+        const up = (b, d, n) => { if (n > 0) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 16); } };
+        up(trailBuf, f.trails, f.nt); up(orbitBuf, f.orbits, f.no);
+        const ribbons = (back, P, va, n, seg, br, w) => {
+          const u = n > 0 && br > 0 && base(P); if (!u) return;
+          gl.blendFunc(gl.ONE, gl.ONE);
+          gl.uniform1f(u.uBr, f.br * br); gl.uniformMatrix3fv(u.uV, false, f.V); gl.uniform1f(u.uLens, f.lens * LENS_K); gl.uniform1f(u.uW, w); gl.uniform1i(u.uBack, back);
+          gl.bindVertexArray(va);
+          for (let s = 0; s <= back; s++) { gl.uniform1i(u.uSide, s); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * seg + 2, n); }
+        };
+        const lines = back => { ribbons(back, PR.trail, trailVao, f.nt, TRAIL_SEG, f.trailBr, f.trailW); ribbons(back, PR.orbit, orbitVao, f.no, ORBIT_SEG, f.orbitBr, f.orbitW); };
         const objs = back => {
           gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(empty);
           for (const q of f.objs) {
             if ((q.vz > 0) !== back || q.hide) continue;
-            const u = base(PR[q.prog]); if (!u) continue;
-            gl.uniform1f(u.uBr, f.br * f.objBr); gl.uniform2f(u.uP, q.px, q.py); gl.uniform2f(u.uDir, q.dx, q.dy); gl.uniform1f(u.uS, q.ps); gl.uniform1f(u.uE2, q.e2);
-            gl.uniform1f(u.uB, q.bound); gl.uniform1f(u.uSt, q.st); gl.uniform1f(u.uClip, q.clip); gl.uniform1f(u.uFade, q.fade); gl.uniform1f(u.uHeat, q.heat); gl.uniform1f(u.uDis, q.dis);
-            gl.uniform1f(u.uSeed, q.seed); gl.uniform1f(u.uStyle, q.style); gl.uniform1f(u.uTime, f.time); gl.uniformMatrix3fv(u.uM, false, q.M); gl.uniform3fv(u.uL, f.L); gl.uniform3fv(u.uH, q.H);
-            if (u.uRing) gl.uniform1f(u.uRing, q.ring ? 1 : 0); if (u.uComa) gl.uniform1f(u.uComa, q.coma || 0);
-            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * OBJ_SEG + 2, q.e2 > 1e-5 ? 2 : 1);
+            const u = base(PR.planet); if (!u) continue;
+            gl.uniform1f(u.uBr, f.br * f.objBr); gl.uniform2f(u.uP, q.lx, q.ly); gl.uniform1f(u.uS, q.ps);
+            gl.uniform1f(u.uClip, q.clip); gl.uniform1f(u.uFade, q.fade); gl.uniform1f(u.uHeat, q.heat);
+            gl.uniform1f(u.uSeed, q.seed); gl.uniform1f(u.uStyle, q.style); gl.uniformMatrix3fv(u.uM, false, q.M); gl.uniform3fv(u.uCol, q.col); gl.uniform3fv(u.uCol2, q.col2); gl.uniform1f(u.uLw, f.lw);
+            gl.uniform1f(u.uRing, q.ring ? 1 : 0); gl.uniform3fv(u.uK1, q.K1); gl.uniform3fv(u.uK2, q.K2);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           }
         };
-        dust(1); objs(true);
+        lines(1); dust(1); objs(true);
         if (f.ng > 0 && (u = base(PR.rim))) {
           gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(empty);
           gl.uniform1f(u.uBr, f.br); gl.uniform4fv(u.uG, f.G); gl.uniform4fv(u.uGC, f.GC); gl.uniform1i(u.uNG, f.ng); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 194);
         }
-        objs(false); dust(0);
+        lines(0); objs(false); dust(0);
         gl.bindVertexArray(null);
       }
     };
@@ -635,12 +498,13 @@
 
   // ---------------- stars: spread over a torus a little larger than the screen; a third of them along a loose band ----------------
   function makeStars() {
-    const d = new Float32Array(STAR_MAX * 8), tints = [[1, 0.78, 0.55], [1, 0.9, 0.78], [1, 1, 1], [0.8, 0.88, 1], [0.65, 0.78, 1]];
+    const d = new Float32Array(STAR_MAX * 8), tints = [[0.2, 0.9, 1], [1, 0.25, 0.8], [0.6, 0.4, 1], [0.35, 0.55, 1], [0.9, 0.92, 1]];
     for (let i = 0; i < STAR_MAX; i++) {
       const o = i * 8, x = rand(), band = rand() < 0.42, m = Math.pow(rand(), 5), t = pick(tints);
       d[o] = x; d[o + 1] = band ? (0.5 + 0.13 * Math.sin(x * TAU) + 0.05 * Math.sin(x * TAU * 3 + 1) + gauss() * 0.13 + 1) % 1 : rand();
       d[o + 2] = Math.floor(rand() * 3); d[o + 3] = 0.75 + 0.85 * m;       // layer, radius (px at 1080p; scaled below)
-      const b = (band ? 0.16 : 0.22) + 0.15 * rand() + 0.75 * m;
+      const star4 = rand() < 0.012; if (star4) d[o + 3] = 4.5 + 3.5 * rand();   // a few sparkles
+      const b = star4 ? 0.85 : (band ? 0.2 : 0.28) + 0.18 * rand() + 0.75 * m;
       d[o + 4] = t[0] * b; d[o + 5] = t[1] * b; d[o + 6] = t[2] * b; d[o + 7] = rand();
     }
     return d;
@@ -662,7 +526,7 @@
   // ---------------- the hole: drifts and breathes slowly, so its edge never rests on the same pixels ----------------
   const mirror = rand() < 0.5 ? -1 : 1;                      // orbit direction, per start: the side coming toward us is brighter, so it should alternate
   let time = rand() * 5000;                                  // starts anywhere in the slow cycles, so every start differs
-  const hole = { x: 0, y: 0, R: 1 }, V = new Float32Array(9), L = new Float32Array(3), off = new Float64Array(6);
+  const hole = { x: 0, y: 0, R: 1 }, V = new Float32Array(9), off = new Float64Array(6);
   function frame() {
     const k = S.wander / 100 * unit * 0.15, t = time;
     hole.R = unit * S.holeSize / 200 * (1 + 0.1 * S.wander / 100 * Math.sin(t * TAU / 830));
@@ -672,7 +536,6 @@
     const ti = 0.42 + 0.17 * Math.sin(t * TAU / 1130 + 0.5), ro = 0.42 * Math.sin(t * TAU / 1490) + 0.12 * Math.sin(t * TAU / 530);
     const c = Math.cos(ti), s = Math.sin(ti), C = Math.cos(ro), Z = Math.sin(ro);
     V.set([mirror * C, mirror * Z, 0, -Z * c, C * c, -s, -Z * s, C * s, c]);   // columns: images of x, y (normal), z
-    const la = 2.45 + 0.7 * Math.sin(t * TAU / 900), lz = -0.62; L[0] = Math.cos(la) * 0.784; L[1] = Math.sin(la) * 0.784; L[2] = lz;
   }
   const toView = (x, y, z, o) => { o[0] = V[0] * x + V[3] * y + V[6] * z; o[1] = V[1] * x + V[4] * y + V[7] * z; o[2] = V[2] * x + V[5] * y + V[8] * z; return o; };
   const toDisc = (x, y, z, o) => { o[0] = V[0] * x + V[1] * y + V[2] * z; o[1] = V[3] * x + V[4] * y + V[5] * z; o[2] = V[6] * x + V[7] * y + V[8] * z; return o; };
@@ -697,55 +560,61 @@
   }
   const speedOf = () => S.speed / 100;
   const orbitV = r => W0 * speedOf() / Math.sqrt(r);
-  // a wisp: an arc of dust on nearly circular orbits that shears out into a streamer and slowly sinks into the hole
-  const WISP = [[1, 0.55, 0.28], [1, 0.72, 0.46], [0.4, 0.6, 1], [0.62, 0.72, 1], [0.85, 0.5, 0.75]];
-  function wisp(r0, age) {
-    const a0 = rand() * TAU, n = Math.round(1100 * S.wisps / 100), len = 0.35 + 0.6 * rand(), c = pick(WISP), y0 = gauss() * 0.12, sl = (rand() - 0.5) * 0.5;
-    for (let i = 0; i < n; i++) {
-      const u = gauss(), a = a0 + u * len, r = r0 + u * sl + gauss() * 0.14, v = orbitV(r) * (1 + gauss() * 0.012), y = y0 * Math.cos(a) + gauss() * 0.05;
-      dust(r * Math.cos(a), y, r * Math.sin(a), -v * Math.sin(a), 0, v * Math.cos(a), (32 + 26 * rand()) * (1 - 0.6 * age), c, 0.55);
+  // light trails come in small bundles: a few threads side by side, in two neighbouring neon colours
+  const CYAN = [0.05, 0.85, 1], MAGENTA = [1, 0.08, 0.62], VIOLET = [0.5, 0.18, 1], ORANGE = [1, 0.38, 0.04], BLUE = [0.1, 0.3, 1];
+  // planets: light from the hole's side, light from the far side
+  const SKY = [0.04, 0.6, 1], PINK = [1, 0.1, 0.7], PURPLE = [0.62, 0.16, 1];
+  const PLANETS = [[SKY, PINK], [PINK, SKY], [SKY, PURPLE], [PURPLE, SKY], [PINK, PURPLE], [PURPLE, PINK]];
+  const TRAILS = [[CYAN, BLUE], [MAGENTA, VIOLET], [VIOLET, BLUE], [ORANGE, MAGENTA], [CYAN, VIOLET]];
+  const trails = [], trailData = new Float32Array(TRAIL_MAX * 16);
+  let lastTrail = -1, trailT = 0, nextN = 3;
+  const life = (r, k) => (Math.pow(r, 1.5) - 1) / (1.5 * k) + 2;
+  function bundle(n, aged) {                                 // n trails; aged: already somewhere on their way in
+    let c; do c = Math.floor(rand() * TRAILS.length); while (c === lastTrail); lastTrail = c;
+    const r0 = 2.2 + 3.6 * rand(), ph = rand() * TAU, y = gauss() * 0.16, node = rand() * TAU, k = 0.075 + 0.04 * rand(), age = aged ? 0.85 * rand() * life(r0, k) : 0;
+    for (let i = 0; i < n && trails.length < TRAIL_MAX; i++) {
+      const r = r0 + (i + 0.5 * gauss()) * 0.13;
+      trails.push({ ph: ph + gauss() * 0.35, r, k, t: age, end: life(r, k), len: 0.7 + 0.9 * rand(), y: y + gauss() * 0.012, node, b: 0.45 + 0.55 * rand(), c: TRAILS[c], on: 1, out: false });
     }
   }
-  let wispT = 0;
+  const bundleSize = () => 2 + Math.floor(rand() * 4);
+  function fillTrails() { for (let n; (n = Math.min(S.trailCount - trails.length, bundleSize())) > 0;) bundle(n, true); }
+  // keeps as many trails alive as the slider says: new bundles fade in one after another, surplus trails fade out
+  function updateTrails(dt) {
+    for (let i = trails.length - 1; i >= 0; i--) { const t = trails[i]; t.t += dt * speedOf(); if (t.out) t.on -= dt / 2; if (t.t > t.end || t.on <= 0) trails.splice(i, 1); }
+    const alive = trails.filter(t => !t.out); trailT -= dt;
+    for (let n = alive.length - S.trailCount; n > 0; n--) alive.splice(Math.floor(rand() * alive.length), 1)[0].out = true;
+    const n = Math.min(nextN, S.trailCount);                 // (waits until a whole bundle is missing)
+    if (n > 0 && S.trailCount - alive.length >= n && trailT <= 0) { bundle(n, false); nextN = bundleSize(); trailT = 0.15 + 0.2 * rand(); }
+  }
 
   // ---------------- objects ----------------
-  // Each follows a Kepler ellipse whose size shrinks steadily (and rounds off), so it circles in and is torn apart
-  // near the hole: it stretches toward it, heats up, crumbles into dust and fades away (redshift) at the horizon.
-  const ROCKY = [0.75, 0.62, 0.5], ICY = [0.5, 0.78, 1], METAL = [0.85, 0.85, 0.9];
-  const PLANET_DUST = [[0.7, 0.62, 0.55], [1, 0.72, 0.45], [0.4, 0.65, 1], [0.65, 0.85, 1], [1, 0.4, 0.14], [1, 0.55, 0.3], [0.45, 0.7, 1]];
-  const CRAFT = ['satellite', 'station', 'probe', 'rocket', 'telescope', 'astronaut'];
-  const CRAFT_R = { satellite: 0.3, station: 0.4, probe: 0.34, rocket: 0.3, telescope: 0.3, astronaut: 0.24 };
+  // Each follows a Kepler ellipse whose size shrinks steadily (and rounds off), so it circles in.
+  // Near the hole it brightens, sheds sparks, then sinks into the dark (redshift). It never changes shape: no stretching,
+  // bending or breaking up (user: that made the planets look like sprites).
   const objects = [], glints = [], tmp = [0, 0, 0], tmp2 = [0, 0, 0];
-  let bag = [], lastPlanet = -1, lastKind = -1;                             // spacecraft come out of a shuffled bag: no repeats in a row
   const outer = () => Math.max(6.2, Math.hypot(W, H) / 2 / hole.R * 1.35);
 
   class Body {
     constructor(a) {                                         // a: orbit size to start at (else it comes in from outside)
-      const tot = S.planets + S.rocks + S.craft || 1, x0 = rand() * tot; let t = x0;
-      const kindOf = t => t < S.planets ? 0 : t < S.planets + S.rocks ? 1 : 2;
-      for (let i = 0; i < 2 && kindOf(t) === lastKind; i++) t = rand() * tot;      // rarely the same kind twice in a row
-      lastKind = kindOf(t);
-      this.seed = rand(); this.style = 0; this.bound = 1; this.coma = 0; this.ring = false;
-      if (t < S.planets) {
-        this.kind = 'planet'; this.prog = 'planet';
-        do this.style = Math.floor(rand() * 7); while (this.style === lastPlanet); lastPlanet = this.style;
-        const giant = this.style === 1 || this.style === 6;
-        this.size = giant ? 0.25 + 0.12 * rand() : 0.13 + 0.11 * rand(); this.dust = PLANET_DUST[this.style];
-        if (giant && rand() < (this.style === 1 ? 0.6 : 0.3)) { this.ring = true; this.size *= 1.85; }
-      } else if (t < S.planets + S.rocks) {
-        this.kind = 'rock'; this.prog = 'rock'; this.size = 0.06 + 0.1 * Math.pow(rand(), 1.6); this.dust = ROCKY;
-        if (rand() < 0.3) { this.comet = true; this.style = 1; this.size = 0.045 + 0.03 * rand(); this.coma = 0.55; this.bound = 5; this.dust = ICY; }
-      } else {
-        if (!bag.length) bag = CRAFT.slice().sort(() => rand() - 0.5);
-        this.kind = 'craft'; this.prog = bag.pop(); this.size = CRAFT_R[this.prog] * (0.85 + 0.3 * rand()); this.dust = METAL;
+      this.seed = rand(); this.style = rand(); this.size = 0.28 + 0.27 * rand();     // style: from flaky to streaked
+      this.ring = rand() < 0.2; if (this.ring) this.size = Math.min(this.size, 0.42) * 1.85;
+      this.K1 = new Float32Array(3); this.K2 = new Float32Array(3);
+      let c; for (let i = 0; i < 12; i++) { c = pick(PLANETS); if (!objects.some(o => o.col === c[0])) break; }       // never the main colour of one that is already there
+      this.col = c[0]; this.col2 = c[1];
+      this.e0 = 0.08 + 0.22 * rand(); this.w = rand() * TAU; this.inc = gauss() * 0.22; this.node = rand() * TAU;
+      this.rateK = 0.8 + 0.4 * rand(); this.born = this.line = a ? 1 : 0; this.em = 0;
+      // Rotation as in a real solar system: about an axis that stays fixed in space, leaning a little (3 to 28 degrees) from
+      // the axis of its orbit, and in the same sense as it orbits. One turn takes 19 to 36 s. (Axes in the disc frame.)
+      this.spin = rand() * TAU; this.spinV = 0.25 * (0.7 + 0.6 * rand());
+      const si = Math.sin(this.inc), n = [-si * Math.sin(this.node), Math.cos(this.inc), si * Math.cos(this.node)];
+      for (let i = 0; i < 40; i++) {
+        const lean = Math.tan(0.05 + 0.44 * rand()), ph = rand() * TAU, x = n[0] + lean * Math.cos(ph), y = n[1], z = n[2] + lean * Math.sin(ph), l = Math.hypot(x, y, z);
+        this.axis = [x / l, y / l, z / l]; if (!this.ring || toView(...this.axis, tmp)[2] < -0.28) break;            // rings: not edge-on, they would vanish
       }
-      this.e0 = 0.08 + (this.comet ? 0.35 : 0.22) * rand(); this.w = rand() * TAU; this.inc = gauss() * 0.22; this.node = rand() * TAU;
-      this.rateK = 0.8 + 0.4 * rand(); this.born = a ? 1 : 0; this.em = 0;
-      // a random attitude plus a slow tumble
-      const ax = [gauss(), gauss(), gauss()], l = Math.hypot(...ax) || 1; this.axis = ax.map(v => v / l);
-      this.spin = rand() * TAU; this.spinV = (this.kind === 'planet' ? 0.12 : this.kind === 'rock' ? 0.35 : 0.16) * (0.6 + 0.8 * rand()) * (rand() < 0.5 ? -1 : 1);
-      this.tiltA = this.kind === 'planet' ? gauss() * 0.5 : rand() * TAU; this.tiltB = this.kind === 'planet' ? -0.35 + gauss() * 0.3 : rand() * TAU;
-      this.M = new Float32Array(9); this.H = new Float32Array(3); this.pos = [0, 0, 0]; this.vel = [0, 0, 0];
+      const [ax, ay, az] = this.axis, ul = Math.hypot(ax, ay);
+      this.eq1 = [ay / ul, -ax / ul, 0]; const u = this.eq1; this.eq2 = [u[1] * az, -u[0] * az, u[0] * ay - u[1] * ax];      // two directions on its equator, in the sense of the orbit
+      this.M = new Float32Array(9); this.pos = [0, 0, 0]; this.vel = [0, 0, 0];
       this.a = a || outer() * (1 + 0.12 * rand());
       let best = 1e10, nu = 0;
       for (let i = 0; i < 40; i++) {                         // come in from a place that is off the screen
@@ -766,56 +635,54 @@
       const x1 = x * cn + z * sn, z1 = -x * sn + z * cn, y2 = -z1 * si, z2 = z1 * ci;       // tilt about the node line
       this.pos[0] = x1 * cn - z2 * sn; this.pos[1] = y2; this.pos[2] = x1 * sn + z2 * cn;
       toView(this.pos[0], this.pos[1], this.pos[2], tmp);
-      const s = CAM / Math.max(CAM + tmp[2], 1.5); this.vz = tmp[2]; this.px = tmp[0] * s; this.py = tmp[1] * s; this.ps = this.size * OBJ_SCALE * S.size / 100 * s;
-      this.H[0] = -tmp[0] / r; this.H[1] = -tmp[1] / r; this.H[2] = -tmp[2] / r;
-      const l = Math.hypot(tmp[0], tmp[1]) || 1; this.dx = tmp[0] / l; this.dy = tmp[1] / l; this.flat = l / r;
+      const s = CAM / Math.max(CAM + tmp[2], 1.5); this.vz = tmp[2]; this.px = tmp[0] * s; this.py = tmp[1] * s; this.ps = this.size * OBJ_SCALE * S.size / 100 * s * (0.6 + 0.4 * smooth(1.0, 1.8, r));   // sinks away at the very end
     }
-    offscreen() { const m = this.ps * this.bound * 1.2, e = this.vz > 0 ? 1.6 : 0; return Math.abs(this.px) > W / 2 / hole.R + m + 0.5 || Math.abs(this.py) > H / 2 / hole.R + m + 0.5 + e; }
+    offscreen() { const m = this.ps * 1.2, e = this.vz > 0 ? 1.6 : 0; return Math.abs(this.px) > W / 2 / hole.R + m + 0.5 || Math.abs(this.py) > H / 2 / hole.R + m + 0.5 + e; }
     update(dt) {
       const a = this.a, sp = speedOf();
-      this.born = Math.min(1, this.born + dt * 0.5);
+      this.born = Math.min(1, this.born + dt * 0.5); this.line = Math.min(1, this.line + dt / 8);
       this.a -= dt * S.pull / 100 * Math.sqrt(sp) * this.rateK * (0.033 + 0.05 * smooth(4.2, 6, a) + 0.11 * smooth(1.9, 1.05, a));
       const p = this.a * (1 - this.e * this.e), x0 = this.pos[0], y0 = this.pos[1], z0 = this.pos[2];
       this.nu += dt * W0 * sp * Math.sqrt(p) / (this.r * this.r);
       this.place();
       if (dt > 0) { this.vel[0] = (this.pos[0] - x0) / dt; this.vel[1] = (this.pos[1] - y0) / dt; this.vel[2] = (this.pos[2] - z0) / dt; }
       const r = this.r;
-      this.heat = smooth(2.1, 1.2, r); this.dis = smooth(1.7, 1.06, r); this.fade = smooth(1.0, 1.3, r) * this.born;
-      this.st = 1 + 1.5 * this.flat * Math.pow(smooth(2.1, 1.05, r), 2);
-      this.spin += this.spinV * (1 + 2 * this.heat) * dt;
+      this.heat = smooth(2.1, 1.2, r); this.fade = smooth(1.02, 1.5, r) * this.born;
+      this.spin += this.spinV * S.spin / 100 * dt;
       if (r <= 1.01) { this.swallow(); return false; }
       this.shed(dt);
       return true;
     }
     shed(dt) {
-      const r = this.r, near = smooth(2.5, 1.25, r), k = this.kind === 'planet' ? 1 : this.kind === 'rock' ? 0.55 : 0.5;
-      let rate = 230 * near * near * k * (0.6 + 2 * this.size); if (this.comet) rate = Math.max(rate, 45 * smooth(6, 4, r));
+      const r = this.r, near = smooth(2.5, 1.25, r), rate = 230 * near * near * (0.6 + 2 * this.size);
       this.em += rate * S.debris / 100 * dt;
       const s = this.size * OBJ_SCALE * S.size / 100 * (this.ring ? 0.5 : 1), l = r || 1;
       for (; this.em >= 1; this.em--) {
-        const side = rand() < 0.65 ? -1 : 1, q = side * (0.5 + 0.6 * rand()) * s * this.st, j = s * 0.4, p = this.pos, v = this.vel;   // it leaves at the near and far ends
+        const side = rand() < 0.65 ? -1 : 1, q = side * (0.5 + 0.6 * rand()) * s, j = s * 0.4, p = this.pos, v = this.vel;   // it leaves at the near and far ends
         const dv = 0.022 * (1 + near) * orbitV(r);
         dust(p[0] * (1 + q / l) + gauss() * j, p[1] + gauss() * j, p[2] * (1 + q / l) + gauss() * j, v[0] + gauss() * dv, v[1] + gauss() * dv * 0.6, v[2] + gauss() * dv,
-          this.comet && near < 0.1 ? 7 + 8 * rand() : 9 + 14 * rand(), this.dust, this.comet ? 0.4 : 0.42);
+          9 + 14 * rand(), this.col, 0.42);
       }
     }
     swallow() {
-      const c = this.dust; if (S.glint <= 0) return;
+      const c = this.col; if (S.glint <= 0) return;
       if (glints.length >= GLINTS) glints.shift();
       glints.push({ a: Math.atan2(this.py, this.px), t: 0, T: 5 + 4 * this.size * 3, s: 0.5 + 1.8 * Math.min(this.size, 0.4), c: [0.5 + 0.5 * c[0], 0.45 + 0.5 * c[1], 0.4 + 0.5 * c[2]] });
     }
     prepare() {                                              // what the shader needs
-      const z = this.vz, lens = S.lens / 100;
-      this.e2 = z > 0 ? lens * LENS_K * z * z / (z + 0.7) * CAM / (CAM + z) : 0; this.clip = smooth(-0.15, 0.3, z);
-      const m = this.ps * this.bound * this.st + 0.1, up = Math.sqrt(this.e2);
-      this.hide = z < -CAM * 0.75 || Math.abs(this.px) - m - up > W / 2 / hole.R + 1 || Math.abs(this.py) - m - up > H / 2 / hole.R + 1;
-      // rotation object -> view = Rz(tiltA) Rx(tiltB) * (planet: spin about its own axis y; else: tumble about a fixed axis)
-      const ca = Math.cos(this.tiltA), sa = Math.sin(this.tiltA), cb = Math.cos(this.tiltB), sb = Math.sin(this.tiltB), c = Math.cos(this.spin), s = Math.sin(this.spin);
-      const [x, y, w] = this.kind === 'planet' ? [0, 1, 0] : this.axis, k = 1 - c;
-      const R = [c + x * x * k, x * y * k - w * s, x * w * k + y * s, y * x * k + w * s, c + y * y * k, y * w * k - x * s, w * x * k - y * s, w * y * k + x * s, c + w * w * k];
-      const A = [ca, -sa * cb, sa * sb, sa, ca * cb, -ca * sb, 0, sb, cb], M = this.M;
-      // M takes view -> object, i.e. (A R)^T; the rows of A R written out are its transpose's columns
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i * 3 + j] = A[i * 3] * R[j] + A[i * 3 + 1] * R[3 + j] + A[i * 3 + 2] * R[6 + j];
+      // lights: from the hole and from opposite, both a little behind the planet (smooth: no jump as it crosses the hole)
+      toView(this.pos[0], this.pos[1], this.pos[2], tmp); const x = -tmp[0] / this.r + 0.22, y = -tmp[1] / this.r + 0.2, n = 1.05 / Math.sqrt(x * x + y * y + 0.09), hx = x * n, hy = y * n;
+      this.K1[0] = hx; this.K1[1] = hy; this.K1[2] = 0.3; this.K2[0] = -0.75 * hx + 0.3 * hy; this.K2[1] = -0.75 * hy - 0.3 * hx; this.K2[2] = 0.28;
+      const z = this.vz, b = Math.hypot(this.px, this.py) || 1e-3, E2 = z > 0 ? S.lens / 100 * LENS_K * z * z / (z + 2) * CAM / (CAM + z) : 0, k = (1 + Math.sqrt(1 + 4 * E2 / (b * b))) / 2;
+      this.lx = this.px * k; this.ly = this.py * k; this.clip = smooth(-0.15, 0.3, z);      // where the lens shows it: on its orbit line
+      const m = this.ps + 0.1;
+      this.hide = z < -CAM * 0.75 || Math.abs(this.lx) - m > W / 2 / hole.R + 1 || Math.abs(this.ly) - m > H / 2 / hole.R + 1;
+      // M takes view -> object: its rows are the planet's own axes (equator, pole, equator) seen in the view
+      const c = Math.cos(this.spin), s = Math.sin(this.spin), p = this.eq1, q = this.eq2, M = this.M;
+      for (let j = 0; j < 3; j++) {
+        if (j === 1) toView(...this.axis, tmp); else { const a = j ? -s : c, d = j ? c : s; toView(a * p[0] + d * q[0], a * p[1] + d * q[1], a * p[2] + d * q[2], tmp); }
+        M[j] = tmp[0]; M[3 + j] = tmp[1]; M[6 + j] = tmp[2];
+      }
     }
   }
 
@@ -836,7 +703,7 @@
     const np = V[3] * x + V[4] * y, z = -np / (V[5] + np / CAM), s = 1 + z / CAM;            // where the line of sight meets the orbital plane
     if (!(s > 0.2 && s < 4)) return;
     const p = toDisc(x * s, y * s, z, tmp2), r = Math.hypot(p[0], p[2]); if (r < 1.15 || r > 22) return;
-    const v = orbitV(r), c = pick(WISP);
+    const v = orbitV(r), c = pick(TRAILS)[0];
     for (let i = 0; i < 260; i++) {
       const a = p[0] + gauss() * 0.09, b = p[2] + gauss() * 0.09, k = v * (1 + gauss() * 0.05) / r;
       dust(a, gauss() * 0.07, b, -b * k, gauss() * 0.02, a * k, 14 + 16 * rand(), c, 0.8);
@@ -854,10 +721,11 @@
     spawnT -= dt;
     if (objects.length < S.count && (spawnT <= 0 || !objects.some(o => o.a > 3.2))) { objects.push(new Body()); spawnT = nextSpawn(); }
     for (let i = glints.length - 1; i >= 0; i--) if ((glints[i].t += dt / glints[i].T) >= 1) glints.splice(i, 1);
-    if (S.wisps > 0 && (wispT -= dt) <= 0) { wisp(1.9 + 3.2 * rand(), 0); wispT = 4 + 6 * rand(); }
+    updateTrails(dt);
   }
   const span = () => [W * 1.06 + 20, H * 1.06 + 20];
 
+  const orbitData = new Float32Array(MAX_O * 16);
   const off32 = new Float32Array(6), Gd = new Float32Array(GLINTS * 4), GCd = new Float32Array(GLINTS * 4);
   function advanceDust() {
     flushDust();
@@ -872,9 +740,11 @@
     off32.set(off);
     glints.forEach((g, i) => { Gd.set([g.a, g.t, g.s * S.glint / 100, 0], i * 4); GCd.set(g.c, i * 4); });
     const px = unit / 1080;
+    objects.slice(0, MAX_O).forEach((o, i) => orbitData.set([o.a, o.e, o.w, smooth(0, 1, o.line) * smooth(1.2, 2.1, o.a), o.inc, o.node, o.seed * TAU, 0, ...o.col, 0, ...o.col2, 0], i * 16));
+    trails.forEach((t, i) => trailData.set([t.ph, t.r, t.k, t.t, t.len, t.y, t.node, t.b * smooth(0, 1, t.on), ...t.c[0], 0, ...t.c[1], 0], i * 16));
     GL.draw({
       cx: hole.x, cy: hole.y, R: hole.R, br: S.brightness / 100, starBr: S.starBright / 100, objBr: S.objBright / 100, dustBr: 0.8 * S.dustBright / 100, dustW: Math.max(0.6, 0.72 * px),
-      px, off: off32, span: span(), lens: S.lens / 100, time: time % 36000, stars: Math.round(S.stars / 100 * STAR_MAX * Math.min(1, W * H / unit / unit / 2.4)), V, L, vs: W0 * speedOf(),
+      px, orbits: orbitData, no: Math.min(objects.length, MAX_O), orbitBr: 0.8 * S.orbits / 100, orbitW: Math.max(0.75, 0.75 * px), trails: trailData, nt: trails.length, trailBr: 0.62 * S.dustBright / 100, trailW: Math.max(0.8, 0.8 * px), lw: Math.max(0.55, 0.62 * px) * S.lineWidth / 100, off: off32, span: span(), lens: S.lens / 100, time: time % 36000, stars: Math.round(S.stars / 100 * STAR_MAX * Math.min(1, W * H / unit / unit / 2.4)), V, vs: W0 * speedOf(),
       objs: objects, G: Gd, GC: GCd, ng: glints.length
     });
   }
@@ -1004,14 +874,14 @@
   resize();
   if (params.get('objects')) S.count = parseInt(params.get('objects'), 10);
   populate();
-  for (let i = 0; i < 6 && S.wisps > 0; i++) wisp(1.7 + 0.45 * i + 0.3 * rand(), 0.3);
+  fillTrails();
   ready = true;
   buildPanel(); updateGear();
   // warmup: simulate a few seconds first, so the dust has spread out when the first frame appears
   const warm = parseFloat(params.get('warmup') || '6');
   if (GL) for (let t = 0; t < warm; t += 1 / 30) { step(1 / 30); advanceDust(); }
   render();
-  window.__bh = { step, render, advanceDust, S, applySetting, objects, glints, hole, Body, wisp, gl: GL, setTime: t => { time = t; frame(); } };
+  window.__bh = { step, render, advanceDust, S, applySetting, objects, glints, hole, Body, trails, bundle, gl: GL, setTime: t => { time = t; frame(); } };
   setStats(true);
   start();
 })();

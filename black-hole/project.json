@@ -1,6 +1,6 @@
 {
 	"contentrating": "Everyone",
-	"description": "A huge black hole, drawn only by what it does to the things around it: stars bend into arcs, and an endless stream of planets, asteroids, comets and spacecraft circles in, is torn apart and disappears. Real-time WebGL, OLED-friendly (true #000 background, the hole itself is switched-off pixels, no static elements), sharp at any resolution including 4K.",
+	"description": "A huge black hole, drawn only by what it does to the things around it: stars bend into arcs, glowing light trails spiral in, and an endless stream of neon planets circles closer and disappears. Real-time WebGL, OLED-friendly (true #000 background, the hole itself is switched-off pixels, no static elements), sharp at any resolution including 4K.",
 	"file": "index.html",
 	"preview": "preview.jpg",
 	"tags": [
@@ -66,7 +66,7 @@
 			},
 			"count": {
 				"order": 5,
-				"text": "Objects at a time (at most)",
+				"text": "Planets at a time (at most)",
 				"type": "slider",
 				"min": 0,
 				"max": 3,
@@ -75,42 +75,9 @@
 				"precision": 0,
 				"value": 3
 			},
-			"planets": {
-				"order": 6,
-				"text": "Planets (share)",
-				"type": "slider",
-				"min": 0,
-				"max": 100,
-				"step": 1,
-				"fraction": false,
-				"precision": 0,
-				"value": 35
-			},
-			"rocks": {
-				"order": 7,
-				"text": "Asteroids and comets (share)",
-				"type": "slider",
-				"min": 0,
-				"max": 100,
-				"step": 1,
-				"fraction": false,
-				"precision": 0,
-				"value": 35
-			},
-			"craft": {
-				"order": 8,
-				"text": "Spacecraft (share)",
-				"type": "slider",
-				"min": 0,
-				"max": 100,
-				"step": 1,
-				"fraction": false,
-				"precision": 0,
-				"value": 40
-			},
 			"size": {
-				"order": 9,
-				"text": "Object size (%)",
+				"order": 6,
+				"text": "Planet size (%)",
 				"type": "slider",
 				"min": 30,
 				"max": 250,
@@ -119,8 +86,19 @@
 				"precision": 0,
 				"value": 100
 			},
+			"spin": {
+				"order": 7,
+				"text": "Planet rotation speed (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
 			"speed": {
-				"order": 10,
+				"order": 8,
 				"text": "Orbit speed (%)",
 				"type": "slider",
 				"min": 10,
@@ -131,7 +109,7 @@
 				"value": 100
 			},
 			"pull": {
-				"order": 11,
+				"order": 9,
 				"text": "Pull (how fast they fall in) (%)",
 				"type": "slider",
 				"min": 10,
@@ -141,20 +119,9 @@
 				"precision": 0,
 				"value": 100
 			},
-			"objbright": {
-				"order": 12,
-				"text": "Object brightness (%)",
-				"type": "slider",
-				"min": 20,
-				"max": 200,
-				"step": 1,
-				"fraction": false,
-				"precision": 0,
-				"value": 100
-			},
-			"debris": {
-				"order": 13,
-				"text": "Debris from torn objects (%)",
+			"orbits": {
+				"order": 10,
+				"text": "Orbit lines (%)",
 				"type": "slider",
 				"min": 0,
 				"max": 200,
@@ -163,9 +130,42 @@
 				"precision": 0,
 				"value": 100
 			},
-			"wisps": {
+			"linewidth": {
+				"order": 11,
+				"text": "Neon line width (%)",
+				"type": "slider",
+				"min": 50,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"objbright": {
+				"order": 12,
+				"text": "Planet brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"trailcount": {
+				"order": 13,
+				"text": "Number of light trails",
+				"type": "slider",
+				"min": 0,
+				"max": 150,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 30
+			},
+			"debris": {
 				"order": 14,
-				"text": "Drifting dust wisps (%)",
+				"text": "Sparks from falling planets (%)",
 				"type": "slider",
 				"min": 0,
 				"max": 200,
@@ -176,7 +176,7 @@
 			},
 			"dustbright": {
 				"order": 15,
-				"text": "Dust brightness (%)",
+				"text": "Trail and spark brightness (%)",
 				"type": "slider",
 				"min": 20,
 				"max": 300,
@@ -187,7 +187,7 @@
 			},
 			"click": {
 				"order": 16,
-				"text": "Click drops a puff of dust",
+				"text": "Click drops a puff of sparks",
 				"type": "bool",
 				"value": true
 			},
