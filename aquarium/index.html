@@ -1,0 +1,1333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Aquarium</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #b9f; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #96e; margin: 0; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Jellyfish' },
+    { key: 'jellyCount',  we: 'jellycount',  label: 'Number of jellyfish',  min: 1,  max: 16,  step: 1, def: 7 },
+    { key: 'moonShare',   we: 'moonshare',   label: 'Share of moon jellies', min: 0, max: 100, step: 1, def: 40, unit: '%' },
+    { key: 'jellySize',   we: 'jellysize',   label: 'Jellyfish size',       min: 30, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'swimSpeed',   we: 'swimspeed',   label: 'Swim speed',           min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'pulseRate',   we: 'pulserate',   label: 'Pulse rate',           min: 30, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'tentacleLen', we: 'tentaclelen', label: 'Tentacle length',      min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'hue',         we: 'hue',         label: 'Colour (hue)',         min: 0,  max: 360, step: 1, def: 205, unit: '°' },
+    { key: 'hueVar',      we: 'huevar',      label: 'Colour variety',       min: 0,  max: 100, step: 1, def: 20, unit: '%' },
+    { key: 'hueDrift',    we: 'huedrift',    label: 'Colour drift',         min: 0,  max: 100, step: 1, def: 10, unit: '%' },
+    { key: 'jellyBright', we: 'jellybright', label: 'Jellyfish brightness', min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'glow',        we: 'glow',        label: 'Glow',                 min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Vortices' },
+    { key: 'vortexStrength',  we: 'vortexstrength',  label: 'Vortex strength',   min: 0, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'vortexLife',      we: 'vortexlife',      label: 'Vortex life',       min: 2, max: 15,  step: 0.5, def: 6, unit: ' s' },
+    { key: 'vortexParticles', we: 'vortexparticles', label: 'Vortex particles',  min: 0, max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'vortexBright',    we: 'vortexbright',    label: 'Vortex brightness', min: 0, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'stir',            we: 'stir',            label: 'Cursor stirs the water', type: 'bool', def: true },
+    { key: 'current',         we: 'current',         label: 'Water current',     min: 0, max: 100, step: 1, def: 40, unit: '%' },
+    { g: 'Particles' },
+    { key: 'particles',       we: 'particles',       label: 'Floating particles',  type: 'bool', def: true },
+    { key: 'particleDensity', we: 'particledensity', label: 'Particle density',    min: 5, max: 100, step: 1, def: 30, unit: '%' },
+    { key: 'particleBright',  we: 'particlebright',  label: 'Particle brightness', min: 20, max: 300, step: 1, def: 130, unit: '%' },
+    { key: 'particleMix',     we: 'particlemix',     label: 'Particle wander',     min: 0, max: 100, step: 0.5, def: 12.5, unit: '%' },
+    { g: 'Display' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const MAX_J = DEFS.find(d => d.key === 'jellyCount').max;
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'nightaquarium.settings.v2';   // v2: new default colour (blue, after the reference video)
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  const TAU = Math.PI * 2;
+  const wrapAngle = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const mod360 = h => ((h % 360) + 360) % 360;
+  const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+
+  const MAX_V = 256;      // vortices at once (one texel column each)
+  const E_MAX = 16384;    // particles released into vortices (ring buffer on the GPU)
+  const LSTRIDE = 10;     // line vertex: x, y, d, hw, alpha, hue, sat, light, along, kind
+  const BSTRIDE = 16;     // bell vertex: x, y, X, Y, P0 (radius, height, tilt, moon), P1 (hue, contraction, bright, seed), P2 (profile k, margin flare, jelly thickness at the top, at the margin)
+
+  // ---------------- geometry buffers (reused every frame) ----------------
+  class Geo {
+    constructor(stride) { this.s = stride; this.v = new Float32Array(stride * 4096); this.i = new Uint32Array(8192); this.n = this.ni = 0; }
+    reset() { this.n = this.ni = 0; }
+    ensure(nv, ni) {
+      if ((this.n + nv) * this.s > this.v.length) { const v = new Float32Array(Math.max((this.n + nv) * this.s, this.v.length * 2)); v.set(this.v.subarray(0, this.n * this.s)); this.v = v; }
+      if (this.ni + ni > this.i.length) { const i = new Uint32Array(Math.max(this.ni + ni, this.i.length * 2)); i.set(this.i.subarray(0, this.ni)); this.i = i; }
+    }
+  }
+
+  // =====================================================================================================
+  // WebGL2 renderer: particles (GPU simulated), tentacles / oral arms (lines), bells (ray-traced per pixel)
+  // =====================================================================================================
+  function createGL(cv) {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
+    if (!gl) return null;
+
+    const LIB = `
+      vec3 hsl(float h, float s, float l) {
+        vec3 k = mod(vec3(0.0, 8.0, 4.0) + h / 30.0, 12.0);
+        return l - s * min(l, 1.0 - l) * clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
+      }`;
+    const TOCLIP = `vec4(p.x / uRes.x * 2.0 - 1.0, 1.0 - p.y / uRes.y * 2.0, 0.0, 1.0)`;
+
+    // ---- the water: vortices (from a float texture) + jelly bodies + a slow current. Shared by both particle
+    // update shaders; the JS side (flowAt, vortex dynamics, tentacles) uses the same formulas. A vortex is a
+    // smoothed point vortex (Scully core): u = G / 2pi * perp(d) / (|d|^2 + rc^2).
+    const FIELD = `
+      uniform sampler2D uVort; uniform int uNV;
+      uniform vec4 uJ[${MAX_J}]; uniform vec4 uJV[${MAX_J}]; uniform int uNJ;
+      uniform float uDt, uTime, uUnit; uniform vec3 uCur;   // current: (width, height, top speed)
+      // slow wandering current + a gentle loop around the whole tank (up the left, along the top, down the right,
+      // back along the bottom): the stream function sin(pi x / W) sin(pi y / H), so it's divergence-free
+      vec2 flowAt(vec2 p) {
+        vec2 q = p / uUnit, c = 3.14159265 * p / uCur.xy;
+        return vec2(sin(q.y * 2.3 + uTime * 0.05), cos(q.x * 1.9 - uTime * 0.04) * 0.6 + 0.25) * 0.004 * uUnit
+             + uCur.z * vec2(sin(c.x) * cos(c.y), -uCur.y / uCur.x * cos(c.x) * sin(c.y));
+      }
+      // velocity induced by all vortices; lit = how deep inside vortex cores this point is; hv = their hue
+      vec2 vortices(vec2 p, out float lit, out vec2 hv) {
+        vec2 u = vec2(0.0); lit = 0.0; hv = vec2(0.0);
+        for (int i = 0; i < uNV; i++) {
+          vec4 v = texelFetch(uVort, ivec2(i, 0), 0);
+          vec2 d = p - v.xy; float q = dot(d, d) + v.w;
+          u += v.z * 0.15915494 / q * vec2(-d.y, d.x);
+          vec4 e = texelFetch(uVort, ivec2(i, 1), 0);       // hue cos, hue sin, intensity
+          float k = v.w / q; k = k * k * e.z;
+          lit += k; hv += e.xy * k;
+        }
+        return u;
+      }
+      // jellyfish bells push particles out of the way and light them up a little
+      vec2 bodies(vec2 p, vec2 v, inout float lit, inout vec2 hv) {
+        for (int j = 0; j < uNJ; j++) {
+          vec4 J = uJ[j]; vec2 d = p - J.xy; float r = length(d), R = J.z;
+          if (r > R * 1.8) continue;
+          float g = smoothstep(R * 1.8, R * 0.4, r) * uJV[j].w;
+          lit += g; hv += vec2(cos(radians(J.w)), sin(radians(J.w))) * g;
+          if (r < R) {
+            float f = 1.0 - r / R;
+            v += ((d / max(r, 1e-3)) * R * 1.2 + uJV[j].xy - v) * min(1.0, f * uDt * 6.0);
+          }
+        }
+        return v;
+      }`;
+
+    // ambient particles: A = (x, y, vx, vy), B = (glow, hue cos, hue sin, seed)
+    const AUVS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform float uMix, uVL; uniform vec2 uRes;
+      ${FIELD}
+      float hash(float n) { return fract(sin(n) * 43758.5453); }
+      float vnoise(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
+      out vec4 oA; out vec4 oB;
+      void main() {
+        vec2 p = aA.xy, v = aA.zw, hv = aB.yz; float glow = aB.x, seed = aB.w, dt = uDt;
+        float lit; vec2 hl; vec2 u = vortices(p, lit, hl);
+        lit *= uVL;
+        v = bodies(p, v, lit, hl);
+        float tgt = clamp(lit * 1.4, 0.0, 1.0);
+        glow = max(glow * exp(-0.9 * dt), mix(glow, tgt, min(1.0, dt * 8.0)));
+        if (dot(hl, hl) > 1e-10) hv = mix(hv, normalize(hl), min(1.0, tgt * dt * 6.0));
+        v *= exp(-1.6 * dt);
+        float ang = 12.566 * vnoise(seed * 997.0 + uTime * 0.25);
+        p += (v + u + flowAt(p) + vec2(cos(ang), sin(ang)) * uMix) * dt;
+        vec2 span = uRes + 16.0;
+        p = mod(p + 8.0, span) - 8.0;                          // wrap around, just off screen
+        oA = vec4(p, v); oB = vec4(glow, hv / max(length(hv), 1e-4), seed);
+      }`;
+    // released particles: A = (x, y, vx, vy), B = (age, life, floor(hue) + seed, lit). age >= life: dead
+    const EUVS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform float uVL; uniform vec2 uRes;
+      ${FIELD}
+      out vec4 oA; out vec4 oB;
+      void main() {
+        if (aB.x >= aB.y) { oA = aA; oB = aB; return; }
+        vec2 p = aA.xy, v = aA.zw; float dt = uDt;
+        float lit; vec2 hl; vec2 u = vortices(p, lit, hl);
+        v = bodies(p, v, lit, hl);
+        v *= exp(-1.6 * dt);
+        p += (u + v + flowAt(p)) * dt;
+        float l = mix(aB.w, clamp(lit * 1.5, 0.0, 1.0), min(1.0, dt * 6.0));
+        oA = vec4(p, v); oB = vec4(aB.x + dt, aB.y, aB.z, l);
+      }`;
+    const NOFS = `#version 300 es
+      precision mediump float; out vec4 o; void main() { o = vec4(0.0); }`;
+    const ARVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform vec2 uRes; uniform float uSize, uTime, uBright, uPB; out vec3 vC; out float vR, vS;
+      ${LIB}
+      void main() {
+        float g = min(aB.x, 1.0), seed = aB.w;
+        float tw = 0.75 + 0.25 * sin(uTime * (0.5 + fract(seed * 7.0) * 0.6) + seed * 40.0);
+        vC = hsl(degrees(atan(aB.z, aB.y)), 0.18 + 0.65 * g, 0.07 * tw + 0.45 * g) * uBright * uPB;
+        vR = uSize * (1.0 + 0.5 * g); vS = 2.0 * vR + 3.0;
+        gl_PointSize = vS;
+        vec2 p = aA.xy; gl_Position = ${TOCLIP};
+      }`;
+    const ERVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform vec2 uRes; uniform float uSize, uTime, uBright, uVB; out vec3 vC; out float vR, vS;
+      ${LIB}
+      void main() {
+        float age = aB.x, life = aB.y;
+        if (age >= life) { vC = vec3(0.0); vR = 0.0; vS = 1.0; gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
+        float hue = floor(aB.z), sd = fract(aB.z), lit = clamp(aB.w, 0.0, 1.0);
+        float a = smoothstep(0.0, 0.35, age) * pow(1.0 - age / life, 1.3);
+        float tw = 0.8 + 0.2 * sin(uTime * (2.0 + 2.0 * sd) + sd * 50.0);
+        vC = hsl(hue, 0.55 + 0.3 * lit, 0.3 + 0.35 * lit) * a * tw * uBright * uVB;
+        vR = uSize * (1.1 + 0.5 * lit); vS = 2.0 * vR + 3.0;
+        gl_PointSize = vS;
+        vec2 p = aA.xy; gl_Position = ${TOCLIP};
+      }`;
+    const PFS = `#version 300 es
+      precision highp float; in vec3 vC; in float vR, vS; out vec4 o;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * vS;
+        o = vec4(vC * max(clamp(vR - d + 0.5, 0.0, 1.0), 0.4 * exp(-0.5 * d * d / (vR * vR))), 1.0);
+      }`;
+
+    // ---- lines: tentacles, oral arms, marginal fringe. d = signed px from the centre line, hw = half-width there
+    const LVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec2 aP; layout(location = 1) in vec4 aQ; layout(location = 2) in vec4 aR;
+      uniform vec2 uRes;
+      out float vD, vHW, vA, vAlong, vKind; out vec3 vC;
+      ${LIB}
+      void main() {
+        vD = aQ.x; vHW = aQ.y; vA = aQ.z; vAlong = aR.z; vKind = aR.w;
+        vC = hsl(aQ.w, aR.x, aR.y);
+        vec2 p = aP; gl_Position = ${TOCLIP};
+      }`;
+    const LFS = `#version 300 es
+      precision highp float;
+      in float vD, vHW, vA, vAlong, vKind; in vec3 vC;
+      uniform float uBright; out vec4 o;
+      void main() {
+        float d = abs(vD), hw = max(vHW, 0.6);
+        float cov = clamp(hw + 0.5 - d, 0.0, 1.0) * min(1.0, vHW / 0.6);
+        vec3 c = vC;
+        if (vKind > 0.5) {                              // oral arm: a translucent curtain with crinkled, bright edges
+          float side = vD < 0.0 ? -1.0 : 1.0;
+          float edge = hw * (1.0 + 0.07 * sin(vAlong * 0.9 + side * 2.0) + 0.035 * sin(vAlong * 2.1 + side));   // crinkle
+          cov = clamp(edge + 0.5 - d, 0.0, 1.0);
+          float e = clamp(d / edge, 0.0, 1.0);
+          float crease = pow(0.5 + 0.5 * sin(vAlong * 0.35 + e * 3.0 * side), 6.0);   // folds running along it
+          c *= 0.22 + 1.3 * pow(e, 5.0) + 0.3 * crease * (1.0 - e);
+        }
+        o = vec4(c * vA * cov * uBright, 1.0);
+      }`;
+
+    // ---- bells: one quad per jellyfish, ray-traced per pixel; both surfaces a view ray crosses are shaded
+    // (see-through), with a Fresnel-like rim glow, plus a soft halo. The bell is tipped toward the viewer by
+    // 'tilt' about its side axis; the view ray in the bell's frame is q(t) = (X, Y ct + t st, -Y st + t ct).
+    //  - moon jelly: an ellipsoid cap (analytic); four horseshoe gonads on a plane.
+    //  - sea nettle (modelled on the reference video): a surface of revolution whose profile changes with the
+    //    pulse (relaxed: a flat cap with the margin flared out into a lip; contracted: a tall helmet with the
+    //    margin tucked in), found by ray marching. Radial canals, a bright margin ring with pink tentacle bulbs,
+    //    and inside four bright wavy filaments and four pink horseshoe gonads, drawn as 3D curves projected
+    //    onto the screen (crisp at any size).
+    const BVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec2 aP; layout(location = 1) in vec2 aL;
+      layout(location = 2) in vec4 aP0; layout(location = 3) in vec4 aP1; layout(location = 4) in vec4 aP2;
+      uniform vec2 uRes;
+      out vec2 vL; flat out vec4 vP0; flat out vec4 vP1; flat out vec4 vP2;
+      void main() { vL = aL; vP0 = aP0; vP1 = aP1; vP2 = aP2; vec2 p = aP; gl_Position = ${TOCLIP}; }`;
+    const BFS = `#version 300 es
+      precision highp float;
+      in vec2 vL; flat in vec4 vP0; flat in vec4 vP1; flat in vec4 vP2;
+      uniform float uBright, uGlow, uWob; out vec4 o;
+      float ALPHA_ = 0.0;   // how much the bell hides what is behind it (premultiplied blending, drawn far to near)
+      ${LIB}
+      // ================= moon jelly =================
+      vec3 moonShell(vec3 q, float a, float h, float hue, vec3 V) {
+        vec3 n = normalize(vec3(q.x / (a * a), q.y / (h * h), q.z / (a * a)));
+        float fr = 1.0 - abs(dot(n, V)); fr *= fr;
+        float s = clamp(q.y / h, 0.0, 1.0), phi = atan(q.z, q.x);
+        float canal = pow(0.5 + 0.5 * cos(phi * 24.0), 24.0) * (1.0 - s) * 0.16;
+        float rim = exp(-s * s / 0.004);
+        return hsl(hue, 0.45, 0.55 + 0.3 * fr) * (0.045 + 0.55 * fr + canal) + hsl(hue + 80.0, 0.4, 0.75) * rim * 0.6;
+      }
+      vec3 moonBell(float X, float Y, float a, float h, float ct, float st, float hue, float sd) {
+        float ast = abs(st);
+        float ia = 1.0 / (a * a), ih = 1.0 / (h * h);
+        float A = st * st * ih + ct * ct * ia, B = 2.0 * Y * ct * st * (ih - ia);
+        float C = X * X * ia + Y * Y * (ct * ct * ih + st * st * ia) - 1.0;
+        float disc = B * B - 4.0 * A * C;
+        float sil = clamp(disc / max(fwidth(disc), 1e-12), 0.0, 1.0);   // ~px inside the silhouette: anti-aliasing
+        float sq = sqrt(max(disc, 0.0));
+        float tb = (-B - sq) / (2.0 * A), tf = (-B + sq) / (2.0 * A);
+        vec3 qb = vec3(X, Y * ct + tb * st, -Y * st + tb * ct), qf = vec3(X, Y * ct + tf * st, -Y * st + tf * ct);
+        vec3 V = vec3(0.0, st, ct);
+        float mb = clamp(qb.y / max(fwidth(qb.y), 1e-3) + 0.5, 0.0, 1.0);
+        float mf = clamp(qf.y / max(fwidth(qf.y), 1e-3) + 0.5, 0.0, 1.0);
+        vec3 col = (moonShell(qb, a, h, hue, V) * mb * 0.3 + moonShell(qf, a, h, hue, V) * mf) * sil;
+        ALPHA_ = 0.35 * sil * max(mb, mf);
+        float yg = 0.3 * h, sst = ast < 1e-3 ? 1e-3 : st;
+        float t = (yg - Y * ct) / sst;
+        vec2 pq = vec2(X, -Y * st + t * ct);
+        float r = length(pq), rin = a * 0.95, g = 0.0;
+        for (int k = 0; k < 4; k++) {
+          float an = 0.785398 + float(k) * 1.570796 + sd;
+          vec2 cc = 0.28 * a * vec2(cos(an), sin(an)), dd = pq - cc; float l = length(dd);
+          float ring = exp(-pow((l - 0.13 * a) / (0.03 * a), 2.0));
+          float inner = dot(dd, -cc) / (max(l, 1e-3) * 0.28 * a);
+          g += ring * (0.45 + 0.55 * clamp(inner * 0.5 + 0.5, 0.0, 1.0)) + 0.2 * exp(-pow(l / (0.12 * a), 2.0));
+        }
+        float core = 0.8 * exp(-pow(r / (0.1 * a), 2.0)) * (0.75 + 0.25 * sin(atan(pq.y, pq.x) * 7.0 + sd * 20.0));
+        float vis = smoothstep(0.12, 0.4, ast) * smoothstep(rin, rin * 0.92, r);
+        col += (hsl(hue + 110.0, 0.5, 0.8) * g * 0.6 + hsl(hue, 0.3, 0.85) * core * 0.5) * vis;
+        return col;
+      }
+      // ================= sea nettle =================
+      // The bell is a shell of jelly: an outer surface (exumbrella) and an inner one (subumbrella, the cavity
+      // under the bell, open below the margin). The jelly is thick at the top (TT_ px) and thin at the margin
+      // (TM_ px), where its cut face forms the bright rim ring.
+      float R_, H_, K_, FL_, TT_, TM_, SD_, TW_, WR_, WY_;
+      // The margin is not a clean circle: its radius (rimR, fraction of R) and height (rimY, fraction of R) wander
+      // around it in slow travelling waves, and between the tentacle roots it bulges into soft lappets that hang a
+      // little lower. Wave rates are whole multiples of TW_ (a 60 s clock), so the hourly time wrap is seamless.
+      // Same functions in JS (Jelly.rimR / rimY) for the tentacle roots.
+      float rimR(float phi) {
+        float lap = 0.5 - 0.5 * cos(phi * 24.0 - SD_ * 6.283);
+        return 0.04 * sin(phi * 3.0 + SD_ * 17.0 + TW_ * 3.0) + 0.025 * sin(phi * 5.0 - SD_ * 9.0 - TW_ * 5.0)
+             + 0.012 * sin(phi * 11.0 + SD_ * 5.0 + TW_ * 8.0) + 0.02 * lap;
+      }
+      float rimY(float phi) {
+        float lap = 0.5 - 0.5 * cos(phi * 24.0 - SD_ * 6.283);
+        return 0.045 * sin(phi * 2.0 + SD_ * 11.0 + TW_ * 3.0) + 0.028 * sin(phi * 4.0 - SD_ * 7.0 - TW_ * 4.0) - 0.035 * lap;
+      }
+      void rimAt(vec3 q) { float phi = atan(q.z, q.x); WR_ = rimR(phi); WY_ = rimY(phi) * R_; }
+      // radius at height y; the margin sits at y = WY_ and the wobble fades out toward the apex
+      float prof(float y, float R, float H) {
+        float u = clamp((y - WY_) / (H - WY_), 0.0, 1.0);
+        return R * sqrt(max(1.0 - pow(u, K_), 0.0)) * (1.0 + FL_ * exp(-u * 9.0) + WR_ * exp(-u * 4.0));
+      }
+      float slope(float y, float R, float H) {          // d radius / d y, clamped (infinite at the apex)
+        float e = H * 0.01;
+        return clamp((prof(y + e, R, H) - prof(y - e, R, H)) / (2.0 * e), -4.0, 4.0);
+      }
+      float outerD(vec3 q) {                            // pseudo-distance (px) to the outside, closed at the margin
+        float dr = slope(q.y, R_, H_);
+        return max((length(q.xz) - prof(q.y, R_, H_)) / sqrt(1.0 + dr * dr), max(WY_ - q.y, q.y - H_));
+      }
+      float innerD(vec3 q) {                            // pseudo-distance to the cavity (open downward)
+        float Ri = R_ - TM_, Hi = H_ - TT_, dr = slope(q.y, Ri, Hi);
+        return max((length(q.xz) - prof(q.y, Ri, Hi)) / sqrt(1.0 + dr * dr), q.y - Hi);
+      }
+      float sdf(vec3 q) { rimAt(q); return max(outerD(q), -innerD(q)); }   // < 0 inside the jelly
+      float refine(vec3 O, vec3 D, float lo, float hi) {  // bisection: sdf changes sign between lo and hi
+        float flo = sdf(O + D * lo);
+        for (int k = 0; k < 6; k++) {
+          float m = 0.5 * (lo + hi), fm = sdf(O + D * m);
+          if ((fm > 0.0) == (flo > 0.0)) { lo = m; flo = fm; } else hi = m;
+        }
+        return 0.5 * (lo + hi);
+      }
+      // a point where the view ray crosses a surface: shaded as the outer surface, the inner one or the rim face
+      vec3 nettleSurf(vec3 q, vec3 V, float hue, float sd) {
+        float rho = length(q.xz), phi = atan(q.z, q.x);
+        rimAt(q); float ym = q.y - WY_;                  // height above the (wavy) margin
+        float ring = exp(-pow(ym / (0.02 * H_ + 1.2), 2.0));
+        float bulb = pow(0.5 + 0.5 * cos(phi * 24.0 - sd * 6.283), 10.0) * exp(-pow(ym / (0.05 * H_ + 2.0), 2.0));
+        vec3 rim = hsl(hue - 15.0, 0.85, 0.7) * ring * 0.9 + hsl(hue + 110.0, 0.6, 0.78) * bulb * 0.8;
+        bool inner = abs(innerD(q)) < abs(outerD(q));
+        float Ri = R_ - TM_, Hi = H_ - TT_, R = inner ? Ri : R_, H = inner ? Hi : H_;
+        float dr = slope(q.y, R, H);
+        vec3 n = rho > 1e-3 ? normalize(vec3(q.x / rho, -dr, q.z / rho)) : vec3(0.0, 1.0, 0.0);
+        float fr = 1.0 - abs(dot(n, V)), u = clamp(ym / (H - WY_), 0.0, 1.0);
+        if (inner) {                                    // subumbrella: fainter, with fine circular muscle bands
+          // warmer than the outside and clearly banded: seen directly (from below) it reads as the inside
+          float band = pow(0.5 + 0.5 * cos(u * 70.0), 6.0) * smoothstep(0.95, 0.25, u) * (1.0 - fr) * 0.32;
+          return hsl(hue + 25.0, 0.55, 0.6) * (0.06 + 0.45 * pow(fr, 3.0)) + hsl(hue + 30.0, 0.45, 0.8) * band + rim * 0.6;
+        }
+        float wob = 0.015 * sin(u * 9.0 + phi * 5.0 + sd * 20.0);
+        float can = pow(0.5 + 0.5 * cos((phi + wob) * 40.0), 40.0) * smoothstep(0.98, 0.45, u) * (1.0 - fr) * 0.35;
+        return hsl(hue - 8.0, 0.7, 0.6) * (0.06 + 0.8 * pow(fr, 2.5)) + hsl(hue - 12.0, 0.5, 0.85) * can + rim;
+      }
+      // inside the cavity: four bright wavy filaments and four pink horseshoe gonads under the thick top, drawn as
+      // 3D curves projected onto the screen (crisp at any size)
+      vec3 nettleInside(float X, float Y, float ct, float st, float hue, float sd) {
+        vec3 c = vec3(0.0);
+        float w = max(1.0, R_ * 0.011), Hi = H_ - TT_;
+        for (int k = 0; k < 4; k++) {
+          float fk = float(k), ph = fk * 1.5708 + 0.785 + sd * 6.283;
+          float y = Y / ct, yy = 0.0, a = 0.0, rr = 0.0;
+          for (int it = 0; it < 3; it++) {              // the filament's height at this screen row
+            yy = clamp(y, 0.15 * H_, Hi * 0.95); float uu = yy / H_;
+            a = ph + 0.35 * sin(uu * 6.0 + fk); rr = 0.2 * R_ + 0.05 * R_ * sin(uu * 9.0 + fk * 2.0);
+            y = (Y + rr * sin(a) * st) / ct;
+          }
+          vec2 P = vec2(rr * cos(a), yy * ct - rr * sin(a) * st);
+          float d = length(vec2(X, Y) - P), uu = yy / Hi;
+          float lit = (0.45 + 0.55 * smoothstep(0.2, 0.7, uu)) * (sin(a) * st * ct < 0.0 ? 0.7 : 1.0);
+          c += hsl(hue - 15.0, 0.9, 0.68) * (exp(-d * d / (w * w)) * 0.9 + exp(-d * d / (16.0 * w * w)) * 0.12) * lit;
+          float yg = Hi * 0.9, rg = 0.16 * R_;          // gonad: a horseshoe open toward the margin, seen as an ellipse
+          vec2 cc = 0.3 * R_ * vec2(cos(ph), sin(ph));
+          vec2 Cs = vec2(cc.x, yg * ct - cc.y * st);
+          float ry = rg * max(abs(st), 0.2);
+          vec2 e = vec2((X - Cs.x) / rg, (Y - Cs.y) / ry); float le = length(e);
+          vec2 dir = vec2(e.x, -e.y * sign(st + 1e-6)) / max(le, 1e-3);
+          float open = smoothstep(0.95, 0.55, dot(dir, vec2(cos(ph), sin(ph))));
+          c += hsl(hue + 110.0, 0.45, 0.78) * (exp(-pow((le - 1.0) / 0.4, 2.0)) * open * 0.4 + 0.22 * exp(-le * le));
+        }
+        return c;
+      }
+      vec3 nettleBell(float X, float Y, float ct, float st, float hue, float sd) {
+        vec3 O = vec3(X, Y * ct, -Y * st), D = vec3(0.0, st, ct), V = D;
+        float rm = R_ * (1.0 + max(FL_, 0.0) + 0.1);     // + room for the wavy margin
+        vec3 oc = O - vec3(0.0, H_ * 0.5, 0.0);
+        float rb = sqrt(rm * rm + H_ * H_ * 0.25) + 0.1 * R_ + 2.0;
+        float b = dot(oc, D), dsc = b * b - dot(oc, oc) + rb * rb;
+        if (dsc <= 0.0) return vec3(0.0);
+        float s0 = sqrt(dsc), t0 = -b - s0, t1 = -b + s0;
+        // march: first entry / first exit / last entry / last exit, the closest approach, and the length of
+        // ray inside the jelly (thick jelly glows more: the top, the rim seen edge-on)
+        const int N = 64;
+        float dt = (t1 - t0) / float(N), fp = sdf(O + D * t0), mn = fp, tmn = t0, L = 0.0;
+        float e1 = -1e9, x1 = -1e9, eL = -1e9, xL = -1e9;
+        for (int i = 1; i <= N; i++) {
+          float t = t0 + dt * float(i), f = sdf(O + D * t);
+          if (f < mn) { mn = f; tmn = t; }
+          if (fp > 0.0 && f <= 0.0) { if (e1 < -1e8) e1 = t; eL = t; }
+          if (fp <= 0.0 && f > 0.0) { if (x1 < -1e8) x1 = t; xL = t; }
+          L += dt * clamp(0.5 - f / dt, 0.0, 1.0);
+          fp = f;
+        }
+        float cov = clamp(0.5 - mn, 0.0, 1.0);             // anti-aliased silhouette
+        vec3 col = hsl(hue, 0.85, 0.6) * exp(-max(mn, 0.0) / (0.025 * R_ + 1.5)) * 0.22 * uGlow;   // glowing edge
+        if (cov <= 0.0) return col;
+        col += hsl(hue - 5.0, 0.6, 0.62) * min(L / R_, 1.2) * 0.3 * cov;   // the jelly itself
+        ALPHA_ = cov * (0.3 + 0.3 * min(L / R_, 1.0));    // thicker jelly hides more of what is behind it
+        bool two = e1 > -1e8 && xL > -1e8 && eL > x1 + dt * 0.5;   // through jelly, cavity, jelly again
+        if (e1 < -1e8 || xL < -1e8) {                     // grazing: no clean crossing between samples
+          col += nettleSurf(O + D * tmn, V, hue, sd) * cov;
+        } else {
+          col += nettleSurf(O + D * refine(O, D, e1 - dt, e1), V, hue, sd) * 0.12 * cov;   // far side, seen through the jelly
+          col += nettleSurf(O + D * refine(O, D, xL - dt, xL), V, hue, sd) * cov;
+          if (two) {
+            col += nettleSurf(O + D * refine(O, D, x1 - dt, x1), V, hue, sd) * 0.2 * cov;
+            col += nettleSurf(O + D * refine(O, D, eL - dt, eL), V, hue, sd) * 0.7 * cov;
+          }
+        }
+        col += nettleInside(X, Y, ct, st, hue, sd) * cov * (two ? 0.7 : 1.0);
+        return col;
+      }
+      void main() {
+        float a = vP0.x, h = vP0.y, tilt = vP0.z, moon = vP0.w;
+        float hue = vP1.x, br = vP1.z, sd = vP1.w;
+        float X = vL.x, Y = vL.y, ct = cos(tilt), st = sin(tilt), ast = abs(st);
+        float rm = a * (1.0 + max(vP2.y, 0.0));
+        // soft halo (compact support, so it fades to exactly 0 at the quad's edge)
+        float yc = 0.5 * (h * ct - rm * ast), rx = 1.6 * rm, ry = 0.5 * (h * ct + rm * ast) + 0.6 * rm;
+        vec2 hq = vec2(X / rx, (Y - yc) / ry); float hr = max(0.0, 1.0 - dot(hq, hq));
+        vec3 col = hsl(hue, 0.75, 0.45) * hr * hr * hr * 0.1 * uGlow;
+        if (moon > 0.5) col += moonBell(X, Y, a, h, ct, st, hue, sd);
+        else { R_ = a; H_ = h; K_ = vP2.x; FL_ = vP2.y; TT_ = min(vP2.z, h * 0.6); TM_ = vP2.w; SD_ = sd; TW_ = uWob; col += nettleBell(X, Y, ct, st, hue, sd); }
+        o = vec4(col * br * uBright, ALPHA_ * min(br, 1.0));
+      }`;
+
+    const compile = (vs, fs, tf) => {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      if (tf) gl.transformFeedbackVaryings(p, tf, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    };
+    const uniforms = (p, names) => { const u = {}; for (const n of names) u[n] = gl.getUniformLocation(p, n); return u; };
+    const FIELD_U = ['uVort', 'uNV', 'uJ', 'uJV', 'uNJ', 'uDt', 'uTime', 'uUnit', 'uVL', 'uRes', 'uCur'];
+
+    let ok = false;
+    const R = {}, AP = {}, EP = {};
+    function pool(P, n, data) {                         // two state buffers (ping-pong) + their vertex arrays
+      P.buf = [gl.createBuffer(), gl.createBuffer()]; P.vao = [];
+      for (const b of P.buf) {
+        const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, data || n * 32, gl.DYNAMIC_COPY);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+        P.vao.push(v);
+      }
+      gl.bindVertexArray(null);
+      P.n = n; P.cur = 0;
+    }
+    function geoVAO(attrs, stride) {
+      const v = gl.createVertexArray(); gl.bindVertexArray(v);
+      const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      let off = 0;
+      attrs.forEach((size, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride * 4, off); off += size * 4; });
+      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bindVertexArray(null);
+      return { v, b, ib };
+    }
+    function setup() {
+      R.au = compile(AUVS, NOFS, ['oA', 'oB']); R.auU = uniforms(R.au, [...FIELD_U, 'uMix']);
+      R.eu = compile(EUVS, NOFS, ['oA', 'oB']); R.euU = uniforms(R.eu, FIELD_U);
+      R.ar = compile(ARVS, PFS); R.arU = uniforms(R.ar, ['uRes', 'uSize', 'uTime', 'uBright', 'uPB']);
+      R.er = compile(ERVS, PFS); R.erU = uniforms(R.er, ['uRes', 'uSize', 'uTime', 'uBright', 'uVB']);
+      R.l = compile(LVS, LFS); R.lU = uniforms(R.l, ['uRes', 'uBright']); R.lG = geoVAO([2, 4, 4], LSTRIDE);
+      R.b = compile(BVS, BFS); R.bU = uniforms(R.b, ['uRes', 'uBright', 'uGlow', 'uWob']); R.bG = geoVAO([2, 2, 4, 4, 4], BSTRIDE);
+      R.tf = gl.createTransformFeedback();
+      R.vt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, R.vt);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_V, 2, 0, gl.RGBA, gl.FLOAT, null);
+      AP.n = -1; AP.buf = null;                         // ambient particles are (re)seeded on the next frame
+      pool(EP, E_MAX, new Float32Array(E_MAX * 8)); EP.w = 0;
+      ok = true;
+    }
+    function seedAmbient(n, w, h) {
+      if (AP.buf) { AP.buf.forEach(b => gl.deleteBuffer(b)); AP.vao.forEach(v => gl.deleteVertexArray(v)); }
+      const d = new Float32Array(Math.max(1, n) * 8);
+      for (let i = 0; i < n; i++) {
+        const o = i * 8, a = Math.random() * TAU;
+        d[o] = Math.random() * w; d[o + 1] = Math.random() * h;
+        d[o + 5] = Math.cos(a); d[o + 6] = Math.sin(a); d[o + 7] = Math.random();
+      }
+      pool(AP, n, d); AP.w = w; AP.h = h;
+    }
+    function fieldUniforms(u, f) {
+      gl.uniform1i(u.uVort, 0); gl.uniform1i(u.uNV, f.nv);
+      if (f.nj) { gl.uniform4fv(u.uJ, f.J.subarray(0, f.nj * 4)); gl.uniform4fv(u.uJV, f.JV.subarray(0, f.nj * 4)); }
+      gl.uniform1i(u.uNJ, f.nj); gl.uniform1f(u.uDt, f.dt); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uUnit, f.unit);
+      gl.uniform1f(u.uVL, S.vortexBright / 100); gl.uniform2f(u.uRes, cv.width, cv.height);
+      gl.uniform3f(u.uCur, Math.max(W, 1), Math.max(H, 1), curSpeed());
+    }
+    function simulate(P, prog) {                        // one transform-feedback step: P.cur -> the other buffer
+      const src = P.cur, dst = 1 - src;
+      gl.useProgram(prog);
+      gl.enable(gl.RASTERIZER_DISCARD);
+      gl.bindVertexArray(P.vao[src]);
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, R.tf);
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, P.buf[dst]);
+      gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, P.n); gl.endTransformFeedback();
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+      gl.disable(gl.RASTERIZER_DISCARD);
+      gl.bindVertexArray(null);
+      P.cur = dst;
+    }
+    function drawGeo(G, P, g) {
+      gl.bindVertexArray(G.v);
+      gl.bindBuffer(gl.ARRAY_BUFFER, G.b); gl.bufferData(gl.ARRAY_BUFFER, g.v.subarray(0, g.n * g.s), gl.STREAM_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.i.subarray(0, g.ni), gl.STREAM_DRAW);
+      gl.drawElements(gl.TRIANGLES, g.ni, gl.UNSIGNED_INT, 0);
+      gl.bindVertexArray(null);
+    }
+
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); ok = false; });
+    cv.addEventListener('webglcontextrestored', () => { try { setup(); } catch (e) { console.warn(e); } });
+    try { setup(); } catch (e) { console.warn('WebGL disabled:', e); return null; }
+
+    return {
+      get ok() { return ok && !gl.isContextLost(); },
+      resize(w, h) { cv.width = w; cv.height = h; },
+      particleState(which) {                            // for tests: read particle state back from the GPU
+        const P = which === 'e' ? EP : AP, d = new Float32Array(P.n * 8);
+        gl.bindBuffer(gl.ARRAY_BUFFER, P.buf[P.cur]); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, d);
+        return d;
+      },
+      draw(f) {
+        gl.viewport(0, 0, cv.width, cv.height);
+        gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE);   // everything is light: additive
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.vt);
+        if (f.nv) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_V, 2, gl.RGBA, gl.FLOAT, f.vort);
+        // released particles: new ones are written straight into the current state buffer (ring)
+        if (f.ns) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, EP.buf[EP.cur]);
+          let off = 0;
+          while (off < f.ns) {
+            const k = Math.min(f.ns - off, E_MAX - EP.w);
+            gl.bufferSubData(gl.ARRAY_BUFFER, EP.w * 32, f.spawn, off * 8, k * 8);
+            EP.w = (EP.w + k) % E_MAX; off += k;
+          }
+        }
+        if (f.dt > 0) { gl.useProgram(R.eu); fieldUniforms(R.euU, f); simulate(EP, R.eu); }
+        if (f.na > 0) {
+          if (AP.n !== f.na || AP.w !== cv.width || AP.h !== cv.height) seedAmbient(f.na, cv.width, cv.height);
+          if (f.dt > 0) { gl.useProgram(R.au); fieldUniforms(R.auU, f); gl.uniform1f(R.auU.uMix, f.unit * 0.0002 * S.particleMix); simulate(AP, R.au); }
+          gl.useProgram(R.ar);
+          gl.uniform2f(R.arU.uRes, cv.width, cv.height); gl.uniform1f(R.arU.uSize, f.size); gl.uniform1f(R.arU.uTime, f.time);
+          gl.uniform1f(R.arU.uBright, S.brightness / 100); gl.uniform1f(R.arU.uPB, S.particleBright / 100);
+          gl.bindVertexArray(AP.vao[AP.cur]); gl.drawArrays(gl.POINTS, 0, AP.n); gl.bindVertexArray(null);
+        }
+        gl.useProgram(R.er);
+        gl.uniform2f(R.erU.uRes, cv.width, cv.height); gl.uniform1f(R.erU.uSize, f.size); gl.uniform1f(R.erU.uTime, f.time);
+        gl.uniform1f(R.erU.uBright, S.brightness / 100); gl.uniform1f(R.erU.uVB, S.vortexBright / 100);
+        gl.bindVertexArray(EP.vao[EP.cur]); gl.drawArrays(gl.POINTS, 0, EP.n); gl.bindVertexArray(null);
+        if (f.lines.ni) {
+          gl.useProgram(R.l); gl.uniform2f(R.lU.uRes, cv.width, cv.height); gl.uniform1f(R.lU.uBright, S.brightness / 100);
+          drawGeo(R.lG, R.l, f.lines);
+        }
+        if (f.bells.ni) {
+          gl.useProgram(R.b); gl.uniform2f(R.bU.uRes, cv.width, cv.height); gl.uniform1f(R.bU.uBright, S.brightness / 100);
+          gl.uniform1f(R.bU.uGlow, S.glow / 100); gl.uniform1f(R.bU.uWob, wobClock(f.time));
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);   // bells: light plus partial cover (black stays black)
+          drawGeo(R.bG, R.b, f.bells);
+          gl.blendFunc(gl.ONE, gl.ONE);
+        }
+      }
+    };
+  }
+
+  const canvas = document.getElementById('gl');
+  const GL = createGL(canvas);
+  if (!GL) console.warn('Night Aquarium needs WebGL2');
+
+  let W = 0, H = 0, unit = 1;
+  let ready = false;
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = Math.max(1, Math.round(window.innerWidth * dpr)); H = Math.max(1, Math.round(window.innerHeight * dpr));
+    unit = Math.min(W, H);
+    if (GL) GL.resize(W, H);
+    if (ready) { for (const j of jellies) j.keepInside(); render(); }   // resizing clears the canvas: redraw at once
+  }
+
+  // ---------------- the water: slow current + vortices (same formulas as the particle shaders) ----------------
+  let simT = 0, partTime = 0, partDt = 0, hueShift = 0;
+  const F = { x: 0, y: 0 };
+  // the loop current's top speed: at 100% 3% of the screen's short side per second
+  const curSpeed = () => S.current / 100 * 0.03 * unit;
+  function flowAt(x, y, out) {
+    const qx = x / unit, qy = y / unit, k = 0.004 * unit, U = curSpeed(), cx = Math.PI * x / W, cy = Math.PI * y / H;
+    out.x = Math.sin(qy * 2.3 + partTime * 0.05) * k + U * Math.sin(cx) * Math.cos(cy);
+    out.y = (Math.cos(qx * 1.9 - partTime * 0.04) * 0.6 + 0.25) * k - U * H / W * Math.cos(cx) * Math.sin(cy);
+  }
+  // A vortex: position, circulation G (signed), core radius. Shed in counter-rotating pairs (a 2D slice of a
+  // vortex ring), which carry each other along and slowly spread out and fade.
+  const vortices = [];
+  const vortG = v => v.G0 * Math.min(1, v.age / 0.15) * Math.exp(-v.age / (v.life * 0.45)) * clamp((v.life - v.age) / (v.life * 0.25), 0, 1);
+  const vortRc2 = v => v.rc0 * v.rc0 * (1 + 0.5 * v.age);
+  function pushVortex(x, y, G, rc, hue) {
+    const h = hue * Math.PI / 180;
+    vortices.push({ x, y, G0: G, rc0: rc, age: 0, life: S.vortexLife, hc: Math.cos(h), hs: Math.sin(h), G: 0, rc2: rc * rc });
+    while (vortices.length > MAX_V) vortices.shift();
+  }
+  // a pair centred on (cx, cy), half a span r apart, that drives the water between them along (dx, dy) at speed Uc
+  function addPair(cx, cy, dx, dy, r, Uc, rc, hue) {
+    const nx = -dy, ny = dx, G = Uc * Math.PI * (r * r + rc * rc) / r;
+    pushVortex(cx + nx * r, cy + ny * r, G, rc, hue);
+    pushVortex(cx - nx * r, cy - ny * r, -G, rc, hue);
+  }
+  function induced(x, y, list, out, skip) {           // adds the velocity the vortices in list induce at (x, y)
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i]; if (v === skip) continue;
+      const dx = x - v.x, dy = y - v.y, k = v.G * 0.15915494 / (dx * dx + dy * dy + v.rc2);
+      out.x -= dy * k; out.y += dx * k;
+    }
+  }
+  const VU = { x: 0, y: 0 };
+  function updateVortices(dt) {
+    for (const v of vortices) { v.G = vortG(v); v.rc2 = vortRc2(v); }
+    for (const v of vortices) {
+      flowAt(v.x, v.y, VU); induced(v.x, v.y, vortices, VU, v);
+      v.ux = VU.x; v.uy = VU.y;
+    }
+    for (const v of vortices) { v.x += v.ux * dt; v.y += v.uy * dt; v.age += dt; }
+    for (let i = vortices.length - 1; i >= 0; i--) if (vortices[i].age >= vortices[i].life) vortices.splice(i, 1);
+  }
+
+  // ---- released particles: queued here, written into the GPU ring buffer on the next render ----
+  const spawn = new Float32Array(E_MAX * 8); let ns = 0;
+  function release(x, y, hue, life) {
+    if (ns >= E_MAX) return;
+    const o = ns++ * 8;
+    spawn[o] = x; spawn[o + 1] = y; spawn[o + 2] = 0; spawn[o + 3] = 0;
+    spawn[o + 4] = 0; spawn[o + 5] = life; spawn[o + 6] = Math.floor(mod360(hue)) + Math.random() * 0.99; spawn[o + 7] = 0;
+  }
+  const gauss = () => { let u = 0; for (let i = 0; i < 3; i++) u += Math.random(); return (u - 1.5) * 2; };   // ~N(0,1)
+
+  // ---------------- tentacles and oral arms: procedural, no physics ----------------
+  // Each is a chain of equal segments hung from the bell. Segment i points where the bell's "trailing
+  // direction" pointed lag(i) seconds ago (lag grows toward the tip), so tentacles stream out behind a
+  // swimming jelly, droop when it drifts and follow its turns with a delay. On top: a travelling sway wave, a
+  // ripple that runs down after each pulse, and the splay: tentacles fan out while the bell is open and are pulled
+  // inward on each pump. The splay follows the margin's contraction with a delay growing toward the tip, so the
+  // inward pull runs down each tentacle as a wave. The jelly keeps a short history of the trailing direction and
+  // of the margin's contraction (HN samples, HDT apart).
+  const HN = 96, HDT = 1 / 30;
+  const wobClock = t => (t % 60) / 60 * TAU;            // the margin waves' clock (shader uWob), seamless over the hourly wrap
+  // One pulse, p in [0, 1): 0 = fully open, PEAK = fully contracted. A quick eased contraction, then a relaxation
+  // (1-x)^3 (1+3x): fastest early on, then easing gently into fully open, with no second burst before the next
+  // contraction (a warped cosine once did that: it read as a short extra expansion). Smooth (C1) at every turn.
+  // The margin runs MARGIN_LEAD ahead of the cap, so the brim starts moving inward before the cap has finished
+  // widening.
+  const PEAK = 0.22, MARGIN_LEAD = 0.07;
+  const NETTLE_SQUEEZE = 0.22;
+  const TIP_DRIFT = 1;                                  // experiment: tentacle ends drift with the water (0 = off)                          // how much a sea nettle's bell narrows when fully contracted
+  const pulseShape = p => {
+    p -= Math.floor(p);
+    if (p < PEAK) return 0.5 - 0.5 * Math.cos(Math.PI * p / PEAK);
+    const x = (p - PEAK) / (1 - PEAK), u = 1 - x;
+    return u * u * u * (1 + 3 * x);
+  };
+  const TX = new Float32Array(64), TY = new Float32Array(64);
+
+  // ---------------- jellyfish ----------------
+  // Seen from the side. (x, y) is the centre of the bell's margin; theta is the heading of the bell's axis
+  // (0 = straight up); tilt tips the bell toward (+) or away from (-) the viewer. Swimming is jet propulsion:
+  // a quick contraction pushes it forward and sheds a pair of vortices at the margin; the slower relaxation lets it
+  // coast. Life cycle (mode): 'up' = swim up; at the top 'sink' = weak, slow pulses while it floats down; near the
+  // bottom it swims up again. The bell stays close to upright (user: sideways headings look wrong).
+  let jellies = [], tiltSign = 1;
+  class Jelly {
+    constructor(moon) {
+      this.moon = moon;
+      this.z = rand(); this.sv = 0.8 + 0.4 * rand(); this.seed = rand(); this.hv = rand() * 2 - 1;
+      // pulse, measured on the reference video (bell width/height every 0.1 s over 15 s): a sea nettle pulses every
+      // ~2.4 s (2.2-2.6)
+      this.period = moon ? 1.2 + 0.6 * rand() : 2.2 + 0.5 * rand();
+      this.side = rand() < 0.5 ? -1 : 1; this.lean = 0;
+      this.ph = rand(); this.con = pulseShape(this.ph); this.cm = pulseShape(this.ph + MARGIN_LEAD); this.amp = 1; this.kick = 1;
+      this.mode = 'up'; this.modeT = 0; this.bumps = 0; this.bumpN = 2; this.atTop = false; this.bottomWait = 2;
+      this.theta = (rand() - 0.5) * 0.6; this.t = rand() * 100;
+      // tipped a little toward or away from the viewer, alternating per jelly so both are equally common
+      // (user: keep them close to upright)
+      this.tilt0 = (tiltSign = -tiltSign) * (moon ? 0.1 + 0.3 * rand() : 0.04 + 0.2 * rand());
+      this.tilt = this.tilt0;
+      this.vx = 0; this.vy = 0; this.tdx = 0; this.tdy = 0; this.pt = 9; this.pt2 = 9; this.rush = false; this.rf = 1; this.rx = 1;
+      this.hist = new Float32Array(HN); this.cHist = new Float32Array(HN); this.hT = 0; this.trail = Math.PI / 2;
+      this.place();
+      this.pose();
+      this.build();
+    }
+    get a() { return unit * (this.moon ? 0.065 : 0.085) * S.jellySize / 100 * this.sv * (1 - 0.35 * this.z); }
+    get hue() { return mod360(S.hue + this.hv * S.hueVar * 0.6 + hueShift + (this.moon ? -8 : 0)); }
+    place() {                                            // best of 20 random spots: farthest from the others
+      const a = this.a; let bd = -1;
+      for (let k = 0; k < 20; k++) {
+        const x = 2 * a + rand() * Math.max(1, W - 4 * a), y = H * (0.25 + 0.6 * rand());
+        let d = Infinity;
+        for (const o of jellies) if (o !== this) d = Math.min(d, Math.hypot(o.x - x, o.y - y));
+        if (d > bd) { bd = d; this.x = x; this.y = y; }
+      }
+    }
+    keepInside() { const a = this.a; this.x = clamp(this.x, a, W - a); this.y = clamp(this.y, a, H); }
+    pose() {
+      const a = this.a, c = this.con, cm = this.cm;      // c: the cap; cm: the margin (leads the cap)
+      let ae, he, k = 2, fl = 0;
+      if (this.moon) { ae = a * (1 - 0.12 * (c + cm) * 0.5); he = a * 0.3 * (1 + 0.45 * c); }
+      else {   // sea nettle: relaxed = low dome, margin flared out a little; contracted = tall helmet, margin tucked in
+        ae = a * (1 - NETTLE_SQUEEZE * c); he = a * (0.56 + 0.3 * c); k = 2 + 0.1 * c; fl = 0.035 - 0.14 * cm;   // contracted: a round ball
+      }
+      const th = this.theta + this.lean, ux = Math.sin(th), uy = -Math.cos(th);
+      this.g = { a, ae, he, k, fl, rm: ae * (1 + fl), ux, uy, nx: -uy, ny: ux, ct: Math.cos(this.tilt), st: Math.sin(this.tilt) };
+      return this.g;
+    }
+    // the wavy margin, as in the shader (rimR: radius change, rimY: height, both as fractions of the radius)
+    rimR(phi, w) {
+      const sd = this.seed, lap = 0.5 - 0.5 * Math.cos(phi * 24 - sd * TAU);
+      return 0.04 * Math.sin(phi * 3 + sd * 17 + w * 3) + 0.025 * Math.sin(phi * 5 - sd * 9 - w * 5)
+           + 0.012 * Math.sin(phi * 11 + sd * 5 + w * 8) + 0.02 * lap;
+    }
+    rimY(phi, w) {
+      const sd = this.seed, lap = 0.5 - 0.5 * Math.cos(phi * 24 - sd * TAU);
+      return 0.045 * Math.sin(phi * 2 + sd * 11 + w * 3) + 0.028 * Math.sin(phi * 4 - sd * 7 - w * 4) - 0.035 * lap;
+    }
+    // bell frame (x across, y up the axis, z toward the viewer at tilt 0) -> screen; also returns depth
+    proj(qx, qy, qz, out) {
+      const g = this.g, X = qx, Y = qy * g.ct - qz * g.st;
+      out.x = this.x + g.nx * X + g.ux * Y; out.y = this.y + g.ny * X + g.uy * Y; out.z = qy * g.st + qz * g.ct;
+      return out;
+    }
+    build() {
+      const a = this.a, L = a * 2.6 * S.tentacleLen / 100;
+      this.builtA = a; this.builtL = S.tentacleLen;
+      this.tents = []; this.arms = [];
+      if (!this.moon) for (let k = 0; k < 24; k++)
+        this.tents.push({ phi: (k + this.seed) / 24 * TAU, len: L * (0.7 + 0.6 * rand()), lag: 1.0 + 0.4 * rand(), ph: rand() * TAU,
+                         tau: 0.7 + 0.4 * rand(), dv: 0.7 + 0.6 * rand(), fw: 2 + 1.2 * rand(), fk: 13 + 7 * rand(), fa: 0.7 + 0.6 * rand() });
+      for (let k = 0; k < 4; k++)
+        this.arms.push({ phi: (k + 0.5) / 4 * TAU + rand() * 0.4, len: this.moon ? a * 0.65 : a * 2.4 * (0.85 + 0.3 * rand()) * S.tentacleLen / 100,
+                         lag: 0.9 + 0.3 * rand(), ph: rand() * TAU, sw: 0, swv: 0 });
+      if (!this.hInit) { this.hist.fill(this.trail); this.cHist.fill(this.cm); this.hInit = true; }
+    }
+    // a history value lag seconds ago (interpolated). History is sampled every HDT; younger than the newest sample,
+    // it blends from the current value (cur), so the roots move smoothly every frame, not in 30 Hz steps.
+    trailAt(lag, H = this.hist, cur = this.trail) {
+      if (lag < this.hT) return cur + (H[0] - cur) * (lag / this.hT);
+      const f = Math.min((lag - this.hT) / HDT, HN - 1.001), i = f | 0, u = f - i;
+      return H[i] + (H[i + 1] - H[i]) * u;
+    }
+    // one tentacle / arm: root (rx, ry), Xr = where across the margin it hangs (-1..1); writes TX/TY
+    // splay < 0: the tentacle version (see tentacle())
+    chain(rx, ry, T, n, Xr, splay, sway) {
+      if (splay < 0) return this.tentacle(rx, ry, T, n, Xr, sway);
+      const seg = T.len / (n - 1), q = this.pt, q2 = this.pt2;
+      // the ripple of this pulse (q) and of the one before (q2): enters at the root, runs down at ~0.85 lengths/s
+      const A = 0.3 * this.amp, r1 = A * Math.exp(-q * 1.3), r2 = A * Math.exp(-q2 * 1.3), f1 = q * 0.85, f2 = q2 * 0.85;
+      let x = rx, y = ry; TX[0] = x; TY[0] = y;
+      for (let i = 1; i < n; i++) {
+        const s = i / (n - 1);
+        const ang = this.trailAt(s * T.lag)
+          - Xr * splay * (1 - s) * (1 - s)
+          + sway * s * Math.sin(simT * 1.1 - s * 7 + T.ph)
+          + s * (r1 * smooth(0, 0.2, f1 - s) * Math.sin(q * 5 - s * 6 + T.ph * 0.3) + r2 * smooth(0, 0.2, f2 - s) * Math.sin(q2 * 5 - s * 6 + T.ph * 0.3))
+          + (T.sw || 0) * Math.pow(s, 1.3);
+        x += Math.cos(ang) * seg; y += Math.sin(ang) * seg; TX[i] = x; TY[i] = y;
+      }
+    }
+    // A sea nettle tentacle (as in the video; user's description): it leaves the rim, curves inward over its top
+    // sixth or so, and hangs straight down for the rest of its length, a little inside the contracted rim's radius. While the margin is
+    // contracting, the upper part is briefly flung outward beyond the rim: the start of a shockwave that then
+    // travels down the tentacle (each its own speed, tau), shrinking as it goes, and has faded by the time the
+    // bell has reopened. On top, every tentacle flutters (short travelling waves, also the ones at the front and
+    // back), strongest near the top and livelier after a pump, plus a small sway. Built as a straight hanging
+    // line (following the trailing direction) plus sideways offsets: bending angles would swing it like a rod.
+    tentacle(rx, ry, T, n, Xr, sway) {
+      const g = this.g, a = g.a, seg = T.len / (n - 1), q = this.pt, q2 = this.pt2, rm = g.rm;
+      // the straight lower part hangs at a radius a little smaller than the rim at full compression (pose(): con =
+      // cm = 1 gives ae = (1 - NETTLE_SQUEEZE) a, flare -0.105)
+      const rHang = 0.85 * a * (1 - NETTLE_SQUEEZE) * (1 + 0.035 - 0.14);
+      // the top's curve from the rim in to rHang: longer while the rim is open (55% of the length), shorter when
+      // contracted (35%). Ease-out: it heads toward the centre right at the rim and settles in gently below.
+      const topLen = 0.35 + 0.2 * (1 - this.cm), soft = u => { u = 1 - clamp(u, 0, 1); return 1 - u * u * u; };
+      const ex = t => Math.exp(-t * 1.2) * smooth(0, 0.25, t);   // after-pump liveliness: ramps in, fades out
+      const live = (0.7 + 0.5 * (ex(q) + ex(q2))) * a * 0.008 * T.fa, t1 = simT * T.fw, t2 = simT * T.fw * 1.7;
+      const Zr = Math.sqrt(Math.max(0, 1 - Xr * Xr));    // how much it hangs at the front / back
+      const kb = this.period * 2 * PEAK / Math.PI;       // margin contraction speed (per s) -> 0..1 (1 = its fastest)
+      // shockwave size: a full pump only a little stronger (~1.3x) than the weak pumps while floating down (amp 0.4)
+      const shockA = 0.72 * (0.34 + 0.18 * this.amp) / Math.max(this.amp, 0.1);
+      let x = rx, y = ry; TX[0] = x; TY[0] = y;
+      for (let i = 1; i < n; i++) {
+        const s = i / (n - 1);
+        const ang = this.trailAt(s * T.lag) + sway * s * Math.sin(simT * 1.6 - s * 9 + T.ph);
+        x += Math.cos(ang) * seg; y += Math.sin(ang) * seg;
+        const lag = s * T.tau;
+        // shockwave: how fast the margin was contracting when this part got the impulse (0..1)
+        const shock = clamp((this.trailAt(lag, this.cHist, this.cm) - this.trailAt(lag + 0.1, this.cHist, this.cm)) / 0.1 * kb / (S.pulseRate / 100 || 1), 0, 1.2);
+        const radial = (rHang - rm) * soft(s / topLen)                    // in to just inside the contracted rim
+          + shockA * rm * shock * smooth(0, 0.1, s) * Math.exp(-s * 3.8);   // flung out beyond the rim, then runs down
+        const F = smooth(0, 0.06, s) * (1 - 0.6 * s) * live;
+        const flut = F * (Math.sin(t1 - s * T.fk + T.ph) * (0.4 + 0.6 * Zr) + 0.5 * Math.sin(t2 - s * T.fk * 1.6 + T.ph * 2));
+        const d = Xr * radial + flut;
+        const w = TIP_DRIFT * T.dv * Math.pow(smooth(0.8, 1, s), 1.5);   // the loose ends (last ~20%) drift with the water
+        TX[i] = x + g.nx * d + this.tdx * w; TY[i] = y + g.ny * d + this.tdy * w;
+      }
+    }
+    goUp() { this.mode = 'up'; this.modeT = 0; this.bumps = 0; this.bumpN = 1 + Math.floor(rand() * 3); this.bottomWait = 1 + 3 * rand(); }
+    startle() {                                       // pulse right away: rush through the rest of the relaxation (no jump)
+      if (this.ph <= PEAK || this.rush) return;
+      this.rush = true; if (this.mode !== 'up') this.goUp();
+    }
+    shed(stop) {
+      const g = this.g, a = g.a, sp = S.swimSpeed / 100, vs = S.vortexStrength / 100;
+      if (vs <= 0) return;
+      const hue = this.hue;
+      if (!stop) {                                     // starting vortex: drives a jet backward out of the bell
+        const cx = this.x - g.ux * a * 0.12, cy = this.y - g.uy * a * 0.12, r = g.rm * 0.92, rc = a * 0.22;
+        addPair(cx, cy, -g.ux, -g.uy, r, 1.5 * a * sp * vs * this.kick * this.amp, rc, hue);
+        for (const A of this.arms) A.swv += (rand() - 0.5) * 1.4 * this.amp;   // each pulse sets the oral arms swinging
+        // particles: in the shear layer at each margin (they roll up into the cores) and in the jet between
+        const K = Math.round(S.vortexParticles / 100 * 260 * a / (unit * 0.06) * this.amp), life = S.vortexLife;
+        for (const side of [1, -1]) {
+          const vx = cx + g.nx * r * side, vy = cy + g.ny * r * side;
+          for (let i = 0; i < K; i++) {
+            const u = Math.random();
+            let x, y;
+            if (u < 0.45) { x = vx + gauss() * rc * 0.9; y = vy + gauss() * rc * 0.9; }
+            else if (u < 0.8) {                         // sheet trailing from the margin up the bell's side
+              const s = Math.random(), j = gauss() * rc * 0.15;
+              x = vx + g.ux * s * a * 0.5 + g.nx * side * (s * a * 0.1 + j); y = vy + g.uy * s * a * 0.5 + g.ny * side * (s * a * 0.1 + j);
+            } else {                                    // in the jet, between the two cores
+              const s = Math.random() * side, j = gauss() * rc * 0.3;
+              x = cx + g.nx * r * s - g.ux * j; y = cy + g.ny * r * s - g.uy * j;
+            }
+            release(x, y, hue + gauss() * 8, life * (0.7 + 0.5 * Math.random()));
+          }
+        }
+      } else {                                         // stopping vortex: weaker, under the bell, turning the other way
+        const cx = this.x - g.ux * a * 0.35, cy = this.y - g.uy * a * 0.35, r = g.rm * 0.55;
+        addPair(cx, cy, g.ux, g.uy, r, 0.35 * a * sp * vs * this.amp, a * 0.18, hue);
+      }
+    }
+    update(dt) {
+      const sp = S.swimSpeed / 100, a = this.a;
+      if (a !== this.builtA || this.builtL !== S.tentacleLen) this.build();
+      this.t += dt;
+      // ---- life cycle (user's design): swim up until the bell hits the top, bump it 1-3 times (each pump that
+      // pushes it into the edge), then sink. While sinking, the chance to start swimming up again grows with depth
+      // (hazard per screen height 3 ln2 · f², f = depth / H), so about half of those leaving the top reach the
+      // bottom. There the margin goes nearly to the bottom edge; it drifts 1-4 s, then swims all the way up. ----
+      const x = this.x, y = this.y, m = a * 3;
+      this.modeT += dt;
+      if (this.mode === 'up' && (this.bumps >= this.bumpN || (this.topT > 8 && this.bumps > 0))) {
+        this.mode = 'sink'; this.modeT = 0; this.bottomT = 0; this.deep = y;
+      } else if (this.mode === 'sink') {
+        const f = y / H, dy = Math.max(0, y - this.deep) / H;   // only new depth counts (it bobs with each pulse)
+        this.deep = Math.max(this.deep, y);
+        if (rand() < 3 * Math.LN2 * f * f * dy) this.goUp();
+        else if (y > H - a * 0.3 && (this.bottomT += dt) > this.bottomWait) this.goUp();
+      }
+      const sink = this.mode === 'sink';
+      this.amp += ((sink ? 0.4 : 1) - this.amp) * Math.min(1, dt * 0.8);   // floating down: weak, slow pulses
+      // ---- pulse cycle: the margin runs ahead of the cap (see pulseShape) ----
+      const p0 = this.ph;
+      this.rf += ((sink ? 0.65 : 1) - this.rf) * Math.min(1, dt * 0.8);
+      this.rx += ((this.rush ? 2.5 : 1) - this.rx) * Math.min(1, dt * 5);   // touched: fast-forward, eased in and out
+      this.ph += S.pulseRate / 100 / this.period * this.rf * this.rx * dt;
+      if (this.ph >= 1) {
+        this.ph -= 1; this.kick = this.rush ? 1.7 : 1; this.pt2 = this.pt; this.pt = 0;
+        this.rush = false;
+      }
+      const p = this.ph, cc = pulseShape(p), base = 0.15 * (1 - this.amp);
+      const con = base + this.amp * cc, cm = base + this.amp * pulseShape(p + MARGIN_LEAD);
+      const dcon = dt > 0 ? (con + cm - this.con - this.cm) * 0.5 / dt : 0;
+      this.con = con; this.cm = cm;
+      const g = this.pose();
+      const PS = PEAK - MARGIN_LEAD * 0.5;              // the margin has closed: the jet leaves
+      if (p0 < PS && p >= PS) this.shed(false);
+      if (p0 < PS + 0.22 && p >= PS + 0.22) this.shed(true);
+      // ---- steering: a slow wander around the mode's heading, away from the walls and from other jellies ----
+      const s = this.seed * 50, t = this.t;
+      const wa = (Math.sin(t * 0.13 + s) * 0.6 + Math.sin(t * 0.071 + s * 1.7) * 0.4) * (this.moon ? 0.25 : 0.15);
+      const head = sink ? wa * 0.5 : wa;
+      let dx = Math.sin(head), dy = -Math.cos(head);
+      if (x < m) dx += (m - x) / m * 1.5;
+      if (x > W - m) dx -= (x - (W - m)) / m * 1.5;
+      for (const o of jellies) {
+        if (o === this) continue;
+        const ex = x - o.x, ey = y - o.y, d = Math.hypot(ex, ey) || 1, R = (a + o.a) * 1.6;
+        if (d < R) { const f = (1 - d / R) * 1.5; dx += ex / d * f; dy += ey / d * f; }
+      }
+      const lim = this.moon ? 0.35 : 0.22, tgt = clamp(Math.atan2(dx, -dy), -lim, lim);
+      this.theta += wrapAngle(tgt - this.theta) * Math.min(1, (0.12 + 0.9 * Math.max(0, dcon)) * dt);
+      this.tilt = this.tilt0 + 0.08 * Math.sin(t * 0.09 + s * 3);
+      // lean (video): while relaxing the bell rolls steadily to one side (~15 deg), then rights itself as it contracts
+      this.lean = this.side * (this.moon ? 0.04 : 0.07) * Math.pow(1 - cc, 1.5) * (0.4 + 0.6 * this.amp);
+      if (p0 < PEAK && p >= PEAK && rand() < 0.15) this.side = -this.side;   // now and then it leans the other way (at the peak, where lean = 0)
+      // ---- motion ----
+      // video: the nettle surges during the contraction and ~0.3 s after, then all but stops; net ~0.2 bell widths
+      // per pulse (relative to the drifting particles). Moon jellies coast longer.
+      const thrust = Math.max(0, dcon) * (this.moon ? 1.25 : 1.6) * a * sp * this.kick;
+      this.vx += g.ux * thrust * dt; this.vy += g.uy * thrust * dt;
+      const drag = this.moon ? 1.2 : 2.8;
+      this.vy += (0.02 + 0.38 * clamp((1 - this.amp) / 0.6, 0, 1)) * a * sp * drag * dt;   // slightly heavier than water; floats down at ~0.3 a/s
+      const dr = Math.exp(-drag * dt); this.vx *= dr; this.vy *= dr;
+      flowAt(x, y, F);
+      this.x += (this.vx + F.x) * dt; this.y += (this.vy + F.y) * dt;
+      // EXPERIMENT (TIP_DRIFT): where the loose tentacle ends drift: with the current, and against the jelly's own
+      // motion. Eased slowly (lazy ends); at most 0.6 a.
+      let ddx = F.x * 2.5 - this.vx * 0.8, ddy = (F.y * 2.5 - this.vy * 0.8) * 0.5;
+      const dl = Math.hypot(ddx, ddy), dm = 0.6 * a; if (dl > dm) { ddx *= dm / dl; ddy *= dm / dl; }
+      const de = Math.min(1, dt * 0.7); this.tdx += (ddx - this.tdx) * de; this.tdy += (ddy - this.tdy) * de;
+      if (this.x < a) { this.x = a; this.vx = Math.max(0, this.vx); }
+      if (this.x > W - a) { this.x = W - a; this.vx = Math.min(0, this.vx); }
+      // the top edge: the bell's top stops there; a push into it is a bump (it bounces back a little)
+      const topH = g.he * Math.abs(g.ct) + 1, touch = this.y < topH;
+      if (touch) {          // a bump: pushed into the edge with some speed (at most one per 0.8 s)
+        if (this.mode === 'up' && this.vy < -0.1 * a && this.t - (this.bumpT || -9) > 0.8) { this.bumps++; this.bumpT = this.t; }
+        this.y = topH; this.vy = Math.max(0.25 * Math.abs(this.vy), this.vy);
+      }
+      this.atTop = touch || (this.atTop && this.y < topH + a * 0.3);
+      this.topT = this.atTop && this.mode === 'up' ? (this.topT || 0) + dt : 0;   // time spent at the top
+      if (this.y > H - a * 0.2) { this.y = H - a * 0.2; this.vy = Math.min(0, this.vy); }
+      this.pose();
+      // ---- the cursor: touching the bell makes it pulse at once ----
+      if (mouse.active > 0.5) {
+        const bx = this.x + g.ux * g.he * 0.45 * g.ct, by = this.y + g.uy * g.he * 0.45 * g.ct;
+        if (Math.hypot(mouse.x - bx, mouse.y - by) < a * 1.1) this.startle();
+      }
+      // ---- trailing direction for the tentacles: mostly down, behind the motion, away from the bell ----
+      this.pt += dt; this.pt2 += dt;
+      const tx = -this.vx / (a * 0.5) - g.ux * 0.5, ty = 1 - this.vy / (a * 0.5) - g.uy * 0.5;
+      this.trail += wrapAngle(Math.atan2(ty, tx) - this.trail) * Math.min(1, dt * 3);   // kept unwrapped
+      // oral arms: one damped spring each for their swing (the middle road between rigid and simulated)
+      for (const A of this.arms) { A.swv += (-5 * A.sw - 0.9 * A.swv) * dt; A.sw += A.swv * dt; }
+      for (this.hT += dt; this.hT >= HDT; this.hT -= HDT) { this.hist.copyWithin(1, 0, HN - 1); this.hist[0] = this.trail; this.cHist.copyWithin(1, 0, HN - 1); this.cHist[0] = this.cm; }
+    }
+    // ---- drawing (geometry only; colour and shading happen in the shaders) ----
+    draw(LG, BG) {
+      const g = this.g, a = g.a, hue = this.hue, br = S.jellyBright / 100 * (1 - 0.45 * this.z);
+      const P = { x: 0, y: 0, z: 0 };
+      // tentacles: a thick pink bulb at the root, then a thin lavender line fading toward the tip. Splayed out
+      // sideways while the bell is relaxed (its margin flares), hanging straight when contracted.
+      const tw = Math.max(0.35, a * 0.006), tb = Math.max(0.7, a * 0.015);
+      const wob = wobClock(partTime);
+      for (const T of this.tents) {
+        const back = Math.sin(T.phi) * g.ct < 0 ? 0.6 : 1, c = Math.cos(T.phi);
+        const rr = this.moon ? g.rm : g.ae * (1 + g.fl + this.rimR(T.phi, wob)), ry = this.moon ? 0 : g.ae * this.rimY(T.phi, wob);
+        this.proj(rr * c, ry, rr * Math.sin(T.phi), P);
+        this.chain(P.x, P.y, T, 24, c, -1, 0.03);
+        const m = subdivide(TX, TY, 24);
+        ribbon(LG, m, (s) => {
+          const pink = smooth(0.07, 0.02, s);
+          RB.wL = RB.wR = tw * (1 - 0.55 * s) + (tb - tw) * pink;
+          RB.al = (0.5 + 0.4 * pink) * Math.pow(1 - s, 0.7) * br * back;
+          RB.h = hue + 55 + 55 * pink; RB.s = 0.45 + 0.15 * pink; RB.l = 0.72 + 0.06 * pink; RB.along = 0; RB.kind = 0; RB.pad = 1;
+        });
+      }
+      // oral arms: broad translucent curtains, narrow at the mouth, widest a third down, tapering to a point.
+      // They twist slowly (width |cos|); the crinkled edges and creases are drawn per pixel (kind 1).
+      for (const st of this.arms) {
+        const c = Math.cos(st.phi), n = this.moon ? 8 : 16;
+        this.proj(g.ae * 0.12 * c, g.he * 0.05, g.ae * 0.12 * Math.sin(st.phi), P);
+        this.chain(P.x, P.y, st, n, c, this.moon ? 0.5 : 0.2, this.moon ? 0.2 : 0.14);
+        const m = subdivide(TX, TY, n), len = st.len, w0 = this.moon ? a * 0.07 : a * 0.31;
+        ribbon(LG, m, (s) => {
+          const twist = 0.55 + 0.45 * Math.abs(Math.cos(s * Math.PI * (this.moon ? 1.5 : 2.2) + simT * 0.5 + st.ph));
+          const w = (w0 * smooth(0, 0.3, s) * Math.pow(1 - s, 0.8) + a * 0.03 * (1 - s)) * twist;
+          RB.wL = RB.wR = w; RB.pad = 1.22;
+          RB.al = (this.moon ? 0.5 : 0.75) * Math.pow(1 - s, 0.5) * br * smooth(0, 0.08, s + 0.02) * (1.3 - 0.3 * twist);
+          RB.h = this.moon ? hue + 10 : hue + 5; RB.s = this.moon ? 0.25 : 0.65; RB.l = this.moon ? 0.85 : 0.62;
+          RB.along = s * len / (a * 0.035); RB.kind = 1;
+        });
+      }
+      // moon jelly: the fine fringe of short tentacles all round the margin
+      if (this.moon) {
+        const n = 96, hl = a * 0.14, hw = Math.max(0.35, a * 0.004);
+        for (let k = 0; k < n; k++) {
+          const phi = k / n * TAU, c = Math.cos(phi), s = Math.sin(phi);
+          const sway = 0.15 * Math.sin(simT * 1.3 + k * 1.7), out = 0.3 + 0.35 * this.con;
+          const len = hl * (0.75 + 0.5 * ((k * 7919) % 13) / 13);
+          let dx = c * out + sway * -s, dy = -0.95, dz = s * out + sway * c;
+          const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
+          for (let i = 0; i < 3; i++) {
+            const f = i / 2 * len;
+            this.proj(g.ae * c + dx * f + c * f * f / len * 0.2, dy * f, g.ae * s + dz * f + s * f * f / len * 0.2, P);
+            SX[i] = P.x; SY[i] = P.y;
+          }
+          const back = s * g.ct < 0 ? 0.6 : 1;
+          ribbon(LG, 3, (u) => { RB.wL = RB.wR = hw; RB.al = 0.45 * (1 - 0.7 * u) * br * back; RB.h = hue + 80; RB.s = 0.3; RB.l = 0.82; RB.along = 0; RB.kind = 0; RB.pad = 1; });
+        }
+      }
+      // the bell: one quad; the shader ray-traces it
+      const rmx = g.ae * (1 + Math.max(g.fl, 0)), ast = Math.abs(g.st), yc = 0.5 * (g.he * g.ct - rmx * ast), rx = 1.6 * rmx, ry = 0.5 * (g.he * g.ct + rmx * ast) + 0.6 * rmx;
+      BG.ensure(4, 6);
+      const b = BG.n;
+      for (const [X, Y] of [[-rx, yc - ry], [rx, yc - ry], [-rx, yc + ry], [rx, yc + ry]]) {
+        const o = BG.n++ * BSTRIDE, v = BG.v;
+        v[o] = this.x + g.nx * X + g.ux * Y; v[o + 1] = this.y + g.ny * X + g.uy * Y; v[o + 2] = X; v[o + 3] = Y;
+        v[o + 4] = g.ae; v[o + 5] = g.he; v[o + 6] = this.tilt; v[o + 7] = this.moon ? 1 : 0;
+        v[o + 8] = hue; v[o + 9] = this.con; v[o + 10] = br; v[o + 11] = this.seed;
+        v[o + 12] = g.k; v[o + 13] = g.fl; v[o + 14] = a * 0.17; v[o + 15] = a * 0.045;   // jelly thickness: top, margin
+      }
+      const I = BG.i; I[BG.ni++] = b; I[BG.ni++] = b + 1; I[BG.ni++] = b + 2; I[BG.ni++] = b + 1; I[BG.ni++] = b + 3; I[BG.ni++] = b + 2;
+    }
+  }
+
+  // ---- line helpers: Catmull-Rom subdivision (x2) into SX/SY, then a ribbon of quads with per-point style ----
+  const SX = new Float32Array(1024), SY = new Float32Array(1024);
+  const RB = { wL: 1, wR: 1, al: 1, h: 0, s: 0, l: 0, along: 0, kind: 0, pad: 1 };   // pad: room for per-pixel edge detail
+  const CR = [0.25, 0.5, 0.75].map(t => [(-t + 2 * t * t - t * t * t) / 2, (2 - 5 * t * t + 3 * t * t * t) / 2,
+                                         (t + 4 * t * t - 3 * t * t * t) / 2, (-t * t + t * t * t) / 2]);
+  function subdivide(X, Y, n) {                        // Catmull-Rom through the points, 4 samples per segment
+    let m = 0;
+    for (let i = 0; i < n - 1; i++) {
+      const i0 = Math.max(0, i - 1), i3 = Math.min(n - 1, i + 2);
+      SX[m] = X[i]; SY[m++] = Y[i];
+      for (const w of CR) {
+        SX[m] = w[0] * X[i0] + w[1] * X[i] + w[2] * X[i + 1] + w[3] * X[i3];
+        SY[m++] = w[0] * Y[i0] + w[1] * Y[i] + w[2] * Y[i + 1] + w[3] * Y[i3];
+      }
+    }
+    SX[m] = X[n - 1]; SY[m++] = Y[n - 1];
+    return m;
+  }
+  function lvert(G, x, y, d, hw) {
+    const o = G.n++ * LSTRIDE, v = G.v;
+    v[o] = x; v[o + 1] = y; v[o + 2] = d; v[o + 3] = hw; v[o + 4] = RB.al; v[o + 5] = mod360(RB.h);
+    v[o + 6] = RB.s; v[o + 7] = RB.l; v[o + 8] = RB.along; v[o + 9] = RB.kind;
+  }
+  function ribbon(G, m, style) {
+    G.ensure(m * 2, (m - 1) * 6);
+    const base = G.n;
+    for (let i = 0; i < m; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1);
+      let tx = SX[b] - SX[a], ty = SY[b] - SY[a]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+      style(i / (m - 1));
+      const pL = Math.max(RB.wL, 0.6) * RB.pad + 1, pR = Math.max(RB.wR, 0.6) * RB.pad + 1;
+      lvert(G, SX[i] - ty * pL, SY[i] + tx * pL, pL, RB.wL);
+      lvert(G, SX[i] + ty * pR, SY[i] - tx * pR, -pR, RB.wR);
+    }
+    const I = G.i;
+    for (let i = 0; i < m - 1; i++) {
+      const v = base + i * 2;
+      I[G.ni++] = v; I[G.ni++] = v + 1; I[G.ni++] = v + 2; I[G.ni++] = v + 1; I[G.ni++] = v + 3; I[G.ni++] = v + 2;
+    }
+  }
+
+  function syncJellies() {
+    const n = clamp(S.jellyCount | 0, 1, MAX_J), nm = Math.round(n * S.moonShare / 100);
+    while (jellies.length > n) jellies.pop();
+    while (jellies.length < n) jellies.push(new Jelly(jellies.filter(j => j.moon).length < nm));
+    let m = jellies.filter(j => j.moon).length;
+    for (let i = jellies.length - 1; i >= 0 && m !== nm; i--) {
+      const j = jellies[i];
+      if (m > nm && j.moon) { jellies[i] = new Jelly(false); m--; }
+      else if (m < nm && !j.moon) { jellies[i] = new Jelly(true); m++; }
+    }
+  }
+
+  // ---------------- mouse: a moving cursor stirs the water; touching a bell makes it pulse ----------------
+  const mouse = { x: 0, y: 0, px: 0, py: 0, last: -1e9, active: 0, ex: 0, ey: 0, et: 0 };
+  window.addEventListener('mousemove', e => {
+    const dpr = window.devicePixelRatio || 1;
+    mouse.x = e.clientX * dpr; mouse.y = e.clientY * dpr; mouse.last = performance.now();
+  });
+  document.addEventListener('mouseleave', () => { mouse.last = -1e9; });
+  window.addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.target.closest('#panel, #gear')) return;
+    const dpr = window.devicePixelRatio || 1, x = e.clientX * dpr, y = e.clientY * dpr;
+    for (const j of jellies) if (Math.hypot(j.x - x, j.y - y) < unit * 0.25) j.startle();
+  });
+  function stirWater(dt) {
+    const dx = mouse.x - mouse.ex, dy = mouse.y - mouse.ey, d = Math.hypot(dx, dy);
+    mouse.et += dt;
+    if (!S.stir || mouse.active < 1) { mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0; return; }
+    if (d < unit * 0.03) return;
+    const speed = d / Math.max(mouse.et, 1 / 120);
+    if (speed > unit * 0.15) {                         // a finger drawn through the water leaves a small vortex pair
+      const r = unit * 0.012, Uc = Math.min(speed * 0.35, unit * 0.25);
+      addPair(mouse.x, mouse.y, dx / d, dy / d, r, Uc, r * 0.6, mod360(S.hue + hueShift - 60));
+      const K = Math.round(S.vortexParticles / 100 * 40);
+      for (let i = 0; i < K; i++) release(mouse.x + gauss() * r, mouse.y + gauss() * r, S.hue + hueShift - 60, S.vortexLife * 0.6);
+    }
+    mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0;
+  }
+
+  function step(dt) {
+    dt = Math.max(0, dt);   // the first animation frame can be timestamped before start(): never step back
+    simT += dt; partDt += dt; partTime = (partTime + dt) % 3600;   // GPU clock wraps hourly (float32 precision)
+    hueShift = (hueShift + dt * S.hueDrift * 0.03) % 360;
+    mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
+    stirWater(dt);
+    for (const j of jellies) j.update(dt);
+    updateVortices(dt);
+  }
+
+  // ---------------- per-frame data for the GPU ----------------
+  const LG = new Geo(LSTRIDE), BG = new Geo(BSTRIDE), drawOrder = [];
+  const vortData = new Float32Array(MAX_V * 2 * 4), Jd = new Float32Array(MAX_J * 4), JVd = new Float32Array(MAX_J * 4);
+  function render() {
+    if (!GL || !GL.ok) return;
+    LG.reset(); BG.reset();
+    let nj = 0;
+    drawOrder.length = 0; for (const j of jellies) drawOrder.push(j);
+    drawOrder.sort((p, q) => q.z - p.z);                 // far to near: the bells partly cover what is behind
+    for (const j of drawOrder) {
+      j.draw(LG, BG);
+      const g = j.g, o = nj++ * 4;
+      Jd[o] = j.x + g.ux * g.he * 0.5 * g.ct; Jd[o + 1] = j.y + g.uy * g.he * 0.5 * g.ct; Jd[o + 2] = g.ae * 0.95; Jd[o + 3] = j.hue;
+      JVd[o] = j.vx; JVd[o + 1] = j.vy; JVd[o + 2] = 0; JVd[o + 3] = 0.35 * S.jellyBright / 100 * (1 - 0.45 * j.z);
+    }
+    const nv = vortices.length;
+    for (let i = 0; i < nv; i++) {
+      const v = vortices[i], o = i * 4, o2 = (MAX_V + i) * 4;
+      vortData[o] = v.x; vortData[o + 1] = v.y; vortData[o + 2] = v.G; vortData[o + 3] = v.rc2;
+      vortData[o2] = v.hc; vortData[o2 + 1] = v.hs; vortData[o2 + 2] = Math.abs(v.G) / Math.max(1e-6, Math.abs(v.G0)); vortData[o2 + 3] = 0;
+    }
+    const dt = Math.min(partDt, 0.1); partDt = 0;
+    GL.draw({
+      lines: LG, bells: BG, vort: vortData, nv, J: Jd, JV: JVd, nj, dt, time: partTime, unit,
+      na: S.particles ? Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6) : 0,
+      size: Math.max(0.9, unit * 0.0006), spawn, ns
+    });
+    ns = 0;
+  }
+
+  function applySetting(key) {
+    if (key === 'jellyCount' || key === 'moonShare') syncJellies();
+    else if (key === 'showPanel') updateGear();
+  }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Night Aquarium <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } });
+      syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        S[d.key] = d.type === 'bool' ? !!p[d.we].value : p[d.we].value;
+        applySetting(d.key);
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, ${vortices.length} vortices`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  resize();
+  if (params.get('jellies')) S.jellyCount = parseInt(params.get('jellies'), 10);
+  syncJellies();
+  ready = true;
+  buildPanel(); updateGear();
+  // warmup: simulate S seconds first. Particles only move when rendered, so render every few steps.
+  const warm = parseFloat(params.get('warmup') || '0');
+  for (let t = 0, i = 0; t < warm; t += 1 / 60, i++) { step(1 / 60); if (i % 4 === 3) { partDt = Math.min(partDt, 1 / 15); render(); } }
+  render();
+  window.__aq = { step, render, S, applySetting, jellies: () => jellies, vortices, mouse, gl: GL, chainPts: () => [TX, TY] };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>

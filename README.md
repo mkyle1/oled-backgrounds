@@ -6,6 +6,7 @@ Each wallpaper lives in its own folder (for example `rainbow-kois/`) as a Wallpa
 | Folder | Wallpaper |
 |---|---|
 | [rainbow-kois](rainbow-kois/) | **Chroma Koi**: colour-shifting koi seen from above, gliding through black water with glowing wakes and drifting particles. Click to drop food. |
+| [aquarium](aquarium/) | **Night Aquarium**: a side view into a dark aquarium. Translucent jellyfish pulse through the water, and every pulse sheds glowing vortex rings of particles. Move the cursor to stir the water. |
 
 ## Import a wallpaper into Wallpaper Engine
 
@@ -49,7 +50,7 @@ node build-wallpaper.js [folder ...] [--install] [--we-dir <path>] [--out <path>
 | `--no-preview` | Don't render a preview image. |
 | `--refresh-preview` | Render a new preview image even if the folder has one. |
 
-The script leaves out development files (`*.md`, `genproj.js`, dotfiles). If a folder has a `genproj.js`, the script runs it first to regenerate `project.json` from the page's settings.
+The script leaves out development files (`*.md`, `genproj.js`, dotfiles, `references/`). If a folder has a `genproj.js`, the script runs it first to regenerate `project.json` from the page's settings.
 
 ## Adding a new wallpaper
 Make a new folder with:

@@ -15,7 +15,7 @@
 //   1. runs genproj.js if the folder has one (it regenerates project.json from the page's settings),
 //   2. checks project.json (type "web", the page it names exists),
 //   3. copies the wallpaper's files to dist/<folder>/, leaving out development files
-//      (*.md, genproj.js, dotfiles, node_modules),
+//      (*.md, genproj.js, dotfiles, node_modules, references/),
 //   4. renders the preview image named in project.json if the folder has none: the page is opened in
 //      headless Chrome or Edge, given its Wallpaper Engine properties (as Wallpaper Engine would) and
 //      captured after a few seconds,
@@ -31,7 +31,7 @@ const { spawn, execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 
 const ROOT = __dirname;
-const SKIP = name => name.startsWith('.') || /\.md$/i.test(name) || name === 'genproj.js' || name === 'node_modules';
+const SKIP = name => name.startsWith('.') || /\.md$/i.test(name) || name === 'genproj.js' || name === 'node_modules' || name === 'references';
 const PREVIEW = { width: 1280, height: 720, settle: 6000 };   // px, ms of animation before the capture
 
 // ---------------- arguments ----------------
