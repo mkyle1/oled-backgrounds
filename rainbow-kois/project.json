@@ -230,8 +230,14 @@
 				"precision": 0,
 				"value": 150
 			},
-			"particlemix": {
+			"stir": {
 				"order": 21,
+				"text": "Cursor stirs the water",
+				"type": "bool",
+				"value": true
+			},
+			"particlemix": {
+				"order": 22,
 				"text": "Paths fill back in (%)",
 				"type": "slider",
 				"min": 0,
@@ -242,7 +248,7 @@
 				"value": 12.5
 			},
 			"brightness": {
-				"order": 22,
+				"order": 23,
 				"text": "Overall brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -253,7 +259,7 @@
 				"value": 90
 			},
 			"fpscap": {
-				"order": 23,
+				"order": 24,
 				"text": "Frame rate limit (fps)",
 				"type": "slider",
 				"min": 15,
@@ -264,13 +270,13 @@
 				"value": 60
 			},
 			"ownfps": {
-				"order": 24,
+				"order": 25,
 				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
 				"type": "bool",
 				"value": false
 			},
 			"showpanel": {
-				"order": 25,
+				"order": 26,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false

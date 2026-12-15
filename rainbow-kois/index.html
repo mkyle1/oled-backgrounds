@@ -67,6 +67,7 @@
     { key: 'particles',  we: 'particles',  label: 'Floating particles',   type: 'bool', def: true },
     { key: 'particleDensity', we: 'particledensity', label: 'Particle density', min: 5, max: 100, step: 1, def: 30, unit: '%' },
     { key: 'particleBright', we: 'particlebright', label: 'Particle brightness', min: 20, max: 300, step: 1, def: 150, unit: '%' },
+    { key: 'stir',       we: 'stir',       label: 'Cursor stirs the water', type: 'bool', def: true },
     { key: 'particleMix', we: 'particlemix', label: 'Paths fill back in', min: 0, max: 100, step: 0.5, def: 12.5, unit: '%' },
     { g: 'Display' },
     { key: 'brightness', we: 'brightness', label: 'Overall brightness',   min: 20, max: 100, step: 1, def: 90, unit: '%' },
@@ -98,6 +99,8 @@
   const NL = WAKE_LAYERS.length;
   const VSTRIDE = 5;   // floats per WebGL wake vertex
   // particle shader, per koi: KOI_PTS points along the body, then the wake's bounds and WAKE_PTS samples of it
+  const MAX_V = 64;        // cursor vortices at once (one texel column each in the vortex texture)
+  const E_MAX = 8192;      // particles the cursor releases into the water (a ring buffer on the GPU)
   const MAX_RIPPLES = 8;   // drop waves at once (the particle shader takes them as a uniform array)
   const KOI_PTS = 7, WAKE_PTS = 12, KOI_TEX_W = 2 + KOI_PTS + 1 + WAKE_PTS;
   // The body's highlight layers fade out over the narrow peduncle, so the body ends in its plain base colour,
@@ -293,11 +296,29 @@
     // individual wander; koi near it push it out of their way (and drag it along a bit); water drag lets it
     // settle again. Being pushed makes it light up briefly in the colour of the koi that passed.
     // Koi come in as a small float texture (KOI_TEX_W texels per koi, one row each, see particleKoi).
+    // cursor vortices (ported from the Night Aquarium): smoothed point vortices (Scully core),
+    // u = G / 2pi * perp(d) / (|d|^2 + rc^2); lit = how deep inside vortex cores a point is, hv = their hue.
+    // Texture uVort: column i = vortex i; row 0 = (x, y, G, rc^2), row 1 = (hue cos, hue sin, intensity).
+    const VORT = `
+      uniform sampler2D uVort; uniform int uNV;
+      vec2 vortices(vec2 p, out float lit, out vec2 hv) {
+        vec2 u = vec2(0.0); lit = 0.0; hv = vec2(0.0);
+        for (int i = 0; i < uNV; i++) {
+          vec4 v = texelFetch(uVort, ivec2(i, 0), 0);
+          vec2 d = p - v.xy; float q = dot(d, d) + v.w;
+          u += v.z * 0.15915494 / q * vec2(-d.y, d.x);
+          vec4 e = texelFetch(uVort, ivec2(i, 1), 0);
+          float k = v.w / q; k = k * k * e.z;
+          lit += k; hv += e.xy * k;
+        }
+        return u;
+      }`;
     const PUVS = `#version 300 es
       precision highp float; precision highp sampler2D;
       layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
       uniform sampler2D uKoi; uniform int uNK; uniform float uDt, uTime, uUnit, uMix; uniform vec2 uRes;
       uniform vec4 uRip[${MAX_RIPPLES}]; uniform int uNR;   // drop waves: centre, leading radius, strength
+      ${VORT}
       float hash(float n) { return fract(sin(n) * 43758.5453); }
       float vnoise(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
       out vec4 oA; out vec4 oB;
@@ -361,16 +382,56 @@
             hv = mix(hv, vec2(cos(radians(195.0)), sin(radians(195.0))), min(1.0, band * dt * 4.0));
           }
         }
+        // cursor vortices roll the particles up and light them inside their cores, in the vortex's colour
+        float lit; vec2 hl; vec2 u = vortices(p, lit, hl);
+        float tgt = clamp(lit * 1.4, 0.0, 1.0);
+        glow = max(glow, mix(glow, tgt, min(1.0, dt * 8.0)));
+        if (dot(hl, hl) > 1e-10) hv = mix(hv, normalize(hl), min(1.0, tgt * dt * 6.0));
         v *= exp(-1.6 * dt); glow *= exp(-0.9 * dt);            // water drag; the light fades
         vec2 q = p / uUnit;
         vec2 flow = vec2(sin(q.y * 3.1 + uTime * 0.07), cos(q.x * 2.7 - uTime * 0.05)) * 0.002 * uUnit;
         // each particle also wanders on its own: a slow random walk whose direction turns smoothly. This is
         // what spreads them back into the paths the koi cleared (uMix = speed, set by "Paths fill back in").
         float ang = 12.566 * vnoise(seed * 997.0 + uTime * 0.25);
-        p += (v + flow + vec2(cos(ang), sin(ang)) * uMix) * dt;
+        p += (v + u + flow + vec2(cos(ang), sin(ang)) * uMix) * dt;
         vec2 span = uRes + 16.0;                                // wrap around, just off screen
         p = mod(p + 8.0, span) - 8.0;
         oA = vec4(p, v); oB = vec4(glow, hv / max(length(hv), 1e-4), seed);
+      }`;
+    // particles the cursor releases: A = (x, y, vx, vy), B = (age, life, floor(hue) + seed, lit); dead when
+    // age >= life. Carried by the vortices and the same slow flow; they light up inside vortex cores.
+    const EUVS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform float uDt, uTime, uUnit;
+      ${VORT}
+      out vec4 oA; out vec4 oB;
+      void main() {
+        if (aB.x >= aB.y) { oA = aA; oB = aB; return; }
+        vec2 p = aA.xy, v = aA.zw; float dt = uDt;
+        float lit; vec2 hl; vec2 u = vortices(p, lit, hl);
+        v *= exp(-1.6 * dt);
+        vec2 q = p / uUnit;
+        vec2 flow = vec2(sin(q.y * 3.1 + uTime * 0.07), cos(q.x * 2.7 - uTime * 0.05)) * 0.002 * uUnit;
+        p += (u + v + flow) * dt;
+        float l = mix(aB.w, clamp(lit * 1.5, 0.0, 1.0), min(1.0, dt * 6.0));
+        oA = vec4(p, v); oB = vec4(aB.x + dt, aB.y, aB.z, l);
+      }`;
+    const ERVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform vec2 uRes; uniform float uSize, uTime, uBright, uPB; out vec3 vC; out float vR, vS;
+      ${LIB}
+      void main() {
+        float age = aB.x, life = aB.y;
+        if (age >= life) { vC = vec3(0.0); vR = 0.0; vS = 1.0; gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
+        float hue = floor(aB.z), sd = fract(aB.z), lit = clamp(aB.w, 0.0, 1.0);
+        float a = smoothstep(0.0, 0.35, age) * pow(1.0 - age / life, 1.3);       // fade in, then out
+        float tw = 0.8 + 0.2 * sin(uTime * (2.0 + 2.0 * sd) + sd * 50.0);
+        vC = hsl(hue, 0.55 + 0.3 * lit, 0.3 + 0.35 * lit) * a * tw * uBright * uPB;
+        vR = uSize * (1.1 + 0.5 * lit); vS = 2.0 * vR + 3.0;
+        gl_PointSize = vS;
+        gl_Position = vec4(aA.x / uRes.x * 2.0 - 1.0, 1.0 - aA.y / uRes.y * 2.0, 0.0, 1.0);
       }`;
     const PUFS = `#version 300 es
       precision mediump float; out vec4 o; void main() { o = vec4(0.0); }`;
@@ -441,7 +502,10 @@
       // particles: update + render programs, two state buffers (read one, write the other), koi texture
       const pu = compile(PUVS, PUFS, ['oA', 'oB']), pr = compile(PRVS, PRFS), U = (p, n) => gl.getUniformLocation(p, n);
       PT.pu = pu; PT.pr = pr;
-      PT.uu = { uKoi: U(pu, 'uKoi'), uNK: U(pu, 'uNK'), uDt: U(pu, 'uDt'), uTime: U(pu, 'uTime'), uUnit: U(pu, 'uUnit'), uMix: U(pu, 'uMix'), uRes: U(pu, 'uRes'), uRip: U(pu, 'uRip'), uNR: U(pu, 'uNR') };
+      PT.eu = compile(EUVS, PUFS, ['oA', 'oB']); PT.er = compile(ERVS, PRFS);
+      PT.euU = { uVort: U(PT.eu, 'uVort'), uNV: U(PT.eu, 'uNV'), uDt: U(PT.eu, 'uDt'), uTime: U(PT.eu, 'uTime'), uUnit: U(PT.eu, 'uUnit') };
+      PT.erU = { uRes: U(PT.er, 'uRes'), uSize: U(PT.er, 'uSize'), uTime: U(PT.er, 'uTime'), uBright: U(PT.er, 'uBright'), uPB: U(PT.er, 'uPB') };
+      PT.uu = { uVort: U(pu, 'uVort'), uNV: U(pu, 'uNV'), uKoi: U(pu, 'uKoi'), uNK: U(pu, 'uNK'), uDt: U(pu, 'uDt'), uTime: U(pu, 'uTime'), uUnit: U(pu, 'uUnit'), uMix: U(pu, 'uMix'), uRes: U(pu, 'uRes'), uRip: U(pu, 'uRip'), uNR: U(pu, 'uNR') };
       PT.ur = { uRes: U(pr, 'uRes'), uSize: U(pr, 'uSize'), uTime: U(pr, 'uTime'), uBright: U(pr, 'uBright'), uPB: U(pr, 'uPB') };
       PT.buf = [gl.createBuffer(), gl.createBuffer()]; PT.vao = [];
       for (const b of PT.buf) {
@@ -456,6 +520,21 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, KOI_TEX_W, MAX_FISH, 0, gl.RGBA, gl.FLOAT, null);
       PT.n = 0; PT.cur = 0;                               // particles are (re)seeded on the next frame
+      // released particles: two state buffers, all dead at first (age 0 >= life 0); vortex texture on unit 1
+      PT.ebuf = [gl.createBuffer(), gl.createBuffer()]; PT.evao = [];
+      for (const b of PT.ebuf) {
+        const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, E_MAX * 32, gl.DYNAMIC_COPY);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+        PT.evao.push(v);
+      }
+      gl.bindVertexArray(null);
+      PT.ecur = 0; PT.ew = 0;
+      PT.vt = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, PT.vt);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_V, 2, 0, gl.RGBA, gl.FLOAT, null);
+      gl.activeTexture(gl.TEXTURE0);
       ok = true;
     }
     const PT = {};
@@ -475,6 +554,9 @@
       if (PT.n !== pp.n || PT.w !== cv.width || PT.h !== cv.height) seedParticles(pp.n, cv.width, cv.height);
       if (!PT.n) return;
       const src = PT.cur, dst = 1 - src;
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, PT.vt);    // cursor vortices
+      if (pp.nv) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_V, 2, gl.RGBA, gl.FLOAT, pp.vort);
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, PT.tex);
       if (pp.nk) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, KOI_TEX_W, pp.nk, gl.RGBA, gl.FLOAT, pp.koi);
       if (pp.dt > 0) {
@@ -482,6 +564,7 @@
         gl.uniform1i(PT.uu.uKoi, 0); gl.uniform1i(PT.uu.uNK, pp.nk); gl.uniform1f(PT.uu.uDt, pp.dt);
         gl.uniform1f(PT.uu.uTime, pp.time); gl.uniform1f(PT.uu.uUnit, pp.unit); gl.uniform1f(PT.uu.uMix, pp.unit * 0.0002 * S.particleMix);
         gl.uniform1i(PT.uu.uNR, pp.nr); if (pp.nr) gl.uniform4fv(PT.uu.uRip, pp.rip); gl.uniform2f(PT.uu.uRes, cv.width, cv.height);
+        gl.uniform1i(PT.uu.uVort, 1); gl.uniform1i(PT.uu.uNV, pp.nv);
         gl.enable(gl.RASTERIZER_DISCARD);
         gl.bindVertexArray(PT.vao[src]);
         gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, PT.tf);
@@ -496,6 +579,41 @@
       gl.uniform2f(PT.ur.uRes, cv.width, cv.height); gl.uniform1f(PT.ur.uSize, pp.size);
       gl.uniform1f(PT.ur.uTime, pp.time); gl.uniform1f(PT.ur.uBright, S.brightness / 100); gl.uniform1f(PT.ur.uPB, S.particleBright / 100);
       gl.bindVertexArray(PT.vao[PT.cur]); gl.drawArrays(gl.POINTS, 0, PT.n);
+      gl.bindVertexArray(null);
+      drawReleased(pp);
+    }
+    // the particles the cursor released: new ones go straight into the current state buffer (ring), then one
+    // simulation step and a draw. Skipped entirely once the last ones have died (pp.eLive is false).
+    function drawReleased(pp) {
+      if (pp.ns) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, PT.ebuf[PT.ecur]);
+        let off = 0;
+        while (off < pp.ns) {
+          const k = Math.min(pp.ns - off, E_MAX - PT.ew);
+          gl.bufferSubData(gl.ARRAY_BUFFER, PT.ew * 32, pp.spawn, off * 8, k * 8);
+          PT.ew = (PT.ew + k) % E_MAX; off += k;
+        }
+      }
+      if (!pp.eLive) return;
+      if (pp.dt > 0) {
+        const src = PT.ecur, dst = 1 - src;
+        gl.useProgram(PT.eu);
+        gl.uniform1i(PT.euU.uVort, 1); gl.uniform1i(PT.euU.uNV, pp.nv); gl.uniform1f(PT.euU.uDt, pp.dt);
+        gl.uniform1f(PT.euU.uTime, pp.time); gl.uniform1f(PT.euU.uUnit, pp.unit);
+        gl.enable(gl.RASTERIZER_DISCARD);
+        gl.bindVertexArray(PT.evao[src]);
+        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, PT.tf);
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, PT.ebuf[dst]);
+        gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, E_MAX); gl.endTransformFeedback();
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+        gl.disable(gl.RASTERIZER_DISCARD);
+        PT.ecur = dst;
+      }
+      gl.useProgram(PT.er);
+      gl.uniform2f(PT.erU.uRes, cv.width, cv.height); gl.uniform1f(PT.erU.uSize, pp.size); gl.uniform1f(PT.erU.uTime, pp.time);
+      gl.uniform1f(PT.erU.uBright, S.brightness / 100); gl.uniform1f(PT.erU.uPB, S.particleBright / 100);
+      gl.bindVertexArray(PT.evao[PT.ecur]); gl.drawArrays(gl.POINTS, 0, E_MAX);
       gl.bindVertexArray(null);
     }
     // a 24/7 wallpaper will see GPU resets (driver updates, sleep): fall back to canvas until restored
@@ -1452,7 +1570,7 @@
   // ---------------- mouse: koi avoid the cursor and dart off when it touches them ----------------
   // Only a cursor that moved recently counts (active fades 1 -> 0 between 1.5 and 2.5 s after the last
   // move), so a cursor left resting somewhere doesn't fence off part of the pond.
-  const mouse = { x: 0, y: 0, active: 0, last: -1e9 };
+  const mouse = { x: 0, y: 0, active: 0, last: -1e9, ex: 0, ey: 0, et: 0 };   // ex, ey, et: for stirring
   window.addEventListener('mousemove', e => {
     const dpr = window.devicePixelRatio || 1;
     mouse.x = e.clientX * dpr; mouse.y = e.clientY * dpr; mouse.last = performance.now();
@@ -1562,6 +1680,62 @@
     f.roamT = 10 + 10 * rand();
   }
 
+  // ---- "Cursor stirs the water" (ported from the Night Aquarium): a cursor drawn quickly through the water
+  // sheds small counter-rotating vortex pairs, which carry each other along, spread and fade. They roll the
+  // floating particles up into spirals and light them, and release a few glowing particles of their own. ----
+  const vortices = [], VORT_LIFE = 6;
+  const vortG = v => v.G0 * Math.min(1, v.age / 0.15) * Math.exp(-v.age / (v.life * 0.45)) * clamp((v.life - v.age) / (v.life * 0.25), 0, 1);
+  const vortRc2 = v => v.rc0 * v.rc0 * (1 + 0.5 * v.age);
+  function pushVortex(x, y, G, rc, hue) {
+    const h = hue * Math.PI / 180;
+    vortices.push({ x, y, G0: G, rc0: rc, age: 0, life: VORT_LIFE, hc: Math.cos(h), hs: Math.sin(h), G: 0, rc2: rc * rc, ux: 0, uy: 0 });
+    while (vortices.length > MAX_V) vortices.shift();
+  }
+  // a pair centred on (cx, cy), half a span r apart, that drives the water between them along (dx, dy) at speed Uc
+  function addPair(cx, cy, dx, dy, r, Uc, rc, hue) {
+    const nx = -dy, ny = dx, G = Uc * Math.PI * (r * r + rc * rc) / r;
+    pushVortex(cx + nx * r, cy + ny * r, G, rc, hue);
+    pushVortex(cx - nx * r, cy - ny * r, -G, rc, hue);
+  }
+  function updateVortices(dt) {                           // each vortex moves with the velocity the others induce
+    for (const v of vortices) { v.G = vortG(v); v.rc2 = vortRc2(v); }
+    for (const v of vortices) {
+      let ux = 0, uy = 0;
+      for (const o of vortices) {
+        if (o === v) continue;
+        const dx = v.x - o.x, dy = v.y - o.y, k = o.G * 0.15915494 / (dx * dx + dy * dy + o.rc2);
+        ux -= dy * k; uy += dx * k;
+      }
+      v.ux = ux; v.uy = uy;
+    }
+    for (const v of vortices) { v.x += v.ux * dt; v.y += v.uy * dt; v.age += dt; }
+    for (let i = vortices.length - 1; i >= 0; i--) if (vortices[i].age >= vortices[i].life) vortices.splice(i, 1);
+  }
+  // released particles: queued here, written into the GPU ring buffer on the next frame
+  const spawn = new Float32Array(E_MAX * 8); let nSpawn = 0, releasedUntil = 0;
+  function release(x, y, hue, life) {
+    if (nSpawn >= E_MAX) return;
+    const o = nSpawn++ * 8;
+    spawn[o] = x; spawn[o + 1] = y; spawn[o + 2] = 0; spawn[o + 3] = 0;
+    spawn[o + 4] = 0; spawn[o + 5] = life; spawn[o + 6] = Math.floor(mod360(hue)) + Math.random() * 0.99; spawn[o + 7] = 0;
+    releasedUntil = Math.max(releasedUntil, partClock + life);
+  }
+  const gauss = () => { let u = 0; for (let i = 0; i < 3; i++) u += Math.random(); return (u - 1.5) * 2; };   // ~N(0,1)
+  let partClock = 0;                                      // seconds, not wrapped (for releasedUntil)
+  function stirWater(dt) {
+    const dx = mouse.x - mouse.ex, dy = mouse.y - mouse.ey, d = Math.hypot(dx, dy);
+    mouse.et += dt;
+    if (mouse.active < 1) { mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0; return; }
+    if (d < unit * 0.03) return;
+    const speed = d / Math.max(mouse.et, 1 / 120);
+    if (speed > unit * 0.15) {                            // a finger drawn through the water leaves a small vortex pair
+      const r = unit * 0.012, Uc = Math.min(speed * 0.35, unit * 0.25), hue = mod360(partClock * 12);   // slowly cycling rainbow
+      addPair(mouse.x, mouse.y, dx / d, dy / d, r, Uc, r * 0.6, hue);
+      for (let i = 0; i < 20; i++) release(mouse.x + gauss() * r, mouse.y + gauss() * r, hue, VORT_LIFE * 0.6);
+    }
+    mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0;
+  }
+
   function step(dt) {
     // the first animation frame's timestamp can be slightly before start() ran: never step back in time
     dt = Math.max(0, dt);
@@ -1569,6 +1743,10 @@
     partDt += dt; partTime = (partTime + dt) % 3600;
     mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
     updateFood(dt);
+    partClock += dt;
+    if (S.stir && S.particles && wakeGL) stirWater(dt);   // nothing to stir without the (WebGL) particles
+    else { vortices.length = 0; nSpawn = 0; mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0; }
+    updateVortices(dt);
     for (const r of ripples) r.t += dt;
     while (ripples.length && ripples[0].t >= RIPPLE_LIFE) ripples.shift();
     if (S.roam) updateRoam(dt);
@@ -1610,7 +1788,7 @@
   // KOI_PTS points (x, y, half-width, 0) from the snout tip to the tail fin tip. Built after buildGL, so it
   // uses this frame's pose (the body wave included).
   let partDt = 0, partTime = 0;
-  const partKoi = new Float32Array(MAX_FISH * KOI_TEX_W * 4), partRip = new Float32Array(MAX_RIPPLES * 4);
+  const partKoi = new Float32Array(MAX_FISH * KOI_TEX_W * 4), partRip = new Float32Array(MAX_RIPPLES * 4), partVort = new Float32Array(MAX_V * 2 * 4);
   function particleFrame() {
     const dt = Math.min(partDt, 0.1); partDt = 0;
     if (!S.particles) return null;
@@ -1646,7 +1824,15 @@
       partRip[nr * 4] = r.x; partRip[nr * 4 + 1] = r.y; partRip[nr * 4 + 2] = rippleR(r);
       partRip[nr * 4 + 3] = Math.pow(1 - r.t / RIPPLE_LIFE, 1.5); nr++;
     }
+    const nv = vortices.length;
+    for (let i = 0; i < nv; i++) {
+      const v = vortices[i], o = i * 4, o2 = (MAX_V + i) * 4;
+      partVort[o] = v.x; partVort[o + 1] = v.y; partVort[o + 2] = v.G; partVort[o + 3] = v.rc2;
+      partVort[o2] = v.hc; partVort[o2 + 1] = v.hs; partVort[o2 + 2] = Math.abs(v.G) / Math.max(1e-6, Math.abs(v.G0)); partVort[o2 + 3] = 0;
+    }
+    const ns = nSpawn; nSpawn = 0;
     return { n: Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6), dt, time: partTime, unit, nr, rip: partRip,
+             nv, vort: partVort, ns, spawn, eLive: partClock < releasedUntil + 0.5,
              size: Math.max(0.9, unit * 0.0006), koi: partKoi.subarray(0, nk * KOI_TEX_W * 4), nk };
   }
   let cvShown = true;   // the 2D canvas is only shown while the canvas fallback draws
@@ -1850,7 +2036,7 @@
   const warm = parseFloat(params.get('warmup') || '0');
   for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
   render();
-  window.__ck = { step, render, S, applySetting, fishes: () => fishes, foods, mouse, dropFood, addRipple, gl: wakeGL };
+  window.__ck = { step, render, S, applySetting, fishes: () => fishes, foods, mouse, dropFood, addRipple, vortices, gl: wakeGL };
   setStats(true);
   start();
 })();
