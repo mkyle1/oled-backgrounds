@@ -547,7 +547,7 @@
           float h = bodyH(t), yr = clamp(y / max(h, 1e-3), -1.0, 1.0);
           // orange that is deeper and redder along the back, warmer and lighter toward the belly and cheeks, mottled
           float m = fbm(vec2(t * 9.0, y * 9.0));
-          vec3 bc = mix(hsl(hue + 9.0, 1.0, 0.52), hsl(hue - 5.0, 0.95, 0.4), smoothstep(-0.6, 0.9, yr)) * (0.85 + 0.3 * m);
+          vec3 bc = mix(hsl(hue + 9.0, 0.92, 0.52), hsl(hue - 5.0, 0.88, 0.38), smoothstep(-0.6, 0.9, yr)) * (0.85 + 0.3 * m);
           bc = mix(bc, hsl(hue + 14.0, 1.0, 0.56), 0.35 * smoothstep(0.25, 0.0, t) * (1.0 - abs(yr)));
           // scales: staggered rows of small overlapping arcs, faded out where they would be smaller than ~2 px
           // (thin rear edges of each scale, jittered, so they read as a fine texture, not as stripes)
@@ -561,10 +561,20 @@
           bc = band(bc, t, y, 0.215 + 0.035 * (1.0 - yr * yr), 0.034, 1.0);       // head band: bows back at the middle
           bc = band(bc, t, y, 0.53 - 0.075 * max(0.0, 1.0 - abs(yr) * 1.6), 0.04, 2.0);   // middle band: a wedge forward
           bc = band(bc, t, y, 0.765, 0.022, 3.0);                                // tail band
-          // light: soft (wrapped) diffuse, a broad dull sheen rather than a hard highlight, warm light at the rim
-          float lam = 0.3 + 0.7 * clamp((dot(n, LD) + 0.3) / 1.3, 0.0, 1.0);
-          float spec = pow(max(dot(reflect(-LD, n), vec3(0.0, 0.0, 1.0)), 0.0), 6.0) * 0.1 * (0.6 + 0.8 * m);
-          bc = bc * lam + spec + hsl(hue, 1.0, 0.5) * pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0) * 0.25;
+          // past the tail band the stalk flattens into the tail fin: blend into the fin's rayed membrane
+          float ray = pow(0.5 + 0.5 * cos(atan(y, t - 0.6) * 40.0), 4.0);
+          bc = mix(bc, hsl(hue + 4.0, 1.0, 0.45) * (0.88 + 0.2 * ray) * (0.85 + 0.3 * m), smoothstep(0.79, 0.86, t));
+          // light, matte (user: plasticky): no broad highlight or rim glow. Wrapped diffuse whose shadow side turns a
+          // warm red-brown (light scattering in the tissue), darker toward the belly; the only shine is tiny glints on
+          // single scales that catch the light as the body moves, plus a faint wet sheen at grazing angles
+          float lit = clamp((dot(n, LD) + 0.35) / 1.35, 0.0, 1.0);
+          vec3 shade = mix(vec3(0.34, 0.17, 0.12), vec3(1.0, 0.96, 0.9), lit) * (0.82 + 0.18 * smoothstep(-0.9, 0.3, yr));
+          bc *= shade;
+          vec2 cell = floor(sc);
+          vec3 np = normalize(n + 0.45 * vec3(h21(cell) - 0.5, h21(cell + 3.7) - 0.5, 0.0));
+          float gl = pow(max(dot(reflect(-LD, np), vec3(0.0, 0.0, 1.0)), 0.0), 60.0) * step(0.8, h21(cell + 9.1));
+          bc += vec3(1.0, 0.92, 0.8) * gl * 0.45 * sfade * smoothstep(0.05, 0.15, t) * (1.0 - smoothstep(0.76, 0.8, t));
+          bc += vec3(0.9, 0.85, 0.8) * pow(1.0 - clamp(n.z, 0.0, 1.0), 4.0) * lit * 0.06;
           // eye: a dark rim, a golden-orange iris, a big black pupil, a faint glint
           vec2 e = vec2(t - 0.095, y - 0.06) / 0.04; float er = length(e);
           bc = mix(bc, vec3(0.03, 0.02, 0.02), cov((er - 1.0) * 0.04) * 0.9);
@@ -572,7 +582,7 @@
           bc = mix(bc, vec3(0.008), cov((er - 0.52) * 0.04));
           bc += vec3(0.55) * exp(-dot(e - vec2(-0.22, 0.25), e - vec2(-0.22, 0.25)) / 0.012);
           bc = mix(bc, vec3(0.05, 0.02, 0.02), cov(max(abs(y + 0.035) - 0.005, abs(t - 0.02) - 0.02)) * 0.5);   // mouth
-          col = bc; A = smoothstep(0.0, 1.5 * max(fwidth(n.z), 1e-4), n.z);
+          col = bc; A = smoothstep(0.0, 1.5 * max(fwidth(n.z), 1e-4), n.z) * mix(1.0, 0.82, smoothstep(0.8, 0.875, t));   // thin like the fin it becomes
         } else if (kind < 1.5) {                        // ---- fins in the mid-plane: thin membrane on rays, ragged black margins ----
           float u = (t - 0.74) / 0.24;
           float rag = 0.012 * (vn(vec2(t * 45.0, y * 45.0)) - 0.5) + 0.006 * sin(atan(y, t - 0.6) * 40.0);   // torn, scalloped between rays
@@ -589,7 +599,7 @@
           float ew = 0.016 + 0.02 * fbm(vec2(t * 8.0, y * 8.0));                    // black margin, uneven
           float blk = 1.0 - smoothstep(ew * 0.4, ew * 1.5, -dFin);
           vec3 fc = hsl(hue + 4.0, 1.0, 0.45) * (0.88 + 0.2 * ray) * (0.85 + 0.3 * fbm(vec2(t * 12.0, y * 12.0)));
-          fc = band(mix(fc, vec3(0.02, 0.012, 0.01), blk * 0.9), t, y, 0.765, 0.022, 3.0);
+          fc = mix(fc, vec3(0.02, 0.012, 0.01), blk * 0.9);
           col = fc * (0.55 + 0.45 * abs(n.z));
           A = cov(dFin) * (0.72 + 0.12 * ray + 0.16 * blk) * smoothstep(0.04, 0.22, abs(n.z));   // membrane thinner than rays; edge-on fades
         } else {                                        // ---- pectoral fin: t along 0..1, y across -1..1 ----
@@ -1228,11 +1238,21 @@
   const FISH_HUE = 22;                                  // classic clownfish orange
   const FN = 25, FM = 16, FLAG = 0.8;                   // spine samples, segments round the body, how far the head leads a turn
   const fishH = t => { const b = clamp(t / 0.78, 0, 1); return 0.46 * Math.sqrt(b) * Math.pow(1 - b, 0.6) + 0.06 * b * b * b; };   // as bodyH in FFS
-  const fishWd = t => 0.45 * fishH(t);                  // half thickness
-  const FTAB = { h: new Float32Array(FN), w: new Float32Array(FN), c: new Float32Array(FM), s: new Float32Array(FM) };
-  for (let i = 0; i < FN; i++) { const t = i / (FN - 1); FTAB.h[i] = fishH(t); FTAB.w[i] = fishWd(t); }
-  for (let j = 0; j < FM; j++) { FTAB.c[j] = Math.cos(j / FM * TAU); FTAB.s[j] = Math.sin(j / FM * TAU); }
-  const NB = Math.floor(0.79 * (FN - 1)) + 1;           // rings of the body tube (it ends at the tail's root)
+  // The body tube does not stop at the tail's root: past t 0.72 its height flares into the tail fin's outline while
+  // its thickness runs out, so the stalk flattens smoothly into the fin (user: the tail looked stuck on). Half
+  // thickness: a clownfish is flat-sided (laterally compressed), ~0.36 of its half height.
+  const finEnv = t => 0.92 * (0.07 + 0.21 * clamp((t - 0.74) / 0.24, 0, 1));
+  const tubeH = t => t < 0.72 ? fishH(t) : fishH(t) + (finEnv(t) - fishH(t)) * smooth(0.72, 0.875, t);
+  const fishWd = t => 0.36 * fishH(t) * (1 - smooth(0.68, 0.875, t)) + 0.004;
+  const SUP = 2.6;                                      // superellipse cross-section: flatter sides than an ellipse
+  const FTAB = { h: new Float32Array(FN), w: new Float32Array(FN), c: new Float32Array(FM), s: new Float32Array(FM), nc: new Float32Array(FM), ns: new Float32Array(FM) };
+  for (let i = 0; i < FN; i++) { const t = i / (FN - 1); FTAB.h[i] = tubeH(t); FTAB.w[i] = fishWd(t); }
+  for (let j = 0; j < FM; j++) {                      // superellipse points (c, s) and the normal's weights (nc, ns)
+    const c = Math.cos(j / FM * TAU), s = Math.sin(j / FM * TAU), e = 2 / SUP;
+    FTAB.c[j] = Math.sign(c) * Math.pow(Math.abs(c), e); FTAB.s[j] = Math.sign(s) * Math.pow(Math.abs(s), e);
+    FTAB.nc[j] = Math.sign(c) * Math.pow(Math.abs(c), 2 - e); FTAB.ns[j] = Math.sign(s) * Math.pow(Math.abs(s), 2 - e);
+  }
+  const NB = Math.round(0.875 * (FN - 1)) + 1;          // rings of the body tube (it flattens out into the tail fin by t 0.875)
   let fishes = [];
   const FU = { x: 0, y: 0 }, FQ = { x: 0, y: 0, z: 0 }, FQ2 = { x: 0, y: 0, z: 0 };
   class Fish {
@@ -1449,7 +1469,8 @@
         const hn = Math.max(h, 0.02), wn = Math.max(w, 0.01);
         for (let j = 0; j < FM; j++) {
           const c = FTAB.c[j], s = FTAB.s[j];
-          let nx = sx * c / wn, ny = s / hn, nz = sz * c / wn;
+          const ncj = FTAB.nc[j], nsj = FTAB.ns[j];
+          let nx = sx * ncj / wn, ny = nsj / hn, nz = sz * ncj / wn;
           if (i === 0) { nx = Math.cos(ps[0]); ny = 0; nz = Math.sin(ps[0]); }    // the snout: facing forward
           const nl = Math.hypot(nx, ny, nz) || 1;
           vert(px[i] + sx * w * c * L, h * s * L, pz[i] + sz * w * c * L, t, h * s, nx / nl, ny / nl, nz / nl, 0);
