@@ -1,7 +1,22 @@
 # Night Aquarium: OLED wallpaper for Wallpaper Engine
 
-A side view into a dark aquarium. First inhabitants: jellyfish (sea nettles and moon jellies). Every pulse sheds a pair of vortices that roll drifting particles into glowing spirals.
+A side view into a dark aquarium. First inhabitants: jellyfish (sea nettles and moon jellies). Every pulse sheds a pair of vortices that roll drifting particles into glowing spirals. Next: fish of many kinds (see Plans).
 Built as a Wallpaper Engine **web wallpaper**: `index.html` (one self-contained file, no dependencies) + `project.json`. Started from `rainbow-kois`; the settings list, panel, frame cap, loop and Wallpaper Engine hooks work the same way (see `../rainbow-kois/CLAUDE.md` for their rules).
+
+## Relation to `../jellyfish`
+- On 2026-12-15 the user copied this folder to `../jellyfish` ("Night Jellyfish (OLED)"), to keep the finished jellyfish as their own wallpaper. **This folder is the one that grows** into a mixed aquarium; `../jellyfish` stays jellyfish only.
+- The two are independent copies. A fix to shared code (jelly animation, particles, vortices, water current, loop) is not carried over automatically: ask the user whether to port it to the other folder too.
+- Settings keys differ (`nightaquarium.*` here, `nightjellyfish.*` there), so the two don't overwrite each other's saved settings. Both expose `window.__aq` for tests.
+
+## Plans
+- **Fish of many kinds, 30–60 at least** (user's goal). The perf review's upgrade list (also kept in the user's doc "Night Aquarium: performance upgrades for 30–60 fish", https://claude.ai/artifact/AqnHt5ARNe58NifcXJQMUi). Do 1–4 together with the first fish kind:
+  1. Fish drawn on the GPU, one draw call per kind: a shared body mesh per kind; JS sends ~16 numbers per fish per frame (position, heading, swim phase, size, kind); the vertex shader bends the body, the fragment shader shades analytically (like the koi's `KFS`).
+  2. Kinds as data: one row per kind in a lookup texture (outline, fins, colours, swim style).
+  3. Neighbour lookup by grid for avoidance and schooling; small or far fish updated at a lower rate, interpolated.
+  4. One low-resolution flow map (velocity + glow) per frame from vortices and bodies, sampled by the particles, instead of every particle looping over every vortex and jelly (`uNV`, `uNJ`).
+  5. Cap vortices per creature (or a grid / the flow map): `updateVortices` is O(n²).
+  6. Jellies, only if their count grows: level of detail by size (fewer tentacles, fewer bell march steps, a separate cheap halo pass), tentacles built on the GPU, tighter line vertices (10 floats now), depth sort only partly opaque things.
+- Rough cost if fish were built like the jellies (geometry in JS every frame): ~4 ms JS + 5–6 ms GPU per 4K frame at 60 creatures; the plan above avoids that.
 
 ## Rendering (WebGL2 only, additive blending on black)
 - **Ambient particles**: GPU transform feedback (ping-pong buffers, `AUVS`), drawn as points. Moved by the water: slow current (`flowAt`, same formula in JS and GLSL; includes the loop current below) + all vortices + a push from bells. They light up inside vortex cores, in the vortex's hue.
@@ -62,4 +77,4 @@ Nothing may change in one frame. Fixed and to keep that way:
   - **No per-point closures or repeated maths**: ribbon styles are shared functions (`tentStyle`, `armStyle`, `fringeStyle`) reading per-ribbon constants from `ST` and per-point tables cached by point count (`tabsFor`). Per-jelly tentacle envelopes (`tentTables`: curve-in, shockwave, flutter, tip weights) are computed once per frame, not per tentacle. The three travelling sines along a tentacle are stepped by rotation (no `sin` per point); the shockwave history lookups are skipped where its envelope is 0. Hue is written raw (the shader wraps it).
   - Kept: `bufferData` per frame for the line/bell geometry (standard streaming; Chrome copies either way).
 - 2.7 ms per frame leaves plenty of room under the 16.7 ms of 60 fps. Rerun the perf script (step / render / GPU wait) and the jank check after changes to drawing.
-- Scaling to many creatures (planned fish): the main levers are moving procedural geometry to the GPU (instancing, vertex shader from per-creature parameters), level of detail by size, and a single velocity-field texture instead of per-particle loops over all vortices and bodies.
+- Scaling to many creatures: see Plans.
