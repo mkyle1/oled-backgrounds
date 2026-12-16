@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquid Metal</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8df; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #39c; margin: 0; }
+  .row select { width: 100%; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 4px; font: inherit; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .skips { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .skips button { background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 5px 4px; cursor: pointer; font: inherit; font-size: 12px; }
+  .skips button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Drops' },
+    { key: 'count',      we: 'count',      label: 'Number of drops',      min: 2,  max: 14, step: 1, def: 7, unit: '' },
+    { key: 'size',       we: 'size',       label: 'Size of the drops',    min: 40, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'variety',    we: 'variety',    label: 'How different their sizes are', min: 0, max: 120, step: 1, def: 100, unit: '%' },
+    { key: 'speed',      we: 'speed',      label: 'Speed of the drops',   min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'every',      we: 'every',      label: 'Time between merges (and splits)', min: 20, max: 600, step: 5, def: 45, unit: ' s' },
+    { key: 'wobble',     we: 'wobble',     label: 'Wobble strength',      min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'wobbleTime', we: 'wobbletime', label: 'How long they wobble', min: 2,  max: 30, step: 0.5, def: 8, unit: ' s' },
+    { g: 'Light' },
+    { key: 'shine',      we: 'shine',      label: 'Brightness of the reflections', min: 10, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'edge',       we: 'edge',       label: 'Thickness of the bright edge', min: 0, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'lights',     we: 'lights',     label: 'Number of lights',     min: 1,  max: 6, step: 1, def: 4, unit: '' },
+    { key: 'lightSpeed', we: 'lightspeed', label: 'Speed of the lights',  min: 10, max: 500, step: 1, def: 100, unit: '%' },
+    { key: 'palette',    we: 'palette',    label: 'Colours', type: 'combo', def: 0, options: ['Change by themselves', 'Cyan to magenta', 'Ocean blue', 'Violet', 'Sunset', 'Fire and ice', 'Cyan and pink', 'Blue and orange'] },
+    { key: 'colorDrift', we: 'colordrift', label: 'How fast the colours change', min: 0, max: 400, step: 1, def: 100, unit: '%' },
+    { key: 'glow',       we: 'glow',       label: 'Glow',                 min: 0,  max: 300, step: 1, def: 100, unit: '%' },
+    { g: 'Mouse' },
+    { key: 'push',       we: 'push',       label: 'The cursor pushes the drops', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'click',      we: 'click',      label: 'Click makes the drops wobble', type: 'bool', def: true },
+    { g: 'Display' },
+    { key: 'wander',     we: 'wander',     label: 'Slow drift of the scene (burn-in protection)', min: 0, max: 100, step: 1, def: 70, unit: '%' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'liquidmetal.settings.v1';
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+  const mix = (a, b, t) => a + (b - a) * t;
+  const gauss = () => (rand() + rand() + rand() - 1.5) * 1.15;
+
+  // Units: 1 = half the short side of the screen, origin = its middle, x right, y up, z away from the viewer.
+  let time = 0;
+
+  // ---------------- the metal: a real surface-tension simulation of one drop, or of two that have just touched ----------------
+  // The body is round about an axis and cut into N slices along it. Every slice keeps its volume for ever, so nothing can swell or shrink;
+  // surface tension pushes the cuts (z) to where the surface is smallest. Each slice also carries the inertia of its sideways motion, which
+  // makes the main wobble exactly as fast as that of a real drop. A slice's a = radius squared; all volumes and masses are divided by pi.
+  const N = 160;
+  class Metal {
+    constructor(R) { this.z = new Float64Array(N + 1); this.v = new Float64Array(N + 1); this.V = new Float64Array(N); this.bal = new Float64Array(N + 1); this.R = R; this.sphere(); }
+    sphere() {                                               // a ball at rest
+      const t = new Float64Array(N + 1); for (let i = 0; i <= N; i++) t[i] = -Math.cos(Math.PI * i / N) * 0.55 + (2 * i / N - 1) * 0.45;
+      for (let i = 0; i <= N; i++) { this.z[i] = t[i] * this.R; this.v[i] = 0; }
+      for (let i = 0; i < N; i++) this.V[i] = this.R ** 3 * (t[i + 1] - t[i] - (t[i + 1] ** 3 - t[i] ** 3) / 3);
+      this.balance(); this.measure();
+    }
+    // forces of the surface on the cuts: minus the gradient of its area
+    force(z, F) {
+      const V = this.V, G = tG, d = tD, a = tA; for (let i = 0; i < N; i++) { d[i] = z[i + 1] - z[i]; a[i] = V[i] / d[i]; G[i] = 0; }
+      G[0] -= a[0] / d[0]; G[N - 1] -= a[N - 1] / d[N - 1];
+      for (let j = 1; j < N; j++) {
+        const l = d[j - 1], r = d[j], S = l + r, w = S / 2, p = a[j - 1], q = a[j], s = (q - p) / w, E = (p * r + q * l) / S + s * s / 4, e = Math.sqrt(E), k = w / e, sl = s / (2 * w), t = s * s / (4 * w);
+        G[j - 1] += e + k * (r * (q - p) / (S * S) - t) - k * (r / S - sl) * p / l;
+        G[j] += e + k * (l * (p - q) / (S * S) - t) - k * (l / S + sl) * q / r;
+      }
+      F[0] = G[0]; F[N] = -G[N - 1]; for (let j = 1; j < N; j++) F[j] = G[j] - G[j - 1];
+    }
+    // The cuts of a finite number of slices are in balance not quite at a ball. What is left there is taken off, so a drop at rest is perfectly round.
+    balance() {
+      let c = 0, t = 0; for (let i = 0; i < N; i++) t += this.V[i]; this.R = Math.cbrt(t * 0.75); const R = this.R;
+      for (let i = 0; i <= N; i++) { tZ[i] = i === 0 ? -R : i === N ? R : 2 * R * Math.sin(Math.asin(clamp(1.5 * (c / R ** 3 - 2 / 3), -1, 1)) / 3); if (i < N) c += this.V[i]; }
+      this.force(tZ, this.bal);
+    }
+    // one time step. o: sig surface tension / density, nu viscosity, tau time in which all motion dies away, spin2 (turning speed) squared, ext(z) outer force per mass
+    step(dt, o) {
+      const z = this.z, v = this.v, V = this.V, n = N + 1; let left = dt, guard = 0;
+      while (left > 1e-9 && guard++ < 3000) {
+        this.force(z, tF); let h = left;
+        for (let i = 0; i < N; i++) h = Math.min(h, 0.42 * tD[i] * Math.sqrt(Math.sqrt(tA[i]) / o.sig), 0.25 * tD[i] / (Math.abs(v[i + 1] - v[i]) + 1e-12));
+        h = Math.max(h, dt / 3000); const wb = smooth(0.35, 0.08, Math.abs((z[N] - z[0]) / (2 * this.R) - 1));
+        let M = 0, P = 0; for (let j = 0; j < n; j++) { const m = ((j ? V[j - 1] : 0) + (j < N ? V[j] : 0)) / 2; tM[j] = m; const e = o.ext ? o.ext(z[j]) : 0; tE[j] = e; M += m; P += m * e; }
+        P /= M; for (let j = 0; j < n; j++) tF[j] = o.sig * (tF[j] - wb * this.bal[j]) + tM[j] * (tE[j] - P + o.spin2 * z[j]);
+        // (mass + sideways inertia + viscosity) * new v = old momentum + forces: one sweep down, one up
+        let pk = 0, pr = 0;
+        for (let i = 0; i < n; i++) {
+          let k = 0, c = 0, q = 0, D = 0; if (i < N) { D = v[i + 1] - v[i]; k = V[i] * tA[i] / (8 * tD[i] * tD[i]); c = k + h * 3 * (o.nu + 0.6 * tD[i] * Math.sqrt(o.sig / Math.sqrt(tA[i]))) * V[i] / (tD[i] * tD[i]); q = h * 1.5 * k * D * D / tD[i]; }
+          let b = tM[i] + c + pk, r = tM[i] * v[i] + h * tF[i] - k * D - q + pr;      // pk, pr: from the slice before
+          if (i) { const m = tC[i - 1] / tB[i - 1]; b -= m * tC[i - 1]; r += m * tX[i - 1]; }
+          tB[i] = b; tX[i] = r; tC[i] = c; pk = c; pr = k * D + q;
+        }
+        for (let i = n - 1; i >= 0; i--) tX[i] = (tX[i] + (i < N ? tC[i] * tX[i + 1] : 0)) / tB[i];
+        const f = Math.exp(-h / o.tau); let p = 0; for (let j = 0; j < n; j++) p += tM[j] * tX[j]; p /= M;
+        for (let j = 0; j < n; j++) { v[j] = (tX[j] - p) * f; z[j] += h * v[j]; }
+        left -= h; if (o.breaks && o.breaks()) break; if ((guard & 3) === 0 && this.uneven()) this.remesh(z.slice(), V.slice(), v.slice(), N);
+      }
+      if (this.uneven()) this.remesh(z.slice(), V.slice(), v.slice(), N);
+      this.measure();
+    }
+    want(a) { return 0.10 * this.R + Math.sqrt(a); }         // how fine the slices should be: finer where the body is thin
+    uneven() {
+      const z = this.z, V = this.V; let s = 0; for (let i = 0; i < N; i++) { const d = z[i + 1] - z[i]; s += tW[i] = d / this.want(V[i] / d); } s /= N;
+      for (let i = 0; i < N; i++) if (tW[i] < 0.5 * s || tW[i] > 1.9 * s) return true; return false;
+    }
+    // cut the same body into N new slices; keeps volume and shape. z, V, v: n old slices
+    remesh(z, V, v, n) {
+      const a = new Float64Array(n + 1), q = new Float64Array(n), L = z[n], K = z[0], cum = new Float64Array(n + 1), w = new Float64Array(n + 1);
+      for (let i = 0; i < n; i++) { q[i] = shapeQ(z[i], z[i + 1], K, L, V[i]); cum[i + 1] = cum[i] + V[i]; const d = z[i + 1] - z[i]; w[i + 1] = w[i] + d / this.want(V[i] / d); }
+      for (let i = 1; i < n; i++) { const l = z[i] - z[i - 1], r = z[i + 1] - z[i]; a[i] = Math.min((q[i - 1] * r + q[i] * l) / (l + r) * (z[i] - K) * (L - z[i]), 3 * V[i - 1] / l, 3 * V[i] / r); }
+      const Z = this.z, W = this.V, U = this.v; let j = 0, last = 0; Z[0] = K; U[0] = v[0];
+      for (let i = 1; i <= N; i++) {
+        const t = w[n] * i / N; while (j < n - 1 && w[j + 1] < t) j++;
+        const x = i === N ? 1 : (t - w[j]) / (w[j + 1] - w[j]), d = z[j + 1] - z[j], x2 = x * x, x3 = x2 * x, sl = k => k <= 0 || k >= n ? (k <= 0 ? (v[1] - v[0]) / (z[1] - z[0]) : (v[n] - v[n - 1]) / (z[n] - z[n - 1])) : (v[k + 1] - v[k - 1]) / (z[k + 1] - z[k - 1]);
+        const c = i === N ? cum[n] : (2 * x3 - 3 * x2 + 1) * cum[j] + (x3 - 2 * x2 + x) * d * a[j] + (3 * x2 - 2 * x3) * cum[j + 1] + (x3 - x2) * d * a[j + 1];
+        Z[i] = z[j] + x * d; U[i] = (2 * x3 - 3 * x2 + 1) * v[j] + (x3 - 2 * x2 + x) * d * sl(j) + (3 * x2 - 2 * x3) * v[j + 1] + (x3 - x2) * d * sl(j + 1); W[i - 1] = Math.max(c - last, 1e-15); last = c;
+      }
+      this.balance();
+    }
+    measure() {                                              // centre of mass to 0 (returns the shift), moment of inertia, distance from a perfect ball
+      const z = this.z, V = this.V, v = this.v; let m = 0, c = 0, p = 0, I = 0, dev = 0, sp = 0;
+      for (let i = 0; i < N; i++) { m += V[i]; c += V[i] * (z[i] + z[i + 1]) / 2; p += V[i] * (v[i] + v[i + 1]) / 2; } c /= m; p /= m; for (let i = 0; i <= N; i++) { z[i] -= c; v[i] -= p; }
+      for (let i = 0; i < N; i++) { const d = z[i + 1] - z[i], y = (z[i] + z[i + 1]) / 2; I += V[i] * (y * y + V[i] / d / 4); dev = Math.max(dev, Math.abs(shapeQ(z[i], z[i + 1], z[0], z[N], V[i]) - 1)); sp = Math.max(sp, Math.abs(v[i])); }
+      this.m = m; this.I = I / m; this.dev = Math.max(dev, Math.abs(z[N] - z[0] - 2 * this.R) / this.R); this.sp = sp; return c;
+    }
+    area() { const z = this.z, V = this.V; let A = V[0] / (z[1] - z[0]) + V[N - 1] / (z[N] - z[N - 1]); for (let j = 1; j < N; j++) { const l = z[j] - z[j - 1], r = z[j + 1] - z[j], w = (l + r) / 2, p = V[j - 1] / l, q = V[j] / r; A += 2 * w * Math.sqrt((p * r + q * l) / (l + r) + ((q - p) / w) ** 2 / 4); } return A; }
+    row(out, o, n) {                                         // the outline for the shader: q(z) = a / ((z - z0) (z1 - z)), which is constant for every ellipsoid
+      const z = this.z, V = this.V, K = z[0], L = z[N]; for (let i = 0; i < N; i++) { tW[i] = shapeQ(z[i], z[i + 1], K, L, V[i]); tC[i] = (z[i] + z[i + 1]) / 2; }
+      for (let k = 0; k < 6; k++) { let p = tW[0]; for (let i = 1; i < N - 1; i++) { const x = tW[i]; tW[i] = (p + 2 * x + tW[i + 1]) / 4; p = x; } }      // evens out the ripple from slice to slice, which reflections would show
+      const q = tW, c = tC, sl = i => { if (i <= 0 || i >= N - 1) return 0; const l = c[i] - c[i - 1], r = c[i + 1] - c[i]; return ((q[i] - q[i - 1]) / l * r + (q[i + 1] - q[i]) / r * l) / (l + r); };
+      for (let k = 0, j = 0; k < n; k++) {
+        const x = K + (L - K) * (k + 0.5) / n; while (j < N - 2 && c[j + 1] < x) j++;
+        const d = c[j + 1] - c[j], t = clamp((x - c[j]) / d, 0, 1), t2 = t * t, t3 = t2 * t;
+        out[o + k] = Math.max((2 * t3 - 3 * t2 + 1) * q[j] + (t3 - 2 * t2 + t) * d * sl(j) + (3 * t2 - 2 * t3) * q[j + 1] + (t3 - t2) * d * sl(j + 1), 1e-5);
+      }
+    }
+    waist() {                                                // thinnest place between two thicker ones: [cut, its radius] or null
+      const z = this.z, V = this.V; let hi = 0, best = null, rel = 1; for (let i = 0; i < N; i++) tA[i] = V[i] / (z[i + 1] - z[i]);
+      tB[N] = 0; for (let i = N - 1; i >= 0; i--) tB[i] = Math.max(tB[i + 1], tA[i]);
+      for (let i = 1; i < N - 1; i++) { hi = Math.max(hi, tA[i - 1]); const k = tA[i] / Math.min(hi, tB[i + 1]); if (k < rel) { rel = k; best = i; } }
+      return best === null ? null : [tA[best] < tA[best + 1] || best < 1 ? best : best + 1, Math.sqrt(tA[best]), rel];
+    }
+    blunt() {                                                // is an end of the body getting flat (or the whole nearly round)? Then the modes must take over
+      const z = this.z, V = this.V, L = z[N] - z[0], q = i => shapeQ(z[i], z[i + 1], z[0], z[N], V[i]); return L < 2.24 * this.R || Math.max(q(1), q(N - 2)) * L > 2.5 * this.R;
+    }
+    scale(k) { for (let i = 0; i <= N; i++) { this.z[i] *= k; this.v[i] *= k; } for (let i = 0; i < N; i++) this.V[i] *= k ** 3; this.balance(); this.measure(); }
+  }
+  const tG = new Float64Array(N + 1), tD = new Float64Array(N + 1), tA = new Float64Array(N + 1), tF = new Float64Array(N + 1), tM = new Float64Array(N + 1), tE = new Float64Array(N + 1),
+    tB = new Float64Array(N + 1), tC = new Float64Array(N + 1), tX = new Float64Array(N + 1), tZ = new Float64Array(N + 1), tW = new Float64Array(N + 1);
+  function shapeQ(a, b, K, L, V) { const x = a - K, y = b - K, l = L - K; return V / ((l / 2 * (x + y) - (x * x + x * y + y * y) / 3) * (b - a)); }      // slice volume / that of the parabola between the tips
+  function join(A, B) {                                      // two drops that touch, A below, B above (both with their own z pointing up)
+    const n = 2 * N, z = new Float64Array(n + 1), v = new Float64Array(n + 1), V = new Float64Array(n), s = A.z[N] - B.z[0];
+    for (let i = 0; i <= N; i++) { z[i] = A.z[i]; v[i] = A.v[i]; z[N + i] = B.z[i] + s; v[N + i] = B.v[i]; } v[N] = (A.v[N] + B.v[0]) / 2; V.set(A.V); V.set(B.V, N);
+    const M = new Metal(1); M.R = Math.cbrt(A.R ** 3 + B.R ** 3); M.remesh(z, V, v, n); return M;
+  }
+  function part(A, i0, i1) {                                 // the piece between two cuts
+    const n = i1 - i0, M = new Metal(1); let t = 0; for (let i = i0; i < i1; i++) t += A.V[i]; M.R = Math.cbrt(t * 0.75);
+    M.remesh(A.z.slice(i0, i1 + 1), A.V.slice(i0, i1), A.v.slice(i0, i1 + 1), n); return M;
+  }
+
+  // ---------------- the metal, second part: ringing ----------------
+  // As soon as the body has no overhangs left, its outline is written as distance from the centre by angle, and that (as volume per solid
+  // angle, s = r^3 / 3) as a sum of the natural modes of a drop. Each mode is a damped spring with the pitch of a real drop's (Lamb), solved
+  // exactly, so dents and rings of ripples run over the drop as they should and no time step is too long. Mode 0 is the volume: it never changes.
+  const NT = 256, NL = 56, PL = [], CT = new Float64Array(NT), WT = new Float64Array(NT);
+  for (let k = 0; k < NT; k++) { CT[k] = Math.cos(Math.PI * (k + 0.5) / NT); WT[k] = Math.cos(Math.PI * k / NT) - Math.cos(Math.PI * (k + 1) / NT); }
+  for (let l = 0; l <= NL; l++) { PL.push(new Float64Array(NT)); for (let k = 0; k < NT; k++) PL[l][k] = l === 0 ? 1 : l === 1 ? CT[k] : ((2 * l - 1) * CT[k] * PL[l - 1][k] - (l - 1) * PL[l - 2][k]) / l; }
+  class Ball {
+    constructor(R) { this.R = R; this.sig = R; this.s = new Float64Array(NL + 1); this.w = new Float64Array(NL + 1); this.to = new Float64Array(NL + 1); this.rest = new Float64Array(NT); this.r = new Float64Array(NT).fill(R); this.restK = 0; this.amp = 0; this.vol = R ** 3; this.zc = 0; this.dev = 0; this.I = 0.4 * R * R; }
+    step(dt, o) {                                            // o: sig, nu, tau, stretch (by turning); to: shape that outer forces pull it into (parts of the volume)
+      const R = this.R, R3 = R ** 3; this.sig = o.sig; const big = 2.2 / (o.soft || 1) * Math.sqrt(o.sig / R3) * Math.max(0, this.amp - 0.14 * Math.min(1, o.soft || 1));      // large swings lose more than the linear modes know
+      for (let l = 1; l <= NL; l++) {
+        const b = l === 1 ? 1.5 / o.tau : 1 / o.tau + o.nu * (l - 1) * (2 * l + 1) / (R * R) + big, w2 = l === 1 ? 0.5 / (o.tau * o.tau) : o.sig / R3 * l * (l - 1) * (l + 2), t = this.to[l] * R3 + (l === 2 ? o.stretch * R3 : 0), x = this.s[l] - t, v = this.w[l], D = w2 - b * b, e = Math.exp(-b * dt);
+        let c, s; if (D > 1e-9) { const w = Math.sqrt(D); c = Math.cos(w * dt); s = Math.sin(w * dt) / w; } else { const w = Math.sqrt(Math.max(-D, 1e-9)); if (w * dt > 30) { this.s[l] = t; this.w[l] = 0; continue; } c = Math.cosh(w * dt); s = Math.sinh(w * dt) / w; }
+        this.s[l] = t + e * (x * c + (v + b * x) * s); this.w[l] = e * (v * c - (w2 * x + b * v) * s);
+      }
+      this.restK *= Math.exp(-dt / 0.12 * Math.sqrt(o.sig / R3) ); if (this.restK < 1e-4) this.restK = 0;
+      this.shape();
+    }
+    shape() {
+      const r = this.r, R3 = this.R ** 3; r.fill(R3 / 3); let dev = 0;
+      for (let l = 1; l <= NL; l++) { const q = this.s[l], P = PL[l]; dev += Math.abs(q) + Math.abs(this.w[l]) * 0.1; if (Math.abs(q) > 1e-7 * R3) for (let k = 0; k < NT; k++) r[k] += q * P[k]; }
+      if (this.restK) for (let k = 0; k < NT; k++) r[k] += this.restK * this.rest[k];
+      let m = 0, I = 0, t = 0; for (let k = 0; k < NT; k++) { const x = Math.cbrt(3 * Math.max(r[k], R3 * 0.004)); r[k] = x; const x3 = x * x * x; t += WT[k] * x3; m += WT[k] * x3 * x * CT[k] * 0.75; I += WT[k] * x3 * x * x * 0.3 * (1 + CT[k] * CT[k]); }
+      this.zc = m / t; this.I = I / t; this.dev = dev / R3 + this.restK; { const q = R3 / this.sig; let e = 0; for (let l = 2; l <= 6; l++) e += this.s[l] ** 2 + this.w[l] ** 2 * q / (l * (l - 1) * (l + 2)); this.amp = Math.sqrt(e) / R3; } this.vol = t / 2;
+    }
+    scale(k) { this.R *= k; for (let l = 0; l <= NL; l++) { this.s[l] *= k ** 3; this.w[l] *= k ** 3; } for (let i = 0; i < NT; i++) this.rest[i] *= k ** 3; this.shape(); }
+  }
+  // outline of a Metal as s(angle) around its centre of mass, or null while it has overhangs (or is steeper than lim)
+  const OZ = new Float64Array(641), OH = new Float64Array(641), OQ = new Float64Array(640);
+  function polar(M, out, lim) {
+    const n = 640, K = M.z[0], L = M.z[N]; M.row(OQ, 0, n); const pz = OZ, ph = OH; let j = 0;
+    // points from the upper tip down, close together near the tips
+    const at = u => { const x = u * n - 0.5, i = clamp(Math.floor(x), 0, n - 2), q = mix(OQ[i], OQ[i + 1], clamp(x - i, 0, 1)), z = K + (L - K) * u; return [z, Math.sqrt(Math.max(0, q * (z - K) * (L - z)))]; };
+    for (let i = 0; i <= n; i++) { const p = at(0.5 + 0.5 * Math.cos(Math.PI * i / n)); pz[i] = p[0]; ph[i] = p[1]; }
+    let th0 = 0, r0 = L, i = 0; if (L <= 0 || K >= 0) return null;
+    for (let k = 0; k < NT; k++) {
+      const th = Math.PI * (k + 0.5) / NT; let th1, r1;
+      for (;;) { const a = Math.min(i + 1, n); r1 = Math.hypot(pz[a], ph[a]); th1 = a === n ? Math.PI : Math.atan2(ph[a], pz[a]); if (th1 < th0 - 1e-9 || Math.abs(r1 - r0) > lim * (r0 + r1) / 2 * (th1 - th0) + 1e-4 * M.R) return null; if (th1 >= th || a === n) break; th0 = th1; r0 = r1; i = a; }
+      const r = mix(r0, r1, (th - th0) / Math.max(th1 - th0, 1e-12)); out[k] = r * r * r / 3;
+    }
+    return out;
+  }
+  const P0 = new Float64Array(NT), P1 = new Float64Array(NT);
+  function ring(M, o, lim) {                                 // Metal -> Ball with the same shape and motion, or null if it is too early
+    if (!M.blunt() || !polar(M, P1, lim)) return null; const C = new Metal(1); for (const k of ['z', 'v', 'V', 'bal']) C[k].set(M[k]); C.R = M.R; const h = 1 / 240; C.step(h, o); if (!polar(C, P0, lim * 1.5)) return null;
+    const B = new Ball(M.R);
+    for (let l = 1; l <= NL; l++) { let a = 0, b = 0; for (let k = 0; k < NT; k++) { a += P1[k] * PL[l][k] * WT[k]; b += P0[k] * PL[l][k] * WT[k]; } B.s[l] = a * (2 * l + 1) / 2; B.w[l] = (b - a) * (2 * l + 1) / 2 / h; }
+    let e = 0; for (let k = 0; k < NT; k++) { let x = P1[k] - M.R ** 3 / 3; for (let l = 1; l <= NL; l++) x -= B.s[l] * PL[l][k]; B.rest[k] = x; e = Math.max(e, Math.abs(x)); } B.restK = 1; B.err = e / M.R ** 3; B.shape(); return B;
+  }
+  function cuts(r, R, z, V) {                                // outline by angle -> slices along the axis
+    const n = NT; let t = 0; const m = k => (r[NT - k - 1] + r[NT - k]) / 2, h = k => k === 0 || k === n ? 0 : (m(k) * Math.sin(Math.PI * k / n)) ** 2;
+    for (let k = 0; k <= n; k++) z[k] = k === 0 ? -(9 * r[NT - 1] - r[NT - 2]) / 8 : k === n ? (9 * r[0] - r[1]) / 8 : -m(k) * Math.cos(Math.PI * k / n);
+    for (let k = 0; k < n; k++) { const y = r[NT - 1 - k] * Math.sin(Math.PI * (k + 0.5) / n); V[k] = (h(k) + 4 * y * y + h(k + 1)) / 6 * Math.max(z[k + 1] - z[k], 1e-7); t += V[k]; }
+    const f = R ** 3 * 4 / 3 / t; for (let k = 0; k < n; k++) V[k] *= f;
+  }
+  function melt(B, o) {                                      // Ball -> Metal, with the same shape and motion
+    const n = NT, z = new Float64Array(n + 1), v = new Float64Array(n + 1), V = new Float64Array(n), z1 = new Float64Array(n + 1), V1 = new Float64Array(n), C = new Ball(B.R), h = 1 / 240;
+    cuts(B.r, B.R, z, V); C.s.set(B.s); C.w.set(B.w); C.to.set(B.to); C.rest.set(B.rest); C.restK = B.restK; C.amp = B.amp; C.step(h, o); cuts(C.r, B.R, z1, V1);
+    let c0 = 0, c1 = 0, j = 0; const good = []; v[0] = (z1[0] - z[0]) / h; v[n] = (z1[n] - z[n]) / h;
+    for (let k = 1; k < n; k++) {
+      c0 += V[k - 1]; while (j < n - 1 && z1[j + 1] < z[k]) c1 += V1[j++]; const a = (V[k - 1] + V[k]) / (z[k + 1] - z[k - 1]);
+      if (a > 0.25 * B.R * B.R) { v[k] = -(c1 + V1[j] * clamp((z[k] - z1[j]) / (z1[j + 1] - z1[j]), 0, 1) - c0) / h / a; good.push(k); }
+    }
+    if (good.length > 2) { const p = good[0], q = good[good.length - 1]; for (let k = 1; k < p; k++) v[k] = mix(v[0], v[p], (z[k] - z[0]) / (z[p] - z[0])); for (let k = q + 1; k < n; k++) v[k] = mix(v[q], v[n], (z[k] - z[q]) / (z[n] - z[q])); }
+    const M = new Metal(1); M.R = B.R; M.remesh(z, V, v, n); M.measure(); return M;
+  }
+
+  // ---------------- one drop ----------------
+  // p, u: place and velocity (of the centre of mass); ax: the axis its shape is round about; spin: angular momentum per mass; shape: B (ringing) or
+  // M (merging, dividing). On top of that, two things that work along any direction: Q (a slight stretch, for breathing and knocks) and one dent.
+  const T0 = 1.0, R0 = 0.24;                                 // a drop of radius R0 needs about 2.2 * T0 seconds for one wobble, smaller ones less
+  const sigma = R => R * (R0 / T0) ** 2, beat = R => Math.sqrt(R ** 3 / sigma(R));
+  const V3 = { dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len: a => Math.hypot(a[0], a[1], a[2]),
+    norm: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, add: (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k] };
+  const BULGE = new Float64Array(NL + 1);                    // the tip that rises towards another drop, as modes
+  for (let l = 2; l <= NL; l++) { let a = 0; for (let k = 0; k < NT; k++) a += Math.exp(9 * (CT[k] - 1)) * PL[l][k] * WT[k]; BULGE[l] = a * (2 * l + 1) / 2; }
+  let ids = 0, bad = 0, drops = [], sc = 1;
+  class Drop {
+    constructor(R, p) {
+      this.id = ++ids; this.R = R; this.p = p; this.u = [0, 0, 0]; this.ax = [1, 0, 0]; this.spin = [0, 0, 0]; this.B = new Ball(R); this.M = null; this.Q = [0, 0, 0, 0, 0, 0]; this.Qd = [0, 0, 0, 0, 0, 0];
+      this.dent = { d: [0, 0, -1], a: 0, v: 0, to: 0 }; this.ph = [rand() * TAU, rand() * TAU, rand() * TAU, rand() * TAU]; this.glow = { p: p.slice(), g: 0, r: 0.1 };
+      this.hold = 0; this.trouble = 0; this.still = 0; this.born = time; this.goal = 0; this.lean = 0; this.leave = this.busy = this.cut = false; this.pull = null;      // hold 1: no breathing and no dents, because it is about to merge or divide
+    }
+    get calm() { return !!this.B && this.B.dev < 0.004; }
+    opt() {
+      const R = this.R, T = beat(R), k = Math.max(0.06, S.wobble / 100);
+      return { sig: sigma(R), nu: 0.03 * (1 + 3 * smooth(0.10, 0.04, R / sc)) * Math.sqrt(sigma(R) * R), tau: 1 / (2.5 / S.wobbleTime * Math.pow(R0 / R, 0.7) + (k < 1 ? (1 / k - 1) * 0.5 / T : 0)), spin2: 0, stretch: 0, soft: k };
+    }
+    omega() { const I = this.M ? this.M.I : this.B.I; return [this.spin[0] / I, this.spin[1] / I, this.spin[2] / I]; }
+    shape(dt) {
+      const o = this.opt(), w = this.omega(), w2 = V3.dot(w, w), f = Math.exp(-dt / 14); o.spin2 = w2; o.stretch = 0.083 * w2 * this.R ** 3 / o.sig;
+      for (let i = 0; i < 3; i++) this.spin[i] *= f; if (w2 > 1e-10) this.ax = V3.norm(V3.add(this.ax, V3.cross(w, this.ax), dt));
+      if (this.M) {
+        o.ext = this.pull; if (this.cut) o.breaks = () => this.breaks(); const M = this.M, z = M.z.slice(), v = M.v.slice(), V = M.V.slice(); M.step(dt, o);
+        if (!(M.z[N] - M.z[0] < 40 * this.R)) { bad++; M.z.set(z); M.V.set(V); for (let i = 0; i <= N; i++) M.v[i] = v[i] * 0.3; M.balance(); M.measure(); if (++this.trouble > 3) { this.M = null; this.B = new Ball(this.R); this.trouble = 0; return; } }      // the numbers broke: better a moment of calm than a broken drop (counted in __lm.bad)
+        if (!this.pull) { this.still += dt; const B = ring(M, o, this.still > 4 * beat(this.R) ? 8 : 2.5); if (B) { this.B = B; this.M = null; this.still = 0; } }
+      } else { const B = this.B; if (B.dev > 2e-4 || this.lean || o.stretch > 1e-5) B.step(dt, o); else if (B.dev > 0) { B.s.fill(0); B.w.fill(0); B.restK = 0; B.shape(); } }
+      // the slight stretch, which also breathes; nothing of it is left when two drops meet
+      const T = beat(this.R), b = 1 / o.tau, W2 = 8 / (T * T), h = 1 - this.hold, A = 0.032 * h * Math.min(1.5, S.wobble / 100) * Math.sin(time * TAU / (7 + 14 * this.R) + this.ph[0]), q = this.ph[1] + time * TAU / 83, e = 0.8 * Math.sin(time * TAU / 131 + this.ph[2]);
+      const n = [Math.cos(q) * Math.cos(e), Math.sin(q) * Math.cos(e), Math.sin(e)], to = [A * (n[0] * n[0] - 1 / 3), A * (n[1] * n[1] - 1 / 3), A * (n[2] * n[2] - 1 / 3), A * n[0] * n[1], A * n[0] * n[2], A * n[1] * n[2]], d = b + this.hold * 2.5 / T;
+      const m = Math.max(1, Math.ceil(dt / (0.25 * T))), g = dt / m, D = this.dent; for (let k = 0; k < m; k++) {
+        for (let i = 0; i < 6; i++) { this.Qd[i] = (this.Qd[i] + g * W2 * (to[i] - this.Q[i])) / (1 + 2 * d * g); this.Q[i] += g * this.Qd[i]; }
+        D.v = (D.v + g * 1.6 * W2 * (D.to * h - D.a)) / (1 + 2 * (d + 0.8 / T) * g); D.a += g * D.v;
+      }
+      let s = 0; for (const x of this.Q) s = Math.max(s, Math.abs(x)); if (s > 0.22) for (let i = 0; i < 6; i++) { this.Q[i] *= 0.22 / s; this.Qd[i] *= 0.5; }
+      const G = this.glow; G.g *= Math.exp(-dt / 0.55); G.r += dt * 0.12; G.p = V3.add(G.p, this.u, dt);
+    }
+    breaks() {                                               // where the thread is thin enough to snap, or 0. Looked up in every small step, because at the end it collapses within milliseconds
+      const M = this.M, w = M.waist(), R = ev && ev.R || this.R; if (!w || w[2] > 0.1 || w[1] > 0.016 * R || M.z[N] - M.z[0] < 2.3 * this.R || w[0] < 4 || w[0] > N - 4) return 0;
+      let m = 0, t = 0; for (let k = 0; k < N; k++) { t += M.V[k]; if (k < w[0]) m += M.V[k]; } return Math.min(m, t - m) < 4 / 3 * (0.05 * R) ** 3 ? 0 : w[0];      // (no dust)
+    }
+    resize(k) { this.R *= k; if (this.M) this.M.scale(k); if (this.B) this.B.scale(k); }
+    tip() { return this.B.r[0] - this.B.zc; }                // from the centre of mass to the end towards +ax
+  }
+
+  // ---------------- merging and dividing ----------------
+  function touch(a, b) {                                     // two drops become one body; nothing on the screen changes in that moment
+    const ax = a.ax, A = melt(a.B, a.opt()), C = melt(b.B, b.opt()), z = C.z.slice().reverse(), v = C.v.slice().reverse(), V = C.V.slice().reverse(); for (let i = 0; i <= N; i++) { C.z[i] = -z[i]; C.v[i] = -v[i]; } C.V.set(V);
+    const ma = a.R ** 3, mb = b.R ** 3, m = ma + mb, u = [0, 1, 2].map(i => (a.u[i] * ma + b.u[i] * mb) / m), ua = V3.dot(V3.add(a.u, u, -1), ax), ub = V3.dot(V3.add(b.u, u, -1), ax); for (let i = 0; i <= N; i++) { A.v[i] += ua; C.v[i] += ub; }
+    const D = new Drop(Math.cbrt(m), [0, 0, 0]), M = join(A, C), tip = A.z[N]; D.M = M; D.B = null; const c = M.measure();
+    D.p = V3.add(a.p, ax, c); D.u = u; D.ax = ax.slice(); const L = V3.cross(V3.add(b.p, a.p, -1), V3.add(b.u, a.u, -1)); for (let i = 0; i < 3; i++) D.spin[i] = L[i] * ma * mb / (m * m); for (let i = 0; i < 6; i++) D.Q[i] = (a.Q[i] * ma + b.Q[i] * mb) / m;
+    D.glow = { p: V3.add(a.p, ax, tip), g: Math.max(a.glow.g, b.glow.g), r: a.glow.r }; D.hold = 1; D.ph = ma > mb ? a.ph : b.ph; drops = drops.filter(x => x !== a && x !== b); drops.push(D); return D;
+  }
+  const lin = (Q, a) => [a[0] * (1 + Q[0]) + a[1] * Q[3] + a[2] * Q[4], a[0] * Q[3] + a[1] * (1 + Q[1]) + a[2] * Q[5], a[0] * Q[4] + a[1] * Q[5] + a[2] * (1 + Q[2])];      // (1 + Q) a
+  function snap(d, i) {                                      // the thread has become so thin that it breaks
+    const M = d.M, out = [], w = d.omega(), side = V3.cross(w, d.ax); for (const [p, q] of [[0, i], [i, N]]) {
+      const X = part(M, p, q); let m = 0, c = 0, u = 0; for (let k = p; k < q; k++) { m += M.V[k]; c += M.V[k] * (M.z[k] + M.z[k + 1]) / 2; u += M.V[k] * (M.v[k] + M.v[k + 1]) / 2; } c /= m; u /= m;
+      const D = new Drop(X.R, [0, 0, 0]); X.measure(); D.M = X; D.B = null; D.p = V3.add(d.p, lin(d.Q, d.ax), c); D.u = V3.add(V3.add(d.u, d.ax, u), side, c); D.ax = d.ax.slice(); D.spin = w.map(x => x * X.I); D.Q = d.Q.slice(); D.Qd = d.Qd.slice(); D.hold = 1; D.cut = D.busy = true; out.push(D);
+    }
+    drops = drops.filter(x => x !== d); drops.push(...out); return out;
+  }
+
+  // ---------------- who is there ----------------
+  const halfW = () => W / unit, halfH = () => H / unit, here = () => drops.filter(d => !d.leave), edge = d => Math.min(halfW() - Math.abs(d.p[0]), halfH() - Math.abs(d.p[1]));
+  function ladder(n) { const v = S.variety / 100, a = []; for (let i = 0; i < n; i++) a.push(sc * Math.exp(mix(Math.log(0.135), Math.log(0.235 * Math.pow(0.2, n > 1 ? i / (n - 1) : 0.4)), v))); return a; }      // radii, largest first
+  function populate() {
+    drops = []; for (const R of ladder(S.count)) {
+      let best = null, bd = -1e9; for (let k = 0; k < 60; k++) { const p = [(2 * rand() - 1) * Math.max(0.1, halfW() - R - 0.15), (2 * rand() - 1) * Math.max(0.1, halfH() - R - 0.15), gauss() * 0.15]; let q = 9; for (const d of drops) q = Math.min(q, Math.hypot(p[0] - d.p[0], p[1] - d.p[1]) - d.R - R); q = Math.min(q, 0.7) + 0.1 * rand(); if (q > bd) { bd = q; best = p; } }
+      const d = new Drop(R, best); d.u = drift(d); d.born = time - 100; drops.push(d);
+    }
+  }
+  function refit() { const h = here().sort((a, b) => b.R - a.R), r = ladder(h.length); h.forEach((d, i) => { d.goal = d.busy ? 0 : r[i]; }); }      // all sizes ease to a fitting set
+  function recount() {                                       // setting "number of drops": new ones drift in from outside, surplus ones drift out
+    let h = here(); for (; h.length > S.count; h = here()) { const f = h.filter(d => !d.busy && d.B); if (!f.length) break; f.sort((a, b) => edge(a) - edge(b)); f[0].leave = true; }
+    for (; h.length < S.count; h = here()) { const back = drops.find(d => d.leave); if (back) { back.leave = false; continue; } const R = 0.1 * sc, s = rand() < 0.5 ? -1 : 1, v = rand() < halfW() / (halfW() + halfH()); drops.push(new Drop(R, v ? [(2 * rand() - 1) * halfW() * 0.7, s * (halfH() + R + 0.1), 0] : [s * (halfW() + R + 0.1), (2 * rand() - 1) * halfH() * 0.7, 0])); }
+    refit();
+  }
+  function grow(dt) {                                        // sizes follow the settings smoothly
+    const k = Math.exp(clamp(Math.log(S.size / 100 / sc), -dt * 0.8, dt * 0.8)); if (Math.abs(k - 1) > 1e-9) { sc *= k; for (const d of drops) { d.resize(k); d.goal *= k; } }
+    for (const d of drops) if (d.goal) { const q = d.goal / d.R; if (d.busy || Math.abs(q - 1) < 1e-3) d.goal = 0; else d.resize(Math.pow(q, Math.min(1, dt / 1.5))); }
+    const h = here(), want = ladder(S.count).reduce((a, r) => a + r ** 3, 0), have = h.reduce((a, d) => a + d.R ** 3, 0); if (have && !h.some(d => d.busy || d.goal)) { const q = 1 + clamp(want / have - 1, -0.5, 0.5) * dt / 1800; for (const d of h) if (d.calm) d.resize(q); }      // keeps the sum right over weeks, far too slow to see
+  }
+
+  // ---------------- movement ----------------
+  const drift = d => { const v = 0.020 * S.speed / 100 * Math.pow(0.15 / Math.max(d.R, 0.04), 0.25), a = d.ph[0] + 1.9 * Math.sin(time * TAU / 173 + d.ph[1]) + 1.3 * Math.sin(time * TAU / 97 + d.ph[2]) + time * TAU / 1370; return [v * Math.cos(a), v * Math.sin(a), 0.5 * v * Math.sin(time * TAU / 149 + d.ph[3])]; };
+  function move(dt) {
+    const X = halfW(), Y = halfH(), sp = Math.max(0.3, S.speed / 100);
+    drops = drops.filter(d => !(d.leave && (Math.abs(d.p[0]) > X + d.R + 0.15 || Math.abs(d.p[1]) > Y + d.R + 0.15)));
+    for (const d of drops) {
+      const a = [0, 0, 0], to = drift(d), steer = ev && ev.kind === 'merge' && !ev.met && (d === ev.a || d === ev.b), k = 1 / (d.busy && !steer ? 11 : 7);
+      if (!steer || ev.tc - time > 1.5) for (let j = 0; j < 3; j++) a[j] += (to[j] - d.u[j]) * k * (steer ? 0.3 : 1);
+      a[2] -= d.p[2] * 0.02;
+      if (d.cut && !d.M) { const v = V3.len(d.u), f = Math.min(3, 25 * Math.max(0, v - 0.07)); for (let j = 0; j < 3; j++) a[j] -= d.u[j] * f; }      // a recoiling bead must not shoot away
+      if (d.leave) { const s = X - Math.abs(d.p[0]) < Y - Math.abs(d.p[1]) ? 0 : 1; a[s] += 0.02 * sp * Math.sign(d.p[s] || 1); }
+      else for (const [s, L] of [[0, X], [1, Y]]) { const o = Math.abs(d.p[s]) - Math.max(0.05, L - d.R * 1.25 - 0.10), g = Math.sign(d.p[s]); if (o > 0) a[s] -= g * (Math.min(0.12 * o + 0.004, 0.08) + 0.5 * Math.max(0, d.u[s] * g) * Math.min(1, o / 0.1)); }      // turns round softly at the edge of the screen
+      for (const b of drops) if (b !== d) {                  // they slip past each other; a pair that is to meet does not avoid itself
+        if (steer && (b === ev.a || b === ev.b)) continue; const both = d.busy && b.busy; if (d.busy && !b.busy && !steer) continue;
+        const x = d.p[0] - b.p[0], y = d.p[1] - b.p[1], l = Math.hypot(x, y) || 1e-3, o = (b.M ? Math.max(b.M.z[N], -b.M.z[0]) : b.R) + d.R + (b.busy && !both ? 0.20 : 0.12) - l; if (o <= 0) continue;
+        const f = Math.min(3 * o * o + 0.02 * o, 0.05) * (steer ? 0.5 : 1) * Math.min(1, (b.R / d.R) ** 1.5 + 0.15); a[0] += x / l * f; a[1] += y / l * f; a[2] += f * 0.4 * (d.id > b.id ? 1 : -1);
+      }
+      if (steer) {                                           // the gentlest push that brings it to the meeting point at the right time and speed
+        const t = ev.tc - time, g = ev.go[d === ev.a ? 0 : 1]; if (t > 1.0) for (let j = 0; j < 3; j++) a[j] += clamp(6 * (g.p[j] - d.p[j] - d.u[j] * t) / (t * t) - 2 * (g.u[j] - d.u[j]) / t, -0.06, 0.06);
+      }
+      if (hand.on > 0.01 && S.push > 0) {                    // the cursor: a finger in water
+        const x = d.p[0] - hand.x, y = d.p[1] - hand.y, l = Math.hypot(x, y) || 1e-3, q = smooth(d.R + 0.34, d.R * 0.6, l) * hand.on * S.push / 100, v = Math.min(1, Math.hypot(hand.vx, hand.vy) / 1.5), f = q * (0.16 + 0.5 * v) * Math.min(1.4, Math.sqrt(0.12 / d.R));
+        a[0] += x / l * f + hand.vx * q * 0.05; a[1] += y / l * f + hand.vy * q * 0.05; d.dent.to = -0.23 * Math.min(1.3, q * (0.7 + 0.6 * v));
+        if (q > 0.002) { const w = Math.abs(d.dent.a) < 0.01 ? 1 : 1 - Math.exp(-dt * 5), e = d.dent.d; d.dent.d = V3.norm([mix(e[0], -x / l, w), mix(e[1], -y / l, w), mix(e[2], -0.45, w)]); }
+      } else d.dent.to = 0;
+      for (let j = 0; j < 3; j++) d.u[j] += a[j] * dt; const v = V3.len(d.u), q = v > 0.5 ? 0.5 / v : 1; for (let j = 0; j < 3; j++) { d.u[j] *= q; d.p[j] += d.u[j] * dt; } d.p[2] = clamp(d.p[2], -0.6, 0.6);
+    }
+  }
+
+  // ---------------- the director: who meets whom, when and where; who divides ----------------
+  // ev: what is going on, one thing at a time. merge: a, b, tc (time of contact), go (where each has to be then, and how fast). split: d.
+  let ev = null, nextAt = 0, next = ''; const spots = [], clock = { contact: -1, snap: -1 };
+  const gap = () => S.every * (0.78 + 0.44 * rand()), free = () => here().filter(d => !d.busy && d.calm && !d.goal && edge(d) > 0);
+  // how far a set of sizes is from the wanted spread (one or two large, a few medium, some small); merges and splits are chosen to keep that up
+  const misfit = r => { r.sort((a, b) => b - a); const l = ladder(r.length); return r.reduce((a, x, i) => a + Math.abs(Math.log(x / l[i])), 0); };
+  function choosePair() {
+    const f = free(), L = [], all = here(); for (const a of f) for (const b of f) {
+      if (a === b || a.R < b.R || (a.R === b.R && a.id > b.id)) continue; const q = b.R / a.R, R = Math.cbrt(a.R ** 3 + b.R ** 3) / sc, k = q > 0.68 && b.R > 0.07 * sc ? 'equal' : q > 0.4 ? 'middle' : 'small', l = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]);
+      L.push({ a, b, k, s: l * 0.8 + 0.6 * rand() + Math.max(0, R - 0.285) * 60 + (b.R < 0.05 * sc && time - b.born < 70 ? 1.5 : 0) + 0.45 * misfit([...all.filter(d => d !== a && d !== b).map(d => d.R), R * sc]) });
+    }
+    if (!L.length) return null; const x = rand(), want = x < 0.42 ? 'equal' : x < 0.66 ? 'middle' : 'small', m = L.filter(p => p.k === want && p.s < 4); return (m.length ? m : L).reduce((p, q) => q.s < p.s ? q : p);
+  }
+  function planMerge({ a, b }, T) {
+    const wa = a.R ** 3 / (a.R ** 3 + b.R ** 3), wb = 1 - wa, sp = Math.sqrt(Math.max(0.3, S.speed / 100)), dir = V3.norm([b.p[0] - a.p[0], b.p[1] - a.p[1], 0]), tw = (rand() - 0.5) * 1.5, c = Math.cos(tw), s = Math.sin(tw), n = V3.norm([c * dir[0] - s * dir[1], s * dir[0] + c * dir[1], (rand() - 0.5) * 0.5]);
+    const cx = a.p[0] * wa + b.p[0] * wb, cy = a.p[1] * wa + b.p[1] * wb, r = a.R + b.R, lx = Math.max(0, halfW() - r * 1.5 - 0.12), ly = Math.max(0, halfH() - r * 1.5 - 0.12); let m = null, best = -1e9;      // where: near the two, but far from the last few meetings (burn-in)
+    for (let k = 0; k < 10; k++) { const A = rand() * TAU, l = 0.4 * Math.sqrt(rand()), p = [clamp(cx + l * Math.cos(A), -lx, lx), clamp(cy + l * Math.sin(A), -ly, ly), 0]; let q = 1; for (const o of spots) q = Math.min(q, Math.hypot(p[0] - o[0], p[1] - o[1])); if (q > best) { best = q; m = p; } }
+    spots.push(m); if (spots.length > 6) spots.shift();
+    const vc = (0.045 + 0.045 * rand()) * sp, vt = (rand() < 0.4 ? 0.06 + 0.08 * rand() : 0.03 * rand()) * (rand() < 0.5 ? -1 : 1) * sp, t = V3.norm([-n[1], n[0], 0]), u0 = [gauss() * 0.008, gauss() * 0.008, 0], k = 1.03;      // vc: closing speed, vt: sideways, so that they graze and turn as they join
+    a.busy = b.busy = true; a.spin = [0, 0, 0]; b.spin = [0, 0, 0];
+    ev = { kind: 'merge', a, b, vc, tc: time + T, t: 0, met: false, go: [{ p: V3.add(m, n, -r * wb * k), u: V3.add(V3.add(u0, n, vc * wb), t, vt * wb) }, { p: V3.add(m, n, r * wa * k), u: V3.add(V3.add(u0, n, -vc * wa), t, -vt * wa) }] };
+  }
+  function planSplit(d, dir) {
+    d.busy = true; d.goal = 0; let best = -1e9, zs = 0; if (dir) d.ax = dir; else for (let k = 0; k < 8; k++) { const a = rand() * TAU, c = Math.cos(a), s = Math.sin(a), q = Math.min(0.1, halfW() - Math.abs(d.p[0]) - 3.4 * d.R * Math.abs(c), halfH() - Math.abs(d.p[1]) - 3.4 * d.R * Math.abs(s)) + 0.05 * rand(); if (q > best) { best = q; d.ax = V3.norm([c, s, (rand() - 0.5) * 0.4]); } }      // along a way that has room for it
+    best = 1e9; for (let k = 0; k < 6; k++) { const x = 0.85 * rand(), f = 0.5 - 0.31 * x, q = misfit([...here().filter(o => o !== d).map(o => o.R), d.R * Math.cbrt(f), d.R * Math.cbrt(1 - f)]) + rand(); if (q < best) { best = q; zs = x; } }
+    const w = (rand() < 0.5 ? -1 : 1) * (0.03 + 0.07 * rand()) * 0.4 * d.R * d.R; d.spin = V3.norm(V3.cross(d.ax, V3.cross([0, 0, 1], d.ax))).map(x => x * w);      // it turns a little meanwhile
+    ev = { kind: 'split', d, t: 0, zs: (rand() < 0.5 ? -1 : 1) * zs, P: 0, stage: 'sway', sway: (4.2 + 1.6 * rand()) * beat(d.R), met: false };
+  }
+  function direct(dt) {
+    if (!ev) {
+      const left = nextAt - time; if (left > 26) return; const n = here().length, t = S.count, f = free(), big = f.filter(d => d.R > 0.13 * sc && edge(d) > Math.min(d.R * 1.9, 0.5)).sort((a, b) => b.R - a.R);
+      if (!next) next = n < t ? 'split' : n > t ? 'merge' : rand() < 0.5 ? 'split' : 'merge'; if (n >= t + 3 || n > D_MAX - 4) next = 'merge'; if (n < 2) next = 'split';
+      if (next === 'split') { if (left > 14) return; if (big.length) { planSplit(big[rand() < 0.65 || big.length < 2 ? 0 : 1]); next = ''; } else if (left < -20 && n > Math.max(1, t * 0.6)) next = 'merge'; return; }
+      if (f.length < 2) return; const P = choosePair(), T = clamp(Math.hypot(P.a.p[0] - P.b.p[0], P.a.p[1] - P.b.p[1]) / (0.05 * Math.max(0.3, S.speed / 100)), 10, 26); if (left <= T) { planMerge(P, T); next = ''; } return;
+    }
+    ev.t += dt;
+    if (ev.kind === 'merge' && !ev.met) {
+      const { a, b } = ev; let dir = V3.add(b.p, a.p, -1); const l = V3.len(dir); dir = V3.norm(dir); const g = l - a.tip() - b.tip(), left = Math.max(g, 0) / ev.vc;
+      for (const [d, s, o] of [[a, 1, b], [b, -1, a]]) {     // the facing sides rise towards each other
+        d.ax = dir.map(x => x * s); d.hold = Math.max(d.hold, smooth(5, 1.2, left)); const e = smooth(1.7, 0, left) * 0.13 * Math.min(1, 0.3 + 0.7 * o.R / d.R); d.lean = e; for (let k = 2; k <= NL; k++) d.B.to[k] = e * BULGE[k];
+        d.glow.p = V3.add(a.p, dir, a.tip() + g / 2); d.glow.g = smooth(1.5, 0.1, left); d.glow.r = 0.5 * Math.min(a.R, b.R);
+      }
+      if (g <= 0) { const D = touch(a, b); D.busy = true; ev.d = D; ev.met = true; ev.at = time; nextAt = time + gap(); clock.contact = time; }
+      else if (time > ev.tc + 1.5) {                         // missed (pushed away by the cursor): try again, or give up
+        if (l > a.R + b.R + 0.5 || ev.t > 90) { for (const d of [a, b]) { d.busy = false; d.lean = 0; d.B.to.fill(0); d.glow.g = 0; } ev = null; nextAt = time + 20; return; }
+        const m = V3.add(a.p, b.p).map(x => x / 2), r = a.R + b.R, wa = a.R ** 3 / (a.R ** 3 + b.R ** 3); ev.tc = time + 3.5; ev.go = [{ p: V3.add(m, dir, -r * (1 - wa)), u: dir.map(x => x * ev.vc * (1 - wa)) }, { p: V3.add(m, dir, r * wa), u: dir.map(x => -x * ev.vc * wa) }];
+      }
+    } else if (ev.kind === 'merge') { const d = ev.d, t = time - ev.at; d.hold = smooth(5, 2, t); if (t > 3 && d.B && (d.B.dev < 0.04 || t > 16)) { d.busy = false; ev = null; } }
+    else if (ev.stage === 'sway') {                          // it starts to sway, more and more ...
+      const d = ev.d, s = ev.t / beat(d.R), k = 0.16 * smooth(0, 4, s); d.hold = Math.min(1, d.hold + dt / 3); d.lean = 1; d.B.to.fill(0); d.B.to[2] = k * Math.sin(s * 2.7); d.B.to[3] = -k * 0.35 * Math.sign(ev.zs) * Math.sin(s * 2.7);
+      if (ev.t >= ev.sway && d.B.s[2] > 0 && d.B.w[2] > 0) { d.M = melt(d.B, d.opt()); d.B = null; d.lean = 0; d.still = 0; d.cut = true; d.pull = () => 0; ev.stage = 'pull'; }
+    } else if (ev.stage === 'pull') {                        // ... is stretched, until surface tension itself pinches off the waist
+      const d = ev.d, R = d.R, T = beat(R), M = d.M, w = M.waist(), thin = w && w[2] < 0.05 && M.z[N] - M.z[0] > 2.6 * R, rate = (M.v[N] - M.v[0]) * T / R; ev.P = thin ? ev.P * Math.exp(-2.5 * dt / T) : Math.max(0, ev.P + (rate < 0.46 ? 1 : -1) * 0.5 * dt / T);
+      const f = ev.P * sigma(R) / (R * R), z0 = ev.zs * R; d.pull = z => f * Math.tanh((z - z0) / (0.5 * R));
+    } else { const L = drops.filter(d => d.cut); for (const d of L) d.hold = Math.max(0, d.hold - dt / 5); if (time - ev.at > 3 && (L.every(d => d.B && d.B.dev < 0.05) || time - ev.at > 14)) { for (const d of L) d.cut = d.busy = false; ev = null; } }
+    for (const d of drops.slice()) if (d.cut && d.M) {
+      const w = d.breaks(), R = d.R; if (!w) continue; snap(d, w);
+      if (ev && ev.stage === 'pull') { ev.stage = 'apart'; ev.R = R; ev.at = time; ev.met = true; nextAt = time + gap(); clock.snap = time; }
+    }
+  }
+
+  // ---------------- simulation ----------------
+  function step(dt) {
+    dt = clamp(dt, 0, 1); for (let n = Math.max(1, Math.ceil(dt * 60 - 0.01)), h = dt / n, i = 0; i < n; i++) {
+      time += h; hand.on = Math.max(0, hand.on - (hand.idle > 3 ? h / 1.5 : 0)); hand.idle += h; hand.vx *= Math.exp(-h * 8); hand.vy *= Math.exp(-h * 8);
+      grow(h); direct(h); move(h);
+      for (const d of drops) { if (!d.busy) { d.hold = Math.max(0, d.hold - h / 4); if (d.lean) { d.lean = 0; if (d.B) d.B.to.fill(0); } } d.shape(h); }
+      knock(h); tint(h);
+    }
+    frame();
+  }
+
+  // =====================================================================================================
+  // WebGL2 renderer. The drops are ray-marched one by one, each only inside its own square; HDR target, bloom, tone mapping.
+  // =====================================================================================================
+  const CAM = 7, D_MAX = 24, NP = 512, L_MAX = 6;            // camera distance; most drops at a time; samples of an outline; lights
+  function createGL(cv) {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
+    if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+
+    const HEAD = `#version 300 es
+      precision highp float; precision highp int; precision highp sampler2D;
+      uniform vec2 uC, uRes; uniform float uR; uniform sampler2D uBody;`;             // centre (px), canvas (px), px per unit; the drops, one row each
+    const QVS = `#version 300 es
+      out vec2 vUv; void main() { vUv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0; gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0); }`;
+    const MVS = `${HEAD}
+      flat out int vI;
+      void main() {                                          // the square that the drop can reach on the screen
+        vec4 b = texelFetch(uBody, ivec2(0, gl_InstanceID), 0); float s = ${CAM}.0 / max(${CAM}.0 + b.z, 1.0), r = b.w * s * 1.03 + 2.0 / uR; vI = gl_InstanceID;
+        vec2 p = b.xy * s + (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * r; gl_Position = vec4((uC + p * uR) / uRes * 2.0 - 1.0, 0.0, 1.0);
+      }`;
+    const AK = (256 / Math.PI).toFixed(6);
+    const MFS = `${HEAD}
+      flat in int vI; out vec4 o; uniform sampler2D uLine; uniform int uN, uL; uniform vec4 uLc[${L_MAX}], uLt[${L_MAX}], uLb[${L_MAX}]; uniform vec3 uCol[${L_MAX}]; uniform float uBr, uEdge;
+      struct Drop { vec3 c; float rb; mat3 m; float kind, z0, z1; vec4 dent; float R, hollow; int i; };
+      Drop get(int i) {
+        vec4 a = texelFetch(uBody, ivec2(0, i), 0), b = texelFetch(uBody, ivec2(1, i), 0), c = texelFetch(uBody, ivec2(2, i), 0), d = texelFetch(uBody, ivec2(3, i), 0), f = texelFetch(uBody, ivec2(5, i), 0);
+        return Drop(a.xyz, a.w, transpose(mat3(b.xyz, c.xyz, d.xyz)), b.w, c.w, d.w, texelFetch(uBody, ivec2(4, i), 0), f.x, f.y, i);      // m: world -> the drop's own axes, undoing its slight stretch
+      }
+      // the outline, smooth enough (cubic B-spline) that reflections show no steps: value, slope per sample
+      vec2 line(int i, float x, int n) {
+        float f = floor(x), t = x - f, u = 1.0 - t; int k = int(f); ivec4 q = clamp(ivec4(k - 1, k, k + 1, k + 2), 0, n - 1);
+        vec4 v = vec4(texelFetch(uLine, ivec2(q.x, i), 0).r, texelFetch(uLine, ivec2(q.y, i), 0).r, texelFetch(uLine, ivec2(q.z, i), 0).r, texelFetch(uLine, ivec2(q.w, i), 0).r);
+        return vec2(dot(v, vec4(u * u * u, 3.0 * t * t * t - 6.0 * t * t + 4.0, 3.0 * u * u * u - 6.0 * u * u + 4.0, t * t * t)), dot(v, vec4(-3.0 * u * u, 9.0 * t * t - 12.0 * t, 12.0 * u - 9.0 * u * u, 3.0 * t * t))) / 6.0;
+      }
+      // negative inside; g: its gradient. field / length(g) is about the distance
+      float field(Drop D, vec3 p, out vec3 g) {
+        float l2 = max(dot(p, p), 1e-9), l = sqrt(l2), F; vec3 e = p / l;
+        if (D.kind < 0.5) {                                  // merging or dividing: radius^2 along the axis
+          float w = p.z - D.z0, v = D.z1 - p.z, L = D.z1 - D.z0, u = w / L; vec2 q = line(D.i, clamp(u, 0.0, 1.0) * ${NP}.0 - 0.5, ${NP}); if (u < 0.0 || u > 1.0) q.y = 0.0;
+          F = dot(p.xy, p.xy) - q.x * w * v; g = vec3(2.0 * p.xy, -(q.x * (v - w) + q.y * ${NP}.0 / L * w * v));
+        } else {                                             // ringing: radius^2 by angle
+          float h = length(p.xy), s = max(h / l, 1e-4); vec2 q = line(D.i, atan(h, p.z) * ${AK} - 0.5, 256);
+          F = l2 - q.x; g = 2.0 * p - q.y * ${AK} * (e * e.z - vec3(0.0, 0.0, 1.0)) / (l * s);
+        }
+        if (D.dent.w != 0.0) { float c = dot(e, D.dent.xyz), x = exp(6.0 * (c - 1.0)) * D.dent.w * -2.0 * D.R * D.R; F += x + D.dent.w * D.R * D.R / 6.0; g += 6.0 * x / l * (D.dent.xyz - c * e); }
+        return F;
+      }
+      // light of the room from the direction r, as seen from p; w: how much of the room one pixel sees (keeps thin reflections clean)
+      vec3 room(vec3 p, vec3 r, vec3 n, float w, float side) {
+        vec3 c = vec3(0.0), q = normalize(r * 5.0 + p); vec2 rd = n.xy / max(length(n.xy), 1e-3); float back = max(1.0 - r.z, 0.0), rim = 1.6 * side * exp(-back / uEdge), sheen = 0.20 * side * exp(-back / (uEdge * 7.0 + 0.05));
+        for (int i = 0; i < uL; i++) {
+          float z = dot(q, uLc[i].xyz), k = uLb[i].w; if (k < 0.002) continue;
+          if (z > 0.05) {
+            vec2 a = abs(vec2(atan(dot(q, uLt[i].xyz), z), asin(clamp(dot(q, uLb[i].xyz), -1.0, 1.0)))), h = vec2(uLc[i].w, uLt[i].w), e = sqrt(h * h + w * w), x = a / e; x *= x; x *= x * x;
+            if (a.x < e.x * 1.5 && a.y < e.y * 1.5) c += uCol[i] * k * exp(-x.x) * (0.55 * exp(-x.y) + 0.9 * exp(-5.0 * a.y * a.y / (e.y * e.y))) * h.x * h.y / (e.x * e.y) * (0.45 + 0.55 * cos(1.5 * a.x / e.x));
+          }
+          // the faint shine from behind the drop: a hair line along its edge, in the colour of the lights on that side
+          float m = max(dot(rd, normalize(uLc[i].xy + 1e-4)), 0.0); m *= m; c += uCol[i] * min(k, 1.0) * (m * m * rim + m * sheen);
+        }
+        return c;
+      }
+      float fresnel(float c) { c = 1.0 - clamp(c, 0.0, 1.0); return 0.30 + 0.70 * c * c * c; }
+      vec3 world(Drop D, vec3 g) { return normalize(g * D.m); }
+      bool bounce(Drop D, vec3 from, vec3 d, out vec3 n, out float t) {                       // does the reflected ray hit this drop?
+        vec3 q = from - D.c; float b = dot(q, d), h = b * b - dot(q, q) + D.rb * D.rb; n = vec3(0.0); t = 1e9; if (h < 0.0) return false; h = sqrt(h); if (h < b) return false;
+        t = max(-b - h, 0.0); float e = h - b; vec3 O = D.m * q, V = D.m * d, g;
+        float F, l, s; for (int i = 0; i < 26; i++) { F = field(D, O + V * t, g); l = length(g); s = dot(g, V); if (F < 0.004 * l * D.R) { if (s < 0.0) { n = world(D, g); return true; } } t += s < 0.0 ? min(F / -s, 3.0 * F / l) : max(F / l, 0.02 * D.R); if (t > e) return false; }
+        n = world(D, g); return F < 0.05 * l * D.R && s < 0.0;
+      }
+      void main() {
+        Drop D = get(vI); vec2 xy = (gl_FragCoord.xy - uC) / uR; vec3 d = normalize(vec3(xy, ${CAM}.0)), eye = vec3(0.0, 0.0, -${CAM}.0), q = eye - D.c;
+        float b = dot(q, d), px = -b / (uR * ${CAM}.0), rb = D.rb + 2.0 * px, h = b * b - dot(q, q) + rb * rb; if (h < 0.0) discard; h = sqrt(h);
+        float t = -b - h, e = h - b, near = 1e9, tn = t, tp = t, sp = -1.0; vec3 O = D.m * q, V = D.m * d, g; bool hit = false;
+        // Newton's method along the ray; where the ray only grazes the drop, the closest point is kept, for a smooth edge
+        for (int i = 0; i < 44; i++) {
+          float F = field(D, O + V * t, g), l = length(g), s = dot(g, V), k = F / l; if (k < 0.02 * px) {                                // in a hollow the last step can land inside the metal: go back to the surface itself
+            hit = true; float lo = tp, hi = t; for (int j = 0; j < 5 && abs(F) > 0.0005 * px * l; j++) { if (F < 0.0) hi = t; else lo = t; float m = s < -1e-4 * l ? t - F / s : lo; if (F > 0.0) hi = max(hi, m); t = m > lo && m < hi ? m : F < 0.0 ? 0.5 * (lo + hi) : m; F = field(D, O + V * t, g); l = length(g); s = dot(g, V); } break;
+          }
+          if (s > 0.0 && sp < 0.0) {
+            float m = mix(tp, t, sp / (sp - s)), F2 = field(D, O + V * m, g), k2 = F2 / length(g);
+            if (k2 < 0.02 * px) { hit = true; float lo = tp; t = max(lo, m - sqrt(max(-F2, 0.0) * 2.0 * (t - tp) / (s - sp))); for (int j = 0; j < 2; j++) { F2 = field(D, O + V * t, g); s = dot(g, V); if (s < -0.02 * length(g)) t = clamp(t - F2 / s, lo, m); } break; }
+            if (k2 < near) { near = k2; tn = m; }
+          }
+          if (k < near) { near = k; tn = t; }
+          tp = t; sp = s; t += s < 0.0 ? max(min(F / -s, 3.0 * k), 0.1 * px) : max(k, 0.02 * D.R); if (t > e) break;
+        }
+        float cov = 1.0; if (!hit) { cov = clamp(1.0 - near / px, 0.0, 1.0); if (cov <= 0.0) discard; t = tn; }
+        vec3 P = eye + d * t; field(D, O + V * t, g); vec3 n = world(D, g); float nv = -dot(n, d); if (nv < 0.0) n = normalize(n + d * nv); nv = max(nv, 0.02);
+        // how strongly the surface is curved decides how much of the room one pixel sees
+        float cr = D.kind < 0.5 ? clamp(0.5 * length(g), 0.02 * D.R, D.R) : 0.8 * D.R, th = 1.2 * px / cr, w = 2.0 * th / max(nv, sqrt(2.0 * th));
+        vec3 r = reflect(d, n), c, nb, n2; float tb = 1e9, t2; int best = -1;
+        for (int i = 0; i < uN; i++) { if (i == vI && D.hollow < 0.5) continue; if (bounce(get(i), i == vI ? P + (r + n) * 0.05 * D.R : P, r, n2, t2) && t2 < tb) { tb = t2; best = i; nb = n2; } }
+        c = room(P, r, n, w, 1.0);
+        if (best >= 0) { float w2 = min(w * (1.0 + 2.5 * tb / texelFetch(uBody, ivec2(5, best), 0).x) + 0.01, 0.6); float s = -dot(r, nb); c = mix(c, room(P + r * tb, reflect(r, nb), nb, w2, 0.5) * fresnel(s) * 0.9, smoothstep(0.0, 0.3, s) * smoothstep(3.5, 1.0, tb / texelFetch(uBody, ivec2(5, best), 0).x)); }      // the other drop, seen in this one
+        c *= fresnel(nv) * uBr;
+        vec4 k = texelFetch(uBody, ivec2(6, vI), 0); float gr = texelFetch(uBody, ivec2(5, vI), 0).z;      // light caught in the narrow gap between two drops about to touch
+        if (k.w > 0.0) { vec3 x = P - k.xyz; c += mix(uCol[0], uCol[1], 0.5 + 0.5 * normalize(n.xy + 1e-5).y) * k.w * exp(-dot(x, x) / (gr * gr)) * pow(1.0 - min(nv, 1.0), 3.0) * 2.2 * uBr; }
+        o = vec4(c * cov, cov);
+      }`;
+
+    // ---- bloom and the final image
+    const DOWNFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uCut; out vec4 o;
+      vec3 s(float x, float y) { vec3 c = min(texture(uT, vUv + uE * vec2(x, y)).rgb, 12.0); if (uCut > 0.0) { float m = max(c.r, max(c.g, c.b)); c *= max(m - uCut, 0.0) / max(m, 1e-4); c /= 1.0 + 0.12 * m; } return c; }
+      void main() { o = vec4(0.125 * (s(-1.0, -1.0) + s(1.0, -1.0) + s(-1.0, 1.0) + s(1.0, 1.0)) + 0.125 * s(0.0, 0.0) + 0.0625 * (s(-2.0, 0.0) + s(2.0, 0.0) + s(0.0, 2.0) + s(0.0, -2.0)) + 0.03125 * (s(-2.0, -2.0) + s(2.0, -2.0) + s(-2.0, 2.0) + s(2.0, 2.0)), 0.0); }`;
+    const UPFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uK; out vec4 o; vec3 s(float x, float y) { return texture(uT, vUv + uE * vec2(x, y)).rgb; }
+      void main() { o = vec4((4.0 * s(0.0, 0.0) + 2.0 * (s(1.0, 0.0) + s(-1.0, 0.0) + s(0.0, 1.0) + s(0.0, -1.0)) + s(1.0, 1.0) + s(-1.0, 1.0) + s(1.0, -1.0) + s(-1.0, -1.0)) / 16.0 * uK, 0.0); }`;
+    const ENDFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT, uBl; uniform float uBr, uGlow, uFrame; out vec4 o;
+      void main() {
+        vec3 c = texture(uT, vUv).rgb + texture(uBl, vUv).rgb * uGlow;
+        float m = max(c.r, max(c.g, c.b)); if (m > 0.0) { float k = 1.0 - exp(-m * 1.15); c = mix(c / m, vec3(1.0), 0.75 * smoothstep(1.8, 9.0, m)) * k; }        // brighter, not paler: only the very brightest turns white
+        c = max(c - 0.008, 0.0) * 1.008 * uBr; float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uFrame, vec2(0.06711056, 0.00583715)))) - 0.5;
+        o = vec4(c + n / 255.0 * smoothstep(0.0, 0.006, max(c.r, max(c.g, c.b))), 1.0);       // dithered (no bands in dark gradients), but black stays exactly black
+      }`;
+
+    // ---- setup ----
+    function compile(vs, fs) {
+      const p = gl.createProgram();
+      const sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, src]) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
+      gl.linkProgram(p); return { p, sh, u: null };
+    }
+    function use(P) {                                        // checked on first use, so all shaders compile in parallel
+      if (!P.u) {
+        P.u = {};
+        if (!gl.getProgramParameter(P.p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(P.p), ...P.sh.map(s => gl.getShaderInfoLog(s))); P.bad = true; }
+        else { const n = gl.getProgramParameter(P.p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P.p, i); P.u[a.name.replace('[0]', '')] = gl.getUniformLocation(P.p, a.name); } }
+      }
+      if (!P.bad) gl.useProgram(P.p);
+      return P.bad ? null : P.u;
+    }
+    const tex = (w, h, f, filter = gl.LINEAR) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, f, w, h);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    const target = (w, h, f) => {
+      const t = tex(w, h, f), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return { t, fb, w, h };
+    };
+    const drop = T => { if (T) { gl.deleteTexture(T.t); gl.deleteFramebuffer(T.fb); } };
+    const bind = (unit, t, u) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); if (u) gl.uniform1i(u, unit); };
+    const into = T => { gl.bindFramebuffer(gl.FRAMEBUFFER, T ? T.fb : null); gl.viewport(0, 0, T ? T.w : cv.width, T ? T.h : cv.height); };
+    const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    let PR, empty, body, line, scene, mips = [];
+    function init() {
+      gl.getExtension('EXT_color_buffer_float');
+      PR = { metal: compile(MVS, MFS), down: compile(QVS, DOWNFS), up: compile(QVS, UPFS), end: compile(QVS, ENDFS) };
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); empty = gl.createVertexArray(); gl.bindVertexArray(empty);
+      body = tex(8, D_MAX, gl.RGBA32F, gl.NEAREST); line = tex(NP, D_MAX, gl.R32F, gl.NEAREST); scene = null; mips = [];
+    }
+    init();
+    function size() {                                        // (re)makes the targets that depend on the canvas
+      const w = cv.width, h = cv.height; gl.activeTexture(gl.TEXTURE0); if (scene && scene.w === w && scene.h === h) return;
+      drop(scene); mips.forEach(drop); mips = []; scene = target(w, h, gl.RGBA16F);
+      for (let i = 0, a = w, b = h; i < 6; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); if (i && Math.min(a, b) < 6) break; mips.push(target(a, b, gl.RGBA16F)); }
+    }
+    const G = {
+      ok: true, gl,
+      draw(f) {
+        size(); let u;
+        bind(0, body); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 8, f.n, gl.RGBA, gl.FLOAT, f.body); bind(1, line); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NP, f.n, gl.RED, gl.FLOAT, f.line);
+        into(scene); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        if (f.n && (u = use(PR.metal))) {
+          gl.uniform2f(u.uC, f.cx, f.cy); gl.uniform2f(u.uRes, cv.width, cv.height); gl.uniform1f(u.uR, f.R); gl.uniform1i(u.uBody, 0); gl.uniform1i(u.uLine, 1); gl.uniform1i(u.uN, f.n); gl.uniform1i(u.uL, f.lights);
+          gl.uniform4fv(u.uLc, f.lc); gl.uniform4fv(u.uLt, f.lt); gl.uniform4fv(u.uLb, f.lb); gl.uniform3fv(u.uCol, f.col); gl.uniform1f(u.uBr, f.shine); gl.uniform1f(u.uEdge, f.edge);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.n);
+        }
+        gl.disable(gl.BLEND);                                // bloom: shrink step by step, then add back up
+        for (let i = 0; i < mips.length; i++) { const s = i ? mips[i - 1] : scene, u = use(PR.down); if (!u) break; into(mips[i]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uCut, i ? 0 : 0.35); tri(); }
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        for (let i = mips.length - 1; i > 0; i--) { const s = mips[i], u = use(PR.up); if (!u) break; into(mips[i - 1]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uK, 0.62); tri(); }
+        gl.disable(gl.BLEND); into(null);
+        if ((u = use(PR.end))) { bind(0, scene.t, u.uT); bind(1, mips[0].t, u.uBl); gl.uniform1f(u.uBr, f.br); gl.uniform1f(u.uGlow, f.glow); gl.uniform1f(u.uFrame, f.frame % 64); tri(); }
+      }
+    };
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); G.ok = false; });
+    cv.addEventListener('webglcontextrestored', () => { init(); G.ok = true; });
+    return G;
+  }
+
+  // ---------------- canvas ----------------
+  const cv = document.getElementById('gl');
+  const GL = createGL(cv);
+  if (!GL) console.warn('Liquid metal: WebGL2 with float render targets is not available, the wallpaper stays black.');
+  let W = 1, H = 1, unit = 1, ready = false;
+  function resize() {
+    const dpr = window.devicePixelRatio || 1, aw = W / unit, ah = H / unit;
+    W = cv.width = Math.max(1, Math.round(window.innerWidth * dpr)); H = cv.height = Math.max(1, Math.round(window.innerHeight * dpr));
+    unit = Math.min(W, H);
+    if (ready) { for (const d of drops) if (!d.busy) { d.p[0] *= W / unit / aw; d.p[1] *= H / unit / ah; } frame(); render(); }   // resizing clears the canvas: redraw at once; the drops spread over the new shape
+  }
+
+  // ---------------- colours and lights ----------------
+  // Hues from 180 (cyan) over blue, violet and magenta up to 390 (orange): a palette always changes along this scale, never through green.
+  const PALETTES = [[187, 214, 278, 320], [200, 187, 228, 212], [272, 296, 226, 318], [388, 332, 372, 300], [388, 198, 376, 214], [190, 318, 206, 334], [226, 384, 262, 326]];
+  const neon = h => [5, 3, 1].map(o => { const k = ((h / 60 + o) % 6 + 6) % 6; return 0.045 + 0.955 * (1 - clamp(Math.min(k, 4 - k), 0, 1)); });
+  const tone = { now: null, from: null, to: 0, t: 1, wait: 0, set: 0, fast: false }, level = new Float64Array(L_MAX);
+  let lightT = 0;
+  function tint(dt) {
+    const k = S.colorDrift / 100; lightT += dt * S.lightSpeed / 100;
+    if (!tone.now) { tone.to = S.palette ? S.palette - 1 : Math.floor(rand() * PALETTES.length); tone.set = S.palette; tone.now = PALETTES[tone.to].slice(); tone.from = tone.now.slice(); tone.wait = 240 + 120 * rand(); for (let i = 0; i < L_MAX; i++) level[i] = i < S.lights ? 1 : 0; }
+    if (S.palette !== tone.set) { tone.set = S.palette; if (S.palette) { tone.from = tone.now.slice(); tone.to = S.palette - 1; tone.t = 0; tone.fast = true; } else tone.wait = 0; }
+    if (tone.t < 1) { tone.t = Math.min(1, tone.t + dt * (tone.fast ? 1 / 4 : k / 100)); const e = smooth(0, 1, tone.t); tone.now = tone.from.map((h, i) => mix(h, PALETTES[tone.to][i], e)); if (tone.t >= 1) tone.fast = false; }
+    else if (!S.palette && (tone.wait -= dt * k) <= 0) { let n; do n = Math.floor(rand() * PALETTES.length); while (n === tone.to); tone.to = n; tone.from = tone.now.slice(); tone.t = 0; tone.wait = 240 + 120 * rand(); }
+    for (let i = 0; i < L_MAX; i++) level[i] += ((i < S.lights ? 1 : 0) - level[i]) * (1 - Math.exp(-dt / 1.2));
+  }
+  const lc = new Float32Array(L_MAX * 4), lt = new Float32Array(L_MAX * 4), lb = new Float32Array(L_MAX * 4), col = new Float32Array(L_MAX * 3);
+  const AZ = [0.6, 3.5, 1.5, 4.3, 0.0, 2.8];               // two groups, one on each side, so that every drop also has dark sides (lights all around made them look like soap bubbles)
+  function lamps() {                                         // invisible long tubes and soft panels around and behind the drops; they wander and turn
+    const t = lightT; for (let i = 0; i < L_MAX; i++) {
+      const tube = i % 3 !== 2, az = AZ[i] + t * TAU / 640 + 0.55 * Math.sin(t * TAU / (190 + 31 * i) + i * 2), al = (tube ? 0.78 : 0.95) + 0.24 * Math.sin(t * TAU / (170 + 23 * i) + i * 1.7), ro = i * 1.3 + (i % 2 ? 1 : -1) * t * TAU / (330 + 40 * i);
+      const ca = Math.cos(az), sa = Math.sin(az), e1 = [Math.cos(al) * ca, Math.cos(al) * sa, -Math.sin(al)], e2 = [-sa, ca, 0], C = Math.cos(ro), Z = Math.sin(ro), hue = (tone.now || PALETTES[0])[i % 4] + 7 * Math.sin(time * TAU / 113 + i * 1.9) * S.colorDrift / 100 + (i > 3 ? 10 : 0);
+      lc.set([Math.sin(al) * ca, Math.sin(al) * sa, Math.cos(al), tube ? 0.95 : 0.60], i * 4); lt.set([e1[0] * C + e2[0] * Z, e1[1] * C + e2[1] * Z, e1[2] * C + e2[2] * Z, tube ? 0.085 : 0.30], i * 4);      // direction, half length | along, half width | across, brightness
+      lb.set([-e1[0] * Z + e2[0] * C, -e1[1] * Z + e2[1] * C, -e1[2] * Z + e2[2] * C, (tube ? 6.0 : 2.0) * level[i]], i * 4); col.set(neon(clamp(hue, 180, 392)), i * 3);
+    }
+  }
+
+  // ---------------- mouse ----------------
+  const hand = { x: 0, y: 0, vx: 0, vy: 0, on: 0, idle: 9, t: 0 }, pulses = [];
+  const toWorld = e => { const dpr = window.devicePixelRatio || 1; return [(e.clientX * dpr - view.x) / view.R, (H - e.clientY * dpr - view.y) / view.R]; };
+  const onUi = e => e.target.closest && e.target.closest('#panel, #gear');
+  window.addEventListener('mousemove', e => {
+    const [x, y] = toWorld(e), now = performance.now(), dt = Math.max(0.004, (now - hand.t) / 1000); if (dt < 0.2) { hand.vx = mix(hand.vx, clamp((x - hand.x) / dt, -4, 4), 0.4); hand.vy = mix(hand.vy, clamp((y - hand.y) / dt, -4, 4), 0.4); }
+    hand.x = x; hand.y = y; hand.t = now; hand.idle = 0; hand.on = onUi(e) ? 0 : Math.min(1, hand.on + 0.15);
+  });
+  document.addEventListener('mouseleave', () => { hand.idle = 9; });
+  function pulse(x, y) { if (pulses.length > 5) pulses.shift(); pulses.push({ x, y, r: 0, done: false }); }
+  window.addEventListener('mousedown', e => { if (S.click && e.button === 0 && !onUi(e)) pulse(...toWorld(e)); });
+  function knock(dt) {                                       // a click: a pulse runs outward through the dark and makes the drops it passes wobble
+    for (const q of pulses) {
+      const r0 = q.r; q.r += dt * 1.5;
+      for (const d of drops) {
+        const x = d.p[0] - q.x, y = d.p[1] - q.y, l = Math.hypot(x, y), at = Math.max(0, l - d.R); if (at < r0 || at >= q.r) continue;
+        const s = Math.exp(-at / 0.8) * (ev && !ev.met && (d === ev.a || d === ev.b) ? 0.4 : 1), n = l > 1e-3 ? [x / l, y / l] : [1, 0], T = beat(d.R), k = s * 0.57 / T;
+        for (let i = 0; i < 2; i++) d.u[i] += n[i] * 0.07 * s * Math.min(1.5, 0.12 / d.R);
+        d.Qd[0] -= k * (n[0] * n[0] - 1 / 3); d.Qd[1] -= k * (n[1] * n[1] - 1 / 3); d.Qd[2] += k / 3; d.Qd[3] -= k * n[0] * n[1]; if (Math.abs(d.dent.a) < 0.02) d.dent.d = V3.norm([-n[0], -n[1], -0.3]); d.dent.v -= 0.5 * s / T * (1 - d.hold);
+        if (!ev && d.calm && !d.leave && d.R > 0.15 * sc && at < 0.3 && !q.done && here().length < Math.min(D_MAX - 4, S.count + 3) && rand() < 0.5) { q.done = true; planSplit(d, [-n[1], n[0], 0]); }
+      }
+    }
+    while (pulses.length && pulses[0].r > 5) pulses.shift();
+  }
+
+  // ---------------- view: drifts slowly, on top of the drops' own movement ----------------
+  const view = { x: 0, y: 0, R: 1 };
+  function frame() {
+    const k = S.wander / 100 * unit * 0.05, t = time; view.R = unit / 2;
+    view.x = W / 2 + k * (0.7 * Math.sin(t * TAU / 613) + 0.3 * Math.sin(t * TAU / 227 + 1)); view.y = H / 2 + k * (0.7 * Math.sin(t * TAU / 457 + 2) + 0.3 * Math.sin(t * TAU / 191));
+  }
+
+  // ---------------- drawing ----------------
+  const bodyT = new Float32Array(D_MAX * 32), lineT = new Float32Array(D_MAX * NP); let frameNo = 0;
+  function pack(d, i) {                                      // one drop as the shader needs it: place and reach, axes, outline, dent, glow
+    const L = i * NP, B = d.B, M = d.M, z = d.ax, x = V3.norm(Math.abs(z[2]) < 0.9 ? V3.cross(z, [0, 0, 1]) : V3.cross(z, [1, 0, 0])), y = V3.cross(z, x), Q = d.Q; let zc = 0, rb = 0;
+    if (M) { M.row(lineT, L, NP); for (let k = 0; k < N; k++) rb = Math.max(rb, Math.hypot(Math.max(Math.abs(M.z[k]), Math.abs(M.z[k + 1])), Math.sqrt(M.V[k] / (M.z[k + 1] - M.z[k])))); }
+    else { zc = B.zc; for (let k = 0; k < NT; k++) { const r = B.r[k]; lineT[L + k] = r * r; if (r > rb) rb = r; } }
+    const a = 1 + Q[0], b = 1 + Q[1], c = 1 + Q[2], p = Q[3], q = Q[4], s = Q[5], A = b * c - s * s, E = q * s - p * c, F = p * s - q * b, det = a * A + p * E + q * F, g = Math.cbrt(det), f = g / det;      // I = (1 + Q)^-1, keeping the volume
+    const I = [A * f, E * f, F * f, E * f, (a * c - q * q) * f, (p * q - a * s) * f, F * f, (p * q - a * s) * f, (a * b - p * p) * f], row = e => [e[0] * I[0] + e[1] * I[3] + e[2] * I[6], e[0] * I[1] + e[1] * I[4] + e[2] * I[7], e[0] * I[2] + e[1] * I[5] + e[2] * I[8]];
+    const C = V3.add(d.p, lin(Q, z), -zc / g), qm = Math.max(...Q.map(Math.abs)), D = d.dent, e = D.d, G = d.glow;
+    bodyT.set([...C, rb * (1 + 2 * qm + Math.abs(D.a)) * 1.004, ...row(x), M ? 0 : 1, ...row(y), M ? M.z[0] : 0, ...row(z), M ? M.z[N] : 0, V3.dot(e, x), V3.dot(e, y), V3.dot(e, z), Math.abs(D.a) < 1e-4 ? 0 : D.a, d.R, M || B.dev > 0.03 || Math.abs(D.a) > 0.04 ? 1 : 0, G.r, 0, ...G.p, Math.max(0, G.g - 0.004), 0, 0, 0, 0], i * 32);
+  }
+  function render() {
+    if (!GL || !GL.ok) return;
+    const L = drops.slice().sort((a, b) => b.p[2] - a.p[2]).slice(0, D_MAX); L.forEach(pack); lamps();      // far ones first
+    GL.draw({ cx: view.x, cy: view.y, R: view.R, n: L.length, body: bodyT, line: lineT, lights: L_MAX, lc, lt, lb, col, shine: 1.25 * S.shine / 100, edge: 0.07 * Math.max(0.02, S.edge / 100) ** 2, glow: 0.22 * S.glow / 100, br: S.brightness / 100, frame: frameNo++ });
+  }
+
+  // ---------------- for development: jump to a moment (buttons in the settings panel, keys 1 to 9) ----------------
+  // A new set of drops is made and the seconds before that moment are simulated, so it looks as it would in a normal run.
+  const SKIPS = ['Calm', 'Approach', 'Just before contact', 'Contact', 'Peanut', 'Wobble', 'Small drop swallowed', 'Split starting', 'Thread snaps'];
+  function skipTo(i) {
+    const run = (s, until) => { const t0 = time; while (time - t0 < s && !(until && until())) step(1 / 60); }; ev = null; next = ''; pulses.length = 0; hand.on = 0; nextAt = time + 1e6; populate(); run(4);
+    const L = here().sort((a, b) => b.R - a.R), last = L.length - 1;
+    if (i === 0) nextAt = time + 40;
+    else if (i < 7) {
+      const a = i === 6 ? L[0] : L[Math.min(1, last - 1)], b = i === 6 ? L[Math.max(1, Math.min(last, Math.floor(L.length / 2) + 1))] : L[Math.min(2, last)]; for (const d of L) if (d.B) d.B = new Ball(d.R);
+      const far = V3.add(b.p, a.p, -1), g = Math.max(V3.len(far), 1e-3), k = Math.min(0.9, g) / g; b.p = V3.add(a.p, far, k); planMerge({ a, b }, 14);
+      const met = () => !ev || ev.met, left = () => ev && !ev.met ? V3.len(V3.add(ev.a.p, ev.b.p, -1)) - ev.a.tip() - ev.b.tip() : 0;
+      if (i === 1) run(6); else if (i === 2) run(40, () => met() || left() < 0.022); else { run(40, () => met() || (i === 6 && left() < 0.04)); if (i === 4) run(0.55); if (i === 5) run(2.6); }
+    } else {
+      const d = L[0]; for (let k = 0; k < 2; k++) d.p[k] *= 0.4; planSplit(d); if (i === 7) run(2); else run(60, () => { const M = d.M, w = M && M.waist(); return !ev || ev.stage === 'apart' || (w && w[1] < 0.22 * d.R && M.z[N] - M.z[0] > 2.8 * d.R); });
+    }
+    frame(); render();
+  }
+
+  function applySetting(key) {
+    if (key === 'showPanel') updateGear(); if (!ready) return;
+    if (key === 'count') recount(); else if (key === 'variety') refit(); else if (key === 'every') nextAt = Math.min(nextAt, time + S.every);
+  }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Liquid Metal <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    html += '<h4>Skip to (for testing; keys 1-9)</h4><div class="skips">' + SKIPS.map((s, i) => `<button data-skip="${i}">${s}</button>`).join('') + '</div>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else if (d.type === 'combo') html += `<div class="row"><label>${d.label}</label><select data-k="${d.key}">${d.options.map((o, i) => `<option value="${i}">${o}</option>`).join('')}</select></div>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input, select').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    panel.querySelectorAll('[data-skip]').forEach(b => { b.onclick = () => skipTo(+b.dataset.skip); });
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } });
+      syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${d.options ? d.options[S[d.key]] : S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        const v = d.type === 'bool' ? !!p[d.we].value : Number(p[d.we].value);      // (a list sends its value as text)
+        if (v !== S[d.key]) { S[d.key] = v; applySetting(d.key); }
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, ${drops.length} drops, ${ev ? ev.kind : `calm, next in ${Math.max(0, nextAt - time).toFixed(0)} s`}`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { const n = /^(Digit|Numpad)(\d)$/.exec(e.code); if (n && gearAllowed() && !e.ctrlKey && !e.metaKey && !e.altKey) { if (+n[2]) skipTo(+n[2] - 1); } });
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  resize(); populate(); tint(0); nextAt = 24 + 8 * rand(); frame();
+  buildPanel(); updateGear(); ready = true;
+  // warmup: simulate a few seconds first, so the drops are already drifting and breathing when the first frame appears
+  const warm = parseFloat(params.get('warmup') || '8'); for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
+  render();
+  window.__lm = { step, render, S, applySetting, skipTo, pulse, hand, view, gl: GL, planMerge, planSplit, populate, clock, get drops() { return drops; }, get ev() { return ev; }, get time() { return time; }, get bad() { return bad; }, get tone() { return tone; }, set nextAt(v) { nextAt = v; },
+    volume: () => drops.reduce((a, d) => a + (d.M ? d.M.m * 0.75 : d.B.vol), 0) };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>

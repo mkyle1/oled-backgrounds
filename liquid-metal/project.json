@@ -1,0 +1,269 @@
+{
+	"contentrating": "Everyone",
+	"description": "Weightless drops of liquid metal float through pure black, drawn only by thin neon reflections sliding along their edges. Now and then two of them touch, snap together and wobble until they come to rest as one; large drops sway, stretch to a thread and divide. The metal is simulated with real surface tension. Real-time WebGL, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Relaxing"
+	],
+	"title": "Liquid Metal (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": false,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"count": {
+				"order": 1,
+				"text": "Number of drops",
+				"type": "slider",
+				"min": 2,
+				"max": 14,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 7
+			},
+			"size": {
+				"order": 2,
+				"text": "Size of the drops (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"variety": {
+				"order": 3,
+				"text": "How different their sizes are (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 120,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"speed": {
+				"order": 4,
+				"text": "Speed of the drops (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"every": {
+				"order": 5,
+				"text": "Time between merges (and splits) (s)",
+				"type": "slider",
+				"min": 20,
+				"max": 600,
+				"step": 5,
+				"fraction": false,
+				"precision": 0,
+				"value": 45
+			},
+			"wobble": {
+				"order": 6,
+				"text": "Wobble strength (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"wobbletime": {
+				"order": 7,
+				"text": "How long they wobble (s)",
+				"type": "slider",
+				"min": 2,
+				"max": 30,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 8
+			},
+			"shine": {
+				"order": 8,
+				"text": "Brightness of the reflections (%)",
+				"type": "slider",
+				"min": 10,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"edge": {
+				"order": 9,
+				"text": "Thickness of the bright edge (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"lights": {
+				"order": 10,
+				"text": "Number of lights",
+				"type": "slider",
+				"min": 1,
+				"max": 6,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 4
+			},
+			"lightspeed": {
+				"order": 11,
+				"text": "Speed of the lights (%)",
+				"type": "slider",
+				"min": 10,
+				"max": 500,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"palette": {
+				"order": 12,
+				"text": "Colours",
+				"type": "combo",
+				"options": [
+					{
+						"label": "Change by themselves",
+						"value": "0"
+					},
+					{
+						"label": "Cyan to magenta",
+						"value": "1"
+					},
+					{
+						"label": "Ocean blue",
+						"value": "2"
+					},
+					{
+						"label": "Violet",
+						"value": "3"
+					},
+					{
+						"label": "Sunset",
+						"value": "4"
+					},
+					{
+						"label": "Fire and ice",
+						"value": "5"
+					},
+					{
+						"label": "Cyan and pink",
+						"value": "6"
+					},
+					{
+						"label": "Blue and orange",
+						"value": "7"
+					}
+				],
+				"value": "0"
+			},
+			"colordrift": {
+				"order": 13,
+				"text": "How fast the colours change (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 400,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"glow": {
+				"order": 14,
+				"text": "Glow (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"push": {
+				"order": 15,
+				"text": "The cursor pushes the drops (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"click": {
+				"order": 16,
+				"text": "Click makes the drops wobble",
+				"type": "bool",
+				"value": true
+			},
+			"wander": {
+				"order": 17,
+				"text": "Slow drift of the scene (burn-in protection) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 70
+			},
+			"brightness": {
+				"order": 18,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 19,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 20,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 21,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}
