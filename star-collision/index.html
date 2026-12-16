@@ -183,11 +183,11 @@
       float edge(vec2 uv) { vec2 d = min(uv, 1.0 - uv); return smoothstep(0.0, 0.06, min(d.x, d.y)); }
       vec2 flow(vec2 uv) { vec2 w = (uv * 2.0 - 1.0) * uL; float r = length(w); return texture(uVel, uv).xy + w / max(r, 1e-3) * uWind * smoothstep(0.0, 0.35, r) + w * uBlast; }`;
     const VELFS = `${FHEAD}
-      uniform vec4 uSrc[${SRC}], uSrcV[${SRC}]; uniform float uTime;         // x, z, radius, grip | velocity, colour rate, outward push
+      uniform vec4 uSrc[${SRC}], uSrcV[${SRC}]; uniform float uTime, uStir;         // x, z, radius, grip | velocity, colour rate, outward push
       void main() {
         vec2 w = (vUv * 2.0 - 1.0) * uL, v = texture(uVel, vUv - flow(vUv) * uDt / (2.0 * uL)).xy * exp(-0.35 * uDt);
         for (int i = 0; i < ${SRC}; i++) { vec2 d = w - uSrc[i].xy; float g = exp(-dot(d, d) / (uSrc[i].z * uSrc[i].z)); v = mix(v, uSrcV[i].xy, g * min(1.0, uSrc[i].w * uDt)); v += d / uSrc[i].z * uSrcV[i].w * g * uDt; }
-        v += uDt * 0.006 * vec2(sin(w.y * 6.3 + uTime * 0.7 + w.x * 4.0) + sin(w.y * 13.0 - uTime * 1.1 + w.x * 9.0), sin(w.x * 5.7 - uTime * 0.6 - w.y * 5.0) + sin(w.x * 12.0 + uTime * 0.9 - w.y * 8.0));
+        v += uDt * 0.006 * uStir * vec2(sin(w.y * 6.3 + uTime * 0.7 + w.x * 4.0) + sin(w.y * 13.0 - uTime * 1.1 + w.x * 9.0), sin(w.x * 5.7 - uTime * 0.6 - w.y * 5.0) + sin(w.x * 12.0 + uTime * 0.9 - w.y * 8.0));
         o = vec4(v * edge(vUv), 0.0, 0.0);
       }`;
     const DIVFS = `${FHEAD}
@@ -199,7 +199,7 @@
       uniform sampler2D uPr;
       void main() { vec2 e = vec2(1.0 / ${VEL_N}.0, 0.0); o = vec4(texture(uVel, vUv).xy - 0.5 * vec2(texture(uPr, vUv + e.xy).x - texture(uPr, vUv - e.xy).x, texture(uPr, vUv + e.yx).x - texture(uPr, vUv - e.yx).x), 0.0, 0.0); }`;
     const DYEFS = `${FHEAD}
-      uniform sampler2D uDye; uniform vec4 uSrc[${SRC}], uSrcV[${SRC}]; uniform vec3 uSrcC[${SRC}]; uniform vec2 uSrcU[${SRC}]; uniform float uDecay, uTime;
+      uniform sampler2D uDye; uniform vec4 uSrc[${SRC}], uSrcV[${SRC}]; uniform vec3 uSrcC[${SRC}]; uniform vec2 uSrcU[${SRC}], uSrcS[${SRC}]; uniform float uDecay, uTime;   // uSrcS: velocity of the source
       vec3 cubic(vec2 uv) {                                  // Catmull-Rom: plain bilinear lookups would blur the threads away
         vec2 n = vec2(${DYE_N}.0), x = uv * n, c = floor(x - 0.5) + 0.5, f = x - c;
         vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
@@ -209,7 +209,8 @@
       }
       void main() {
         vec2 w = (vUv * 2.0 - 1.0) * uL; vec3 c = cubic(vUv - flow(vUv) * uDt / (2.0 * uL)) * exp(-uDecay * uDt);
-        for (int i = 0; i < ${SRC}; i++) { vec2 d = w - uSrc[i].xy; float x = dot(d, uSrcU[i]) * 230.0, s = 0.5 + 0.5 * sin(x + 2.0 * sin(x * 0.31 + uTime * 0.23) + float(i) * 2.0 + 1.5 * sin(uTime * 0.37)); c += uSrcC[i] * uSrcV[i].z * uDt * (0.12 + 2.2 * s * s * s) * exp(-dot(d, d) / (uSrc[i].z * uSrc[i].z * 0.5)); }      // in strands, which the flow draws out into silk
+        for (int i = 0; i < ${SRC}; i++) { vec2 d = w - uSrc[i].xy, g = uSrcS[i] * uDt; float gg = dot(g, g); if (gg > 1e-8) d += g * clamp(-dot(d, g) / gg, 0.0, 1.0);      // gas all along the way since the last step, not in dots
+          float x = dot(d, uSrcU[i]) * 165.0, s = 0.5 + 0.5 * sin(x + 2.0 * sin(x * 0.31 + uTime * 0.10) + float(i) * 2.0 + 1.5 * sin(uTime * 0.13)); c += uSrcC[i] * uSrcV[i].z * uDt * (0.38 + 1.4 * s * s * s) * exp(-dot(d, d) / (uSrc[i].z * uSrc[i].z * 0.5)) / (1.0 + 0.8 * sqrt(gg) / uSrc[i].z); }      // in strands, which the flow draws out into silk
         o = vec4(min(c, 6.0) * edge(vUv), 0.0);
       }`;
     // what we see of the plane: the gas (a few layers on top of each other give it some thickness) and the shock ring
@@ -219,12 +220,15 @@
       vec2 plane(vec3 d, float h, out float t) { vec3 n = uV[1]; t = (h + n.z * ${CAM}.0) / dot(n, d); vec3 p = d * t - vec3(0.0, 0.0, ${CAM}.0); return vec2(dot(p, uV[0]), dot(p, uV[2])); }
       void main() {
         vec3 d = vec3((gl_FragCoord.xy - uC) / uR, ${CAM}.0), c = vec3(0.0); float t; vec2 p = plane(d, 0.0, t); float r = length(p);
+        // one pixel on the gas grid, but at least one cell: four lookups spread over it. A single one drew thin strands as steps (1080p) or showed the grid (4K)
+        vec2 ex = (plane(d + vec3(1.0 / uR, 0.0, 0.0), 0.0, t) - p) / uL * 0.5, ey = (plane(d + vec3(0.0, 1.0 / uR, 0.0), 0.0, t) - p) / uL * 0.5; const float px = 1.0 / ${DYE_N}.0;
+        ex *= max(1.0, px / max(length(ex), 1e-7)); ey *= max(1.0, px / max(length(ey), 1e-7)); vec2 e1 = 0.375 * ex + 0.125 * ey, e2 = -0.125 * ex + 0.375 * ey; plane(d, 0.0, t);
         if (t > 0.0 && r < 12.0) {
           float th = 0.008 + 0.006 * min(r, 2.0);
           for (int i = -2; i <= 2; i++) {
             float t2, h = float(i) * 0.5; vec2 q = plane(d, h * th, t2), uv = q / uL * 0.5 + 0.5;
-            float n = N(vec3(q.x, h * 0.4, q.y) * 0.55 + vec3(0.0, uTime * 0.004, 0.0)).a; uv += (n - 0.5) * 0.02 * vec2(1.0, -1.0);
-            vec3 g = texture(uDye, uv).rgb * uGas * (1.0 - 0.3 * h * h) * (0.35 + 1.3 * n) * smoothstep(0.97, 0.70, length(q) / uL); float m = max(g.r, max(g.g, g.b));
+            float n = N(vec3(q.x, h * 0.4, q.y) * 0.55 + vec3(0.0, uTime * 0.004, 0.0)).a; uv += (n - 0.5) * 0.005 * vec2(1.0, -1.0);
+            vec3 g = 0.25 * (texture(uDye, uv + e1).rgb + texture(uDye, uv - e1).rgb + texture(uDye, uv + e2).rgb + texture(uDye, uv - e2).rgb) * uGas * (1.0 - 0.3 * h * h) * (0.35 + 1.3 * n) * smoothstep(0.97, 0.70, length(q) / uL); float m = max(g.r, max(g.g, g.b));
             c += 0.26 * g * m / (m + 0.35) * mix(g / max(m, 1e-4), vec3(1.0), smoothstep(0.1, 0.9, m));                     // thin gas is deeper in hue
           }
           if (uSh.y > 0.0) {                                 // shock ring: sharp in front, trailing off inwards
@@ -386,14 +390,15 @@
     const DUVS = `#version 300 es
       precision highp float;
       layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aK;
-      uniform float uDt, uTime, uCalm; uniform vec4 uG1, uG2; uniform vec2 uRad; out vec4 oA; out vec4 oB;                     // the stars: position, pull
+      uniform float uDt, uTime, uCalm; uniform vec4 uG1, uG2; uniform vec3 uS1, uS2; uniform vec2 uRad; out vec4 oA; out vec4 oB;                     // the stars: position, pull
       vec3 pull(vec3 p, vec4 g) { vec3 d = g.xyz - p; float r2 = dot(d, d) + 0.012; return d * g.w / (r2 * sqrt(r2)); }
       void main() {
         oA = aA; oB = aB; if (aA.w >= aB.w) return;
         vec3 p = aA.xyz, v = aB.xyz; float sd = fract(aK.w), k = length(v); if (aA.w > 0.4 && (length(p - uG1.xyz) < uRad.x || length(p - uG2.xyz) < uRad.y)) { oA.w = aB.w; return; }
         v += (pull(p, uG1) + pull(p, uG2)) * uDt; v *= exp(-(0.10 + 0.55 * k + 0.25 * sd) * uDt);
-        if (uCalm > 0.0) {                                     // around the lone star: it falls in slowly and almost straight, instead of racing round it
-          vec3 n = uG1.xyz - p; float r = length(n), f = uCalm * smoothstep(1.6, 0.3, r); n /= max(r, 1e-3); float a = dot(v, n); v = n * a + (v - n * a) * exp(-5.0 * f * uDt); float s = length(v); v *= mix(1.0, min(1.0, 0.22 / max(s, 1e-4)), f * (1.0 - exp(-6.0 * uDt)));
+        if (uCalm > 0.0) {                                     // near a star it falls in slowly and almost straight, instead of racing round it like an electron
+          vec3 n = uG1.xyz - p, n2 = uG2.xyz - p, sv = uS1; if (uG2.w > 0.0 && dot(n2, n2) < dot(n, n)) { n = n2; sv = uS2; }      // the nearer star, and its velocity
+          v -= sv; float r = length(n), f = uCalm * smoothstep(1.6, 0.3, r); n /= max(r, 1e-3); float a = dot(v, n); v = n * a + (v - n * a) * exp(-5.0 * f * uDt); float s = length(v); v *= mix(1.0, min(1.0, (uG2.w > 0.0 ? 0.6 : 0.22) / max(s, 1e-4)), f * (1.0 - exp(-6.0 * uDt))); v += sv;
         }
         v += (aK.w >= 1.0 ? 0.045 : 0.016) * uDt * vec3(sin(p.z * 5.1 + uTime * 0.31 + p.y * 3.0), sin(p.x * 4.3 - uTime * 0.27 + p.z * 2.0), sin(p.y * 6.0 + p.x * 4.7));
         oA = vec4(p + v * uDt, aA.w + uDt); oB = vec4(v, aB.w);
@@ -540,18 +545,18 @@
       advance(f, dt) {                                       // dust and gas
         const u = use(PR.upd); gl.disable(gl.BLEND);
         if (u) {
-          gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uTime, f.time); gl.uniform4fv(u.uG1, f.g1); gl.uniform4fv(u.uG2, f.g2); gl.uniform2fv(u.uRad, f.rad); gl.uniform1f(u.uCalm, f.calm);
+          gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uTime, f.time); gl.uniform4fv(u.uG1, f.g1); gl.uniform4fv(u.uG2, f.g2); gl.uniform3fv(u.uS1, f.s1); gl.uniform3fv(u.uS2, f.s2); gl.uniform2fv(u.uRad, f.rad); gl.uniform1f(u.uCalm, f.calm);
           gl.bindVertexArray(vao[cur][0]); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tfo[1 - cur]); gl.enable(gl.RASTERIZER_DISCARD);
           gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, P_MAX); gl.endTransformFeedback();
           gl.disable(gl.RASTERIZER_DISCARD); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); cur = 1 - cur;
         }
         gl.bindVertexArray(empty); if (f.gas <= 0) return;
         const pass = (P, T, fn) => { const u = use(P); if (!u) return; into(T); gl.uniform1f(u.uL, f.L); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uWind, f.wind); gl.uniform1f(u.uBlast, f.blast); bind(0, vel[0].t, u.uVel); if (u.uSrc) gl.uniform4fv(u.uSrc, f.src); if (u.uSrcV) gl.uniform4fv(u.uSrcV, f.srcV); fn(u); tri(); };
-        pass(PR.vel, vel[1], u => gl.uniform1f(u.uTime, f.time)); swap(vel);
+        pass(PR.vel, vel[1], u => { gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uStir, f.stir); }); swap(vel);
         pass(PR.div, div, () => {});
         for (let i = 0; i < JACOBI; i++) { pass(PR.jac, prs[1], u => { bind(1, prs[0].t, u.uPr); bind(2, div.t, u.uDiv); }); swap(prs); }
         pass(PR.sub, vel[1], u => bind(1, prs[0].t, u.uPr)); swap(vel);
-        pass(PR.dye, dye[1], u => { bind(1, dye[0].t, u.uDye); gl.uniform3fv(u.uSrcC, f.srcC); gl.uniform2fv(u.uSrcU, f.srcU); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uDecay, f.decay); }); swap(dye);
+        pass(PR.dye, dye[1], u => { bind(1, dye[0].t, u.uDye); gl.uniform3fv(u.uSrcC, f.srcC); gl.uniform2fv(u.uSrcU, f.srcU); gl.uniform2fv(u.uSrcS, f.srcS); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uDecay, f.decay); }); swap(dye);
       },
       clear() {                                              // all gas and dust gone
         for (const T of [...vel, ...prs, ...dye]) { into(T); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
@@ -825,7 +830,7 @@
     const t = V[5] * CAM / (V[3] * x + V[4] * y + V[5] * CAM), px = x * t, py = y * t, pz = CAM * t - CAM;       // where the line of sight meets the orbital plane
     if (!(t > 0.2 && t < 4)) return;
     poke.x = V[0] * px + V[1] * py + V[2] * pz; poke.z = V[6] * px + V[7] * py + V[8] * pz; poke.t = 0.5; const c = [phase === 'after' ? A.col : B.col, A.col];
-    for (let i = 0; i < 320; i++) { const a = rand() * TAU, v = 0.05 + 0.5 * rand() * rand(); dust(poke.x, 0, poke.z, Math.cos(a) * v, gauss() * 0.15, Math.sin(a) * v, 4 + 9 * rand(), c[i & 1], 0.6); }
+    for (let i = 0; i < 320; i++) { const a = rand() * TAU, v = 0.05 + 0.5 * rand() * rand(); dust(poke.x, 0, poke.z, Math.cos(a) * v, gauss() * 0.15, Math.sin(a) * v, 10 + 10 * rand(), c[i & 1], 1.3); }
   });
 
   // ---------------- simulation ----------------
@@ -838,27 +843,29 @@
     for (let i = 0; i < 3; i++) { const k = 0.8 + 0.2 * i; off[2 * i] = (off[2 * i] - Math.cos(da) * v * k + sp[0]) % sp[0]; off[2 * i + 1] = (off[2 * i + 1] + Math.sin(da) * v * k + sp[1]) % sp[1]; }
   }
 
-  const src = new Float32Array(SRC * 4), srcV = new Float32Array(SRC * 4), srcC = new Float32Array(SRC * 3), srcU = new Float32Array(SRC * 2), g1 = new Float32Array(4), g2 = new Float32Array(4);
+  const src = new Float32Array(SRC * 4), srcV = new Float32Array(SRC * 4), srcC = new Float32Array(SRC * 3), srcU = new Float32Array(SRC * 2), srcS = new Float32Array(SRC * 2), g1 = new Float32Array(4), g2 = new Float32Array(4);
   let fireDt = 0;
   function advance(coarse) {                                       // what runs on the GPU: gas and stardust
     flushDust(); if (!GL || !GL.ok) { simDt = 0; return; }
     const c = closeness(), two = phase !== 'after', L = gasL(); src.fill(0); srcV.fill(0); srcC.fill(0); for (let i = 0; i < SRC; i++) src[i * 4 + 2] = 1;
+    const calm = two ? Math.max(smooth(0.6, 1.5, dist / room()), phase === 'spiral' ? smooth(0.7, 0.9, shrink(left)) : 0) : 0;         // 1 while they circle far apart, and during the first fly-by, however close: then the gas simply stays where the star left it, so the trail shows its path
     const put = (i, x, z, r, grip, vx, vz, rate, push, col) => { if (Math.max(Math.abs(x), Math.abs(z)) > L * 0.9) return; src.set([x, z, r, grip], i * 4); srcV.set([vx, vz, rate, push], i * 4); srcC.set(col, i * 3); };
     const fast = two ? Math.min(omega * dist, 4) : 0, rate = two ? (1.5 + 3.2 * smooth(2.2, 0.6, dist / room())) * (1 + 1.3 * fast) * mix(1, 0.14, c) * (phase === 'merge' ? mix(1, 0.2, smooth(0, 1, mt)) : 1) : 0;      // a fast star spreads its gas over a longer way; but when they are close, all of it lands in one small place
     [A, B].forEach((s, i) => {
       if (!two && i) return; const o = i ? A : B, r = radius(s); let [ux, uz] = behind(s, o);
       if (!two) { ux = Math.cos(s.spin * 1.5); uz = Math.sin(s.spin * 1.5); }                                  // a lone star has a wind that its rotation winds up
-      srcU.set([ux, uz], (2 + i) * 2); const rg = Math.max(r, mix(0.075, 0.105, smooth(1.6, 0.7, dist / room())));      // the jet of gas must not be too thin for the grid, or the arms of fast stars fall apart into dashes
-      put(i, s.x, s.z, rg * 1.1, 5, s.vx * 0.8, s.vz * 0.8, 0, 0, s.col);
-      put(2 + i, s.x + ux * r * 1.05, s.z + uz * r * 1.05, rg * (0.50 + 0.35 * c), 9, s.vx * 0.4 + ux * (0.16 + 0.9 * c), s.vz * 0.4 + uz * (0.16 + 0.9 * c), two ? rate : 0.25 * s.life, 0, s.col);
+      const sv = Math.hypot(s.vx, s.vz), sk = two ? 1 - c : 0; srcS.set([s.vx * sk, s.vz * sk], (2 + i) * 2); srcU.set(two && sv > 0.02 ? [-s.vz / sv, s.vx / sv] : [ux, uz], (2 + i) * 2);      // the strands of the gas lie side by side across the way of the star, so that they run along the trail
+      const rg = Math.max(r, mix(0.075, 0.105, smooth(1.6, 0.7, dist / room())));      // the jet of gas must not be too thin for the grid, or the arms of fast stars fall apart into dashes
+      put(i, s.x, s.z, rg * 1.1, 5 * (1 - calm), s.vx * 0.8, s.vz * 0.8, 0, 0, s.col);
+      put(2 + i, s.x + ux * r * 1.05, s.z + uz * r * 1.05, rg * (0.50 + 0.35 * c), 9, (s.vx * 0.4 + ux * 0.16) * (1 - calm) + ux * 0.9 * c, (s.vz * 0.4 + uz * 0.16) * (1 - calm) + uz * 0.9 * c, two ? rate * mix(1, clamp(2 * Math.hypot(s.vx, s.vz) / Math.max(omega * dist, 1e-3), 0.1, 1.7) * 1.4, calm) : 0.25 * s.life, 0, s.col);
     });
     if (poke.t > 0) put(4, poke.x, poke.z, 0.20, 0, 0, 0, 0.5, 9, A.col);
-    const mA = A.r ** 3, mB = two ? B.r ** 3 : 0, pull = GM * (two ? smooth(0, 0.3, c) : 0.35 * A.life + 5 * starGrow() ** 2 * smooth(1, 0.95, fallU())); g1.set([A.x, 0, A.z, pull * mA / (mA + mB)]); g2.set([B.x, 0, B.z, pull * mB / (mA + mB)]);
+    const mA = A.r ** 3, mB = two ? B.r ** 3 : 0, pull = GM * (two ? mix(4, 1, smooth(0, 0.3, c)) : 0.35 * A.life + 5 * starGrow() ** 2 * smooth(1, 0.95, fallU())); g1.set([A.x, 0, A.z, pull * mA / (mA + mB)]); g2.set([B.x, 0, B.z, pull * mB / (mA + mB)]);
     if (event && te < nebT() && S.nebula > 0) {          // the explosion runs at 30 steps per second
       fireDt = Math.min(fireDt + simDt, coarse ? 0.1 : 0.067); if (fireDt > 1 / 31) { GL.fire({ seed: event.seed, push: 0.10 * smooth(1, 4, te) * Math.exp(-te / 20), bubble: 0.17 * smooth(8, 24, te) * Math.exp(-te / 60), damp: 0.12 + 0.06 * smooth(20, 80, te) }, fireDt); fireDt = 0; }
     }
     const blast = te < 12 ? 1.9 * Math.exp(-te / 1.1) : 0;
-    for (let d = Math.min(simDt, 0.1); d > 1e-5;) { const h = Math.min(d, coarse ? 0.1 : 1 / 30); GL.advance({ time: time % 3600, g1, g2, calm: two ? 0 : smooth(5, 14, te), rad: two ? [radius(A), radius(B)] : [Math.max(0.055, radius(A) * 0.9 * (0.25 + 0.75 * starGrow())) * smooth(4, 8, te), 0], gas: S.gas, L, wind: 0.075 + 0.16 * c, blast, decay: 0.09 + 0.22 * c + 1.4 * blast, src, srcV, srcC, srcU }, h); d -= h; }
+    for (let d = Math.min(simDt, 0.1); d > 1e-5;) { const h = Math.min(d, coarse ? 0.1 : 1 / 30); GL.advance({ time: time % 3600, g1, g2, stir: 1 - 0.85 * calm, calm: two ? 1 - smooth(0, 0.3, c) : smooth(5, 14, te), s1: two ? [A.vx, 0, A.vz] : [0, 0, 0], s2: [B.vx, 0, B.vz], rad: two ? [radius(A), radius(B)] : [Math.max(0.055, radius(A) * 0.9 * (0.25 + 0.75 * starGrow())) * smooth(4, 8, te), 0], gas: S.gas, L, wind: two ? mix(0.075, 0.06 * Math.min(1.2, omega * dist * 0.5), calm) + 0.16 * c : 0.075, blast, srcS, decay: 0.09 + 0.22 * c + 1.4 * blast, src, srcV, srcC, srcU }, h); d -= h; }
     simDt = 0;
   }
 
