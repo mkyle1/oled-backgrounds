@@ -14,7 +14,7 @@ for (const d of DEFS) {
 }
 const pj = {
   contentrating: 'Everyone',
-  description: 'A huge black hole, drawn only by what it does to the things around it: stars bend into arcs, glowing light trails spiral in, and an endless stream of neon planets circles closer and disappears. Real-time WebGL, OLED-friendly (true #000 background, the hole itself is switched-off pixels, no static elements), sharp at any resolution including 4K.',
+  description: 'A huge black hole with a glowing accretion disk, bent over and under it by its gravity: stars bend into arcs, glowing light trails spiral in, and an endless stream of neon planets circles closer and disappears. Real-time WebGL, OLED-friendly (true #000 background, the hole itself is switched-off pixels, nothing stands still, the hole and its disk drift slowly), sharp at any resolution including 4K.',
   file: 'index.html', preview: 'preview.jpg', tags: ['Abstract', 'Space', 'Relaxing'], title: 'Black Hole (OLED)',
   type: 'web', visibility: 'private', general: { supportsaudioprocessing: false, properties: props }
 };

@@ -47,6 +47,13 @@
     { key: 'lens',       we: 'lens',       label: 'Gravity lens strength', min: 0, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'glint',      we: 'glint',      label: 'Rim glint when something is swallowed', min: 0, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'wander',     we: 'wander',     label: 'Slow drift of the hole (burn-in protection)', min: 0, max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'wobble',     we: 'wobble',     label: 'Wobble to each side (burn-in protection)', min: 0, max: 45, step: 1, def: 20, unit: '°' },
+    { key: 'flipEvery',  we: 'flipevery',  label: 'Flip by 180° every (0 = never)', min: 0, max: 60, step: 0.5, def: 10, unit: ' min' },
+    { key: 'buildUp',    we: 'buildup',    label: 'Build-up before a flip (the disk grows)', min: 2, max: 180, step: 1, def: 75, unit: ' s' },
+    { g: 'Accretion disk' },
+    { key: 'disk',       we: 'disk',       label: 'Disk brightness',      min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'diskSize',   we: 'disksize',   label: 'Disk size',            min: 40, max: 160, step: 1, def: 100, unit: '%' },
+    { key: 'diskHue',    we: 'diskhue',    label: 'Disk colour (20 = fire, 190 = ice, 300 = magenta)', min: 0, max: 360, step: 1, def: 20, unit: '°' },
     { g: 'Planets' },
     { key: 'count',      we: 'count',      label: 'Planets at a time (at most)', min: 0, max: 3, step: 1, def: 3 },
     { key: 'size',       we: 'size',       label: 'Planet size',          min: 30, max: 250, step: 1, def: 100, unit: '%' },
@@ -54,6 +61,7 @@
     { key: 'speed',      we: 'speed',      label: 'Orbit speed',          min: 10, max: 300, step: 1, def: 100, unit: '%' },
     { key: 'pull',       we: 'pull',       label: 'Pull (how fast they fall in)', min: 10, max: 400, step: 1, def: 100, unit: '%' },
     { key: 'orbits',     we: 'orbits',     label: 'Orbit lines',          min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'orbitLen',   we: 'orbitlen',   label: 'Orbit line length (ahead of and behind the planet)', min: 15, max: 360, step: 5, def: 90, unit: '°' },
     { key: 'lineWidth',  we: 'linewidth',  label: 'Neon line width',      min: 50, max: 250, step: 1, def: 100, unit: '%' },
     { key: 'objBright',  we: 'objbright',  label: 'Planet brightness',    min: 20, max: 200, step: 1, def: 100, unit: '%' },
     { g: 'Light trails and sparks' },
@@ -104,7 +112,9 @@
   const LENS_SKY = 4.4;       // the same for the stars (smaller than physical, so the ring fits on the screen)
   const P_MAX = 65536;        // dust particles (ring buffer on the GPU)
   const OBJ_SCALE = 0.4;      // object sizes below are relative to each other; this sets them against the hole
-  const STAR_MAX = 9000, STAR_SEG = 12, TRAIL_SEG = 72, TRAIL_MAX = 200, ORBIT_SEG = 360, GLINTS = 8;
+  const STAR_MAX = 9000, STAR_SEG = 12, TRAIL_SEG = 200, TRAIL_MAX = 200, ORBIT_SEG = 480, DOT_GAP = 0.1, GLINTS = 8;
+  // accretion disk: real light paths around a black hole (Schwarzschild, radius RS; its shadow then has radius 1)
+  const RS = 2 / Math.sqrt(27), DISK_IN = 3 * RS, DISK_OUT = 4.2, PATH_P = 480, PATH_A = 512, PATH_MAX = 24;
 
   // =====================================================================================================
   // WebGL2 renderer: stars, dust (GPU simulated), objects (ray-traced per pixel), rim glints
@@ -236,8 +246,80 @@
         o = vec4(c * uBr, 0.0);
       }`;
 
+    // ---- accretion disk: a thin disk in the orbital plane. Light near the hole runs in curves; each stays in one plane
+    // through the centre, so one table (lightPaths) says for every distance from the hole on the screen and every angle
+    // travelled around it how far out the light is. Where a ray meets the disk's plane is then a single lookup: first
+    // the direct image (its far side bent up over the hole), half a turn later the second one (from below).
+    const AVS = `${HEAD}
+      uniform float uOut; out vec2 vP; ${CLIP}
+      void main() { vP = uOut * 1.35 * (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0); gl_Position = toClip(vP); }`;
+    const AFS = () => `${HEAD}
+      uniform highp sampler2D uPaths; uniform mat3 uV; uniform float uOut, uInn, uRest, uAct; uniform vec4 uLay[2]; uniform vec3 uRamp[3];   // uLay: age, weight, seeds
+      in vec2 vP; out vec4 o;
+      ${NOISE}
+      float invR(float P, float a) {                         // 1 / distance from the centre, after travelling the angle a
+        float t = P < 1.0 ? -sqrt(1.0 - P) : sqrt((P - 1.0) / ${PATH_MAX - 1}.0);
+        vec2 q = vec2(a / 6.2831853 * ${PATH_A - 1}.0, (t * 0.5 + 0.5) * ${PATH_P - 1}.0); ivec2 i = clamp(ivec2(q), ivec2(0), ivec2(${PATH_A - 2}, ${PATH_P - 2})); vec2 f = clamp(q - vec2(i), 0.0, 1.0);
+        return mix(mix(texelFetch(uPaths, i, 0).r, texelFetch(uPaths, i + ivec2(1, 0), 0).r, f.x), mix(texelFetch(uPaths, i + ivec2(0, 1), 0).r, texelFetch(uPaths, i + ivec2(1, 1), 0).r, f.x), f.y);
+      }
+      // streaks of gas. They orbit (faster further in, which draws them out into threads) and drift inwards. A pattern that
+      // has been wound up for too long is faded out while a fresh one (the other layer) fades in.
+      float gas(float r, float an, float dr) {
+        float sum = 0.0, om = ${W0} * pow(r, -1.5);
+        for (int j = 0; j < 2; j++) {
+          vec4 L = uLay[j]; float age = L.x + 9.0, b = an - om * age, q = r + 0.011 * L.x, wind = 1.5 * om / r * age * dr;   // wind: turns of the pattern per pixel
+          vec2 c = vec2(cos(b), sin(b));
+          float n1 = mix(0.5, noise(vec3(c * 1.5 + L.z, q * 2.2)), smoothstep(0.6, 0.2, wind * 1.5)), n2 = mix(0.5, noise(vec3(c * 4.0 + L.w, q * 5.0)), smoothstep(0.6, 0.2, wind * 4.0));
+          float band = noise(vec3(q * 5.0, L.z, 4.0)), fine = mix(0.5, noise(vec3(q * 24.0, c * 0.8 + L.w)), smoothstep(0.6, 0.2, dr * 24.0));
+          sum += L.y * smoothstep(0.34, 0.72, 0.36 * n1 + 0.3 * n2 + 0.34 * band) * (0.12 + 1.9 * fine * fine + 0.3 * fine);
+        }
+        return sum;
+      }
+      vec4 hit(float u, vec2 e, float a, float dr) {
+        float r = 1.0 / max(u, 0.02); if (u > ${(1 / RS).toFixed(5)} * 0.98) return vec4(0.0);
+        float k = (uRest - ${DISK_IN.toFixed(4)}) / (uOut - uInn), q = ${DISK_IN.toFixed(4)} + (r - uInn) * k;      // stretched like a rubber band: q is the place in the disk at rest
+        float shape = smoothstep(${DISK_IN.toFixed(4)}, ${(DISK_IN * 1.3).toFixed(4)}, q) * pow(${(DISK_IN * 1.3).toFixed(4)} / max(q, 1.0), 0.9) * smoothstep(uRest, uRest * 0.5, q); if (shape <= 0.0) return vec4(0.0);
+        vec3 p = vec3(sin(a) * e, -cos(a)) * uV; float g = gas(q, atan(p.z, p.x), dr * k);
+        // the side that comes toward us is brighter (its light is beamed forward), the other one dimmer
+        vec3 v = uV * normalize(vec3(-p.z, 0.0, p.x)); float be = min(0.6, sqrt(${(RS / 2).toFixed(5)} / max(r - ${RS.toFixed(5)}, 0.1))), D = sqrt(max(1.0 - ${(1.5 * RS).toFixed(5)} / r, 0.0)) / (1.0 + be * v.z);
+        float I = shape * g * pow(D, 1.2) * 1.9 * uAct; vec3 c = mix(uRamp[0] * I * 1.6, uRamp[1] * I, smoothstep(0.03, 0.4, I)); c = mix(c, uRamp[2] * I, smoothstep(0.4, 1.3, I));
+        return vec4(c, smoothstep(${DISK_IN.toFixed(4)}, ${(DISK_IN * 1.1).toFixed(4)}, q) * smoothstep(uRest, uRest * 0.75, q) * min(uAct * 3.0, 1.0));
+      }
+      void main() {
+        float P = length(vP); if (P > uOut * 1.35) discard;
+        vec2 e = vP / max(P, 1e-4); float a = atan(uV[1].z, dot(uV[1].xy, e)); if (a < 0.0) a += 3.14159265;    // the angle at which this ray's plane cuts the disk
+        float u = invR(P, a), h = 1.0 / uR; vec4 c = hit(u, e, a, fwidth(1.0 / max(u, 0.02))), d = vec4(0.0); a += 3.14159265;
+        for (int i = 0; i < 4; i++) {                        // the second image is squeezed into a thin ring near the shadow: 4 samples per pixel
+          float q = P + (float(i) - 1.5) * 0.25 * h, v = invR(q, a); d += 0.25 * hit(v, e, a, 0.5 * abs(1.0 / max(invR(q + h, a), 0.02) - 1.0 / max(v, 0.02)));
+        }
+        c += d * (1.0 - c.a) * mix(0.5, 1.0, smoothstep(1.02, 1.2, P));
+        o = vec4((1.0 - exp(-c.rgb * 1.5)) * uBr, c.a);
+      }`;
+    function lightPaths() {                                  // u = 1/r along the path: u'' = 1.5 RS u² - u, starting at the camera
+      const d = new Float32Array(PATH_P * PATH_A), h = TAU / (PATH_A - 1) / 2, F = u => 1.5 * RS * u * u - u;
+      for (let j = 0; j < PATH_P; j++) {
+        const t = j / (PATH_P - 1) * 2 - 1, P = Math.max(0.004, t < 0 ? 1 - t * t : 1 + t * t * (PATH_MAX - 1)); let u = 1 / CAM, v = 1 / P, end = false;
+        for (let i = 0; i < PATH_A; i++) {
+          d[j * PATH_A + i] = u; if (end) continue;
+          for (let k = 0; k < 2; k++) {
+            const a1 = F(u), v2 = v + h / 2 * a1, a2 = F(u + h / 2 * v), v3 = v + h / 2 * a2, a3 = F(u + h / 2 * v2), v4 = v + h * a3, a4 = F(u + h * v3);
+            u += h / 6 * (v + 2 * v2 + 2 * v3 + v4); v += h / 6 * (a1 + 2 * a2 + 2 * a3 + a4);
+            if (u > 1 / RS || u < -0.2) { u = clamp(u, -0.2, 1 / RS); end = true; break; }          // swallowed, or gone for good
+          }
+        }
+      }
+      return d;
+    }
+
     // ---- planets: one square each, ray-traced in the fragment shader. The lens moves them along their (bent) orbit line
     // but never bends their shape: they stay round balls.
+    const NOISE = `
+      float h31(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+      float noise(vec3 x) {
+        vec3 i = floor(x), f = x - i; f = f * f * (3.0 - 2.0 * f); i += 200.0;
+        return mix(mix(mix(h31(i), h31(i + vec3(1, 0, 0)), f.x), mix(h31(i + vec3(0, 1, 0)), h31(i + vec3(1, 1, 0)), f.x), f.y),
+                   mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), f.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+      }`;
     const OVS = `${HEAD}
       uniform vec2 uP; uniform float uS, uLw; out vec2 vP; ${CLIP}
       void main() {
@@ -247,12 +329,7 @@
       uniform vec2 uP; uniform float uS, uClip, uFade, uHeat, uSeed, uStyle, uLw;
       uniform mat3 uM; uniform vec3 uCol, uCol2;             // view -> object; the planet's two neon colours
       in vec2 vP; out vec4 o;
-      float h31(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-      float noise(vec3 x) {
-        vec3 i = floor(x), f = x - i; f = f * f * (3.0 - 2.0 * f); i += 200.0;
-        return mix(mix(mix(h31(i), h31(i + vec3(1, 0, 0)), f.x), mix(h31(i + vec3(0, 1, 0)), h31(i + vec3(1, 1, 0)), f.x), f.y),
-                   mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), f.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-      }
+      ${NOISE}
       // a neon line: d = distance from it in pixels; a crisp core of constant width plus a soft glow
       float glow(float d) { return 0.22 * exp(-d / (uLw * 3.0)) * max(0.0, 1.0 - d / (uLw * 12.0)); }
       float neon(float d) { return clamp(uLw + 0.5 - d, 0.0, 1.0) + glow(d); }
@@ -333,10 +410,13 @@
 
     // ---- light trails: long glowing threads that spiral into the hole. No simulation: the orbit has a closed form
     // (r^1.5 falls linearly with time, so the angle is a logarithm). One instanced ribbon, lensed vertex by vertex.
+    const BLEND = `vec3 blend(vec3 a, vec3 b, float t) {       // between two neon colours without turning grey or beige halfway
+        vec3 c = mix(a, b, t); float lo = 0.85 * min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b)); return (c - lo) * hi / max(hi - lo, 1e-3);
+      }`;
     const TVS = `${HEAD}
       layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aC; layout(location = 3) in vec4 aD;   // phi0, r0, k, age | length (rad), height, node, brightness | head colour | tail colour
-      uniform mat3 uV; uniform int uSide; uniform float uLens, uW; out vec3 vC; out vec4 vQ;   // across (px), z, x, y
-      ${CLIP}
+      uniform mat3 uV; uniform float uLens, uW, uIn; out vec3 vC; out vec4 vQ;   // across (px), z, x, y
+      ${CLIP} ${BLEND}
       vec3 orbit(float t) {
         float q0 = pow(aA.y, 1.5), q = max(q0 - 1.5 * aA.z * max(t, 0.0), 0.9), r = pow(q, 0.6666667), ph = aA.x - ${W0} / (1.5 * aA.z) * log(q / q0);
         return vec3(r * cos(ph), aB.y * r * cos(ph - aB.z), r * sin(ph));
@@ -344,40 +424,37 @@
       vec2 img(vec3 p, out vec2 dir) {
         float s = ${CAM}.0 / (${CAM}.0 + p.z); vec2 b = p.xy * s; float B = max(length(b), 1e-3); dir = b / B;
         float q = sqrt(B * B + 4.0 * (p.z > 0.0 ? uLens * s * p.z * p.z / (p.z + 2.0) : 0.0));
-        return uSide == 0 ? dir * 0.5 * (B + q) : -dir * 0.5 * (q - B);
+        return dir * 0.5 * (B + q);
       }
       void main() {
         float s = float(gl_VertexID >> 1) / ${TRAIL_SEG}.0, hr = length(orbit(aA.w)), T = aB.x * pow(hr, 1.5) / ${W0}, t = aA.w - s * T, e = T / ${TRAIL_SEG}.0;
         vec3 p = uV * orbit(t), p2 = uV * orbit(t - e), p1 = uV * orbit(t + e * step(0.5, float(gl_VertexID >> 1))); vec2 d, d1, d2, a = img(p, d), b = img(p1, d1), c = img(p2, d2);
         vec2 tn = b - c; float l = length(tn); tn = l > 1e-6 ? tn / l : vec2(1.0, 0.0);
         float v = (gl_VertexID & 1) == 0 ? -1.0 : 1.0, r = length(p), w = uW * 7.0 + 1.0;
-        float k = pow(1.0 - s, 1.6) * smoothstep(0.0, 3.0, aA.w) * smoothstep(0.1, 1.5, t) * smoothstep(1.0, 1.7, r) * aB.w * step(0.6, dot(d1, d2));
-        vC = mix(aD.rgb, aC.rgb, (1.0 - s) * (1.0 - s)) * k * uBr * (1.0 + 0.8 * smoothstep(0.06, 0.0, s));
+        float k = pow(1.0 - s, 1.6) * smoothstep(0.0, 3.0, aA.w) * smoothstep(0.1, 1.5, t) * smoothstep(uIn, uIn * 1.7, r) * aB.w * step(0.6, dot(d1, d2));
+        vC = blend(aD.rgb, aC.rgb, (1.0 - s) * (1.0 - s)) * k * uBr * (1.0 + 0.8 * smoothstep(0.06, 0.0, s));
         vec2 P = a + vec2(-tn.y, tn.x) * v * w / uR; vQ = vec4(v * w, p.z, P); gl_Position = toClip(P);
       }`;
-    // ---- orbit lines: the ellipse each object is on right now (it shrinks and turns with it), lensed exactly like the
-    // object, so that the object always sits on its line. Bright in front, faint behind; colour runs around the ellipse.
+    // ---- orbit lines: the spiral each planet really follows (Body.path), solid ahead of it and dotted where it has been, lensed
+    // exactly like the planet, so that it always sits on its line. Bright in front, faint behind; its colours are the planet's.
     const LVS = `${HEAD}
-      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aC; layout(location = 3) in vec4 aD;   // a, e, w, brightness | inclination, node, colour phase | colours
-      uniform mat3 uV; uniform int uSide; uniform float uLens, uW; out vec3 vC; out vec4 vQ;
-      ${CLIP}
-      vec3 at(float nu) {                                    // same as Body.place
-        float r = aA.x * (1.0 - aA.y * aA.y) / (1.0 + aA.y * cos(nu)), th = nu + aA.z, x = r * cos(th), z = r * sin(th), cn = cos(aB.y), sn = sin(aB.y);
-        float x1 = x * cn + z * sn, z1 = -x * sn + z * cn, z2 = z1 * cos(aB.x);
-        return vec3(x1 * cn - z2 * sn, -z1 * sin(aB.x), x1 * sn + z2 * cn);
-      }
+      uniform int uRow; uniform float uK; uniform vec3 uCol, uCol2;         // which planet; brightness; colour at the planet, colour toward the ends
+      uniform highp sampler2D uPath;                         // one row per planet: position (disc frame), distance flown (-1e9: no line here)
+      uniform mat3 uV; uniform float uLens, uW; out vec3 vC; out vec4 vQ; out vec2 vD;      // vD: distance flown, position on the line (0 = the planet, 1 = far ahead)
+      ${CLIP} ${BLEND}
+      vec4 at(int i) { return texelFetch(uPath, ivec2(clamp(i, 0, ${ORBIT_SEG}), uRow), 0); }
       vec2 img(vec3 p, out vec2 dir) {
-        float s = ${CAM}.0 / (${CAM}.0 + p.z); vec2 b = p.xy * s; float B = max(length(b), 1e-3); dir = b / B;
+        float s = ${CAM}.0 / max(${CAM}.0 + p.z, 1.5); vec2 b = p.xy * s; float B = max(length(b), 1e-3); dir = b / B;
         float q = sqrt(B * B + 4.0 * (p.z > 0.0 ? uLens * s * p.z * p.z / (p.z + 2.0) : 0.0));
-        return uSide == 0 ? dir * 0.5 * (B + q) : -dir * 0.5 * (q - B);
+        return dir * 0.5 * (B + q);
       }
       void main() {
-        float nu = float(gl_VertexID >> 1) / ${ORBIT_SEG}.0 * 6.2831853, e = 0.012;
-        vec3 p = uV * at(nu); vec2 d, d1, d2, a = img(p, d), b = img(uV * at(nu + e), d1), c = img(uV * at(nu - e), d2);
+        int i = gl_VertexID >> 1; vec4 P0 = at(i);
+        vec3 p = uV * P0.xyz; vec2 d, d1, d2, a = img(p, d), b = img(uV * at(i + 1).xyz, d1), c = img(uV * at(i - 1).xyz, d2);
         vec2 tn = b - c; float l = length(tn); tn = l > 1e-6 ? tn / l : vec2(1.0, 0.0);
-        float v = (gl_VertexID & 1) == 0 ? -1.0 : 1.0, w = uW * 7.0 + 1.0, r = length(p);
-        float k = mix(0.13, 1.0, smoothstep(0.75, -0.45, p.z / r)) * smoothstep(1.0, 1.6, r) * aA.w * step(0.6, dot(d1, d2)) * (uSide == 1 ? 0.6 : 1.0);
-        vC = mix(aD.rgb, aC.rgb, smoothstep(-0.75, 0.75, cos(nu + aA.z + aB.z))) * k * uBr;
+        float v = (gl_VertexID & 1) == 0 ? -1.0 : 1.0, w = uW * 7.0 + 1.0, r = length(p), x = float(i) / ${ORBIT_SEG}.0 * 2.0 - 1.0;
+        float k = mix(x < 0.0 ? 0.45 : 0.25, 1.0, smoothstep(0.75, -0.45, p.z / r)) * smoothstep(1.0, 1.6, r) * smoothstep(-0.85, -0.6, p.z / ${CAM}.0) * uK * (P0.w < -1e8 ? 0.0 : 1.0 - smoothstep(0.1, 1.0, abs(x))) * step(0.6, dot(d1, d2));
+        vC = blend(uCol, uCol2, smoothstep(0.12, 0.6, abs(x))) * k * uBr; vD = vec2(P0.w, x);
         vec2 P = a + vec2(-tn.y, tn.x) * v * w / uR; vQ = vec4(v * w, p.z, P); gl_Position = toClip(P);
       }`;
     const TFS = `${HEAD}
@@ -385,6 +462,20 @@
       void main() {
         if ((vQ.y > 0.0) != (uBack == 1)) discard;
         float d = abs(vQ.x), a = exp(-d * d / (uW * uW)) + 0.16 * max(0.0, exp(-d / (uW * 2.4)) - 0.055);
+        if (uBack == 1) a *= smoothstep(0.0, 1.5, (length(vQ.zw) - 1.0) * uR);
+        o = vec4(vC * a, 0.0);
+      }`;
+    // the same for orbit lines, with round dots behind the planet. They stay where they are in space: the planet leaves them behind
+    const LFS = `${HEAD}
+      uniform int uBack; uniform float uW; in vec3 vC; in vec4 vQ; in vec2 vD; out vec4 o;
+      void main() {
+        float g = max(length(vec2(dFdx(vD.x), dFdy(vD.x))), 1e-6); if ((vQ.y > 0.0) != (uBack == 1)) discard;
+        float d = abs(vQ.x), a = exp(-d * d / (uW * uW)) + 0.16 * max(0.0, exp(-d / (uW * 2.4)) - 0.055);
+        if (vD.y < 0.0) {
+          float gap = ${DOT_GAP} / g, w = min(uW * 1.9, gap * 0.3), e = length(vec2(d, (fract(vD.x / ${DOT_GAP}) - 0.5) * gap));      // pixels from one dot to the next, and from this pixel to its dot
+          float dot_ = 1.7 * exp(-e * e * e / (w * w * w)) + 0.12 * max(0.0, exp(-e / (uW * 2.4)) - 0.055);
+          a = mix(a * 0.35, dot_, smoothstep(2.5, 4.5, gap / uW));                  // too close together to tell apart (seen end-on): a faint line
+        }
         if (uBack == 1) a *= smoothstep(0.0, 1.5, (length(vQ.zw) - 1.0) * uR);
         o = vec4(vC * a, 0.0);
       }`;
@@ -410,10 +501,10 @@
       if (!P.bad) gl.useProgram(P.p);
       return P.bad ? null : P.u;
     }
-    let PR, buf, vao, tfo, cur, empty, starBuf, starVao, trailBuf, trailVao, orbitBuf, orbitVao;
+    let PR, buf, vao, tfo, cur, empty, starBuf, starVao, trailBuf, trailVao, pathTex, lightTex;
     function attr(b, loc, stride, off, div) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); }
     function init() {
-      PR = { star: compile(SVS, SFS), trail: compile(TVS, TFS), orbit: compile(LVS, TFS), upd: compile(DUVS, NOFS, ['oA', 'oB']), dust: compile(DRVS, GFS), rim: compile(RVS, RFS), planet: compile(OVS, PLANET) };
+      PR = { star: compile(SVS, SFS), trail: compile(TVS, TFS), orbit: compile(LVS, LFS), upd: compile(DUVS, NOFS, ['oA', 'oB']), dust: compile(DRVS, GFS), rim: compile(RVS, RFS), disk: compile(AVS, AFS()), planet: compile(OVS, PLANET) };
       const mk = (d, u) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, u); return b; };
       const zero = new Float32Array(P_MAX * 4), K = mk(zero, gl.DYNAMIC_DRAW);
       buf = [0, 1].map(() => ({ A: mk(zero, gl.DYNAMIC_COPY), B: mk(zero, gl.DYNAMIC_COPY), K }));
@@ -423,7 +514,11 @@
       gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null);
       cur = 0; empty = gl.createVertexArray();
       trailBuf = mk(new Float32Array(TRAIL_MAX * 16), gl.DYNAMIC_DRAW); trailVao = gl.createVertexArray(); gl.bindVertexArray(trailVao); for (let i = 0; i < 4; i++) attr(trailBuf, i, 64, i * 16, 1);
-      orbitBuf = mk(new Float32Array(MAX_O * 16), gl.DYNAMIC_DRAW); orbitVao = gl.createVertexArray(); gl.bindVertexArray(orbitVao); for (let i = 0; i < 4; i++) attr(orbitBuf, i, 64, i * 16, 1); gl.bindVertexArray(null);
+      gl.bindVertexArray(null);
+      lightTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, lightTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, PATH_A, PATH_P); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PATH_A, PATH_P, gl.RED, gl.FLOAT, lightPaths());
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      pathTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, pathTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ORBIT_SEG + 1, MAX_O);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       starBuf = mk(makeStars(), gl.STATIC_DRAW); starVao = gl.createVertexArray(); gl.bindVertexArray(starVao); attr(starBuf, 0, 32, 0, 1); attr(starBuf, 1, 32, 16, 1); gl.bindVertexArray(null);
       gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.clearColor(0, 0, 0, 1);
     }
@@ -434,6 +529,10 @@
       linkAll() { const r = {}; for (const k in PR) { const t = performance.now(); gl.getProgramParameter(PR[k].p, gl.LINK_STATUS); r[k] = Math.round(performance.now() - t); } return r; },
       addDust(A, B, K, start, n) {                           // into the ring buffer; callers split at the end
         for (const [b, d] of [[buf[cur].A, A], [buf[cur].B, B], [buf[cur].K, K]]) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, start * 16, d, 0, n * 4); }
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      },
+      clearDust() {
+        const zero = new Float32Array(P_MAX * 4); for (const b of buf) for (const k of [b.A, b.B]) { gl.bindBuffer(gl.ARRAY_BUFFER, k); gl.bufferSubData(gl.ARRAY_BUFFER, 0, zero); }
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
       },
       stepDust(dt, gm, pull, time) {
@@ -461,19 +560,27 @@
           for (let s = 0; s <= back; s++) { gl.uniform1i(u.uSide, s); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P_MAX); }
         };
         const up = (b, d, n) => { if (n > 0) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d, 0, n * 16); } };
-        up(trailBuf, f.trails, f.nt); up(orbitBuf, f.orbits, f.no);
-        const ribbons = (back, P, va, n, seg, br, w) => {
+        up(trailBuf, f.trails, f.nt);
+        if (f.no > 0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ORBIT_SEG + 1, f.no, gl.RGBA, gl.FLOAT, f.paths);
+        const ribbons = (back, P, va, n, seg, br, w, V) => {                       // (no mirrored second image of lines: it looked like a stray circle near the hole)
           const u = n > 0 && br > 0 && base(P); if (!u) return;
           gl.blendFunc(gl.ONE, gl.ONE);
-          gl.uniform1f(u.uBr, f.br * br); gl.uniformMatrix3fv(u.uV, false, f.V); gl.uniform1f(u.uLens, f.lens * LENS_K); gl.uniform1f(u.uW, w); gl.uniform1i(u.uBack, back);
+          gl.uniform1f(u.uBr, f.br * br); gl.uniformMatrix3fv(u.uV, false, V); gl.uniform1f(u.uLens, f.lens * LENS_K); gl.uniform1f(u.uW, w); gl.uniform1i(u.uBack, back); gl.uniform1f(u.uIn, f.trailIn);
           gl.bindVertexArray(va);
-          for (let s = 0; s <= back; s++) { gl.uniform1i(u.uSide, s); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * seg + 2, n); }
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * seg + 2, n);
         };
-        const lines = back => { ribbons(back, PR.trail, trailVao, f.nt, TRAIL_SEG, f.trailBr, f.trailW); ribbons(back, PR.orbit, orbitVao, f.no, ORBIT_SEG, f.orbitBr, f.orbitW); };
+        const trails = back => ribbons(back, PR.trail, trailVao, f.nt, TRAIL_SEG, f.trailBr, f.trailW, f.VT);
+        const orbit = (back, i) => {                         // planet i's line: its part behind the hole or the one in front
+          const q = f.objs[i], u = f.orbitBr > 0 && base(PR.orbit); if (!u) return;
+          gl.uniform1i(u.uRow, i); gl.uniform1f(u.uK, q.lineK); gl.uniform3fv(u.uCol, q.col); gl.uniform3fv(u.uCol2, q.col2);
+          ribbons(back, PR.orbit, empty, 1, ORBIT_SEG, f.orbitBr, f.orbitW, f.V);
+        };
         const objs = back => {
-          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(empty);
-          for (const q of f.objs) {
-            if ((q.vz > 0) !== back || q.hide) continue;
+          for (let i = 0; i < f.objs.length; i++) {
+            const q = f.objs[i]; if ((q.vz > 0) !== back) continue;
+            if (i < f.no) orbit(0, i);                       // the near part of its own line goes under the planet too, also while the planet is still behind the hole
+            if (q.hide) continue;
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(empty);
             const u = base(PR.planet); if (!u) continue;
             gl.uniform1f(u.uBr, f.br * f.objBr); gl.uniform2f(u.uP, q.lx, q.ly); gl.uniform1f(u.uS, q.ps);
             gl.uniform1f(u.uClip, q.clip); gl.uniform1f(u.uFade, q.fade); gl.uniform1f(u.uHeat, q.heat);
@@ -482,12 +589,18 @@
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           }
         };
-        lines(1); dust(1); objs(true);
+        if (f.disk > 0.002 && (u = base(PR.disk))) {           // below everything that orbits, so nothing pops when it passes from behind to in front
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(empty); gl.bindTexture(gl.TEXTURE_2D, lightTex);
+          gl.uniform1f(u.uBr, f.br); gl.uniformMatrix3fv(u.uV, false, f.VD); gl.uniform1f(u.uOut, f.diskOut * f.grow); gl.uniform1f(u.uInn, DISK_IN * (1 + 0.3 * (f.grow - 1))); gl.uniform1f(u.uRest, f.diskOut); gl.uniform1f(u.uAct, f.disk); gl.uniform4fv(u.uLay, f.diskLay); gl.uniform3fv(u.uRamp, f.diskRamp);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.bindTexture(gl.TEXTURE_2D, pathTex);
+        }
+        trails(1); for (let i = 0; i < f.no; i++) orbit(1, i);
+        dust(1); objs(true);
         if (f.ng > 0 && (u = base(PR.rim))) {
           gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(empty);
           gl.uniform1f(u.uBr, f.br); gl.uniform4fv(u.uG, f.G); gl.uniform4fv(u.uGC, f.GC); gl.uniform1i(u.uNG, f.ng); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 194);
         }
-        lines(0); objs(false); dust(0);
+        trails(0); objs(false); dust(0);
         gl.bindVertexArray(null);
       }
     };
@@ -525,17 +638,54 @@
 
   // ---------------- the hole: drifts and breathes slowly, so its edge never rests on the same pixels ----------------
   const mirror = rand() < 0.5 ? -1 : 1;                      // orbit direction, per start: the side coming toward us is brighter, so it should alternate
+  // The pose: the disk lies level and wobbles a little to both sides. Every few minutes the hole flips over, violently:
+  // its disk is stretched slowly to more than twice its size and blazes up (setting buildUp: suspense), snaps back like a rubber band to less than
+  // its normal size (FLIP_SNAP), and the impact knocks the hole over by 180 degrees. Only the hole and its disk turn. The
+  // impact flings the planets off the screen and blows the trails away; there are no sparks (user). At the end (FLIP_REST) the
+  // space around the hole is empty, so the orbits can change over to the new pose unseen, and new planets come in.
+  const FLIP_SNAP = 0.3, FLIP_REST = 4.6;                    // seconds
+  let pullT = S.buildUp;                                     // the build-up of this flip: fixed when it begins
+  const GROW_MAX = 2.4, GROW_MIN = 0.6;                      // size of the disk, 1 = normal
+  let side = 0, flipT = 0, flip = -1, flipDir = 1, wobT = 0;  // side: 0 upright, 1 upside down; flip: seconds since it began, -1 = none
+  function startFlip() { if (flip < 0) { flip = 0; flipT = 0; pullT = S.buildUp; flipDir = rand() < 0.5 ? -1 : 1; } }
+  function updatePose(dt) {
+    wobT += dt;
+    if (flip < 0) { if ((flipT += dt) >= S.flipEvery * 60 - S.buildUp - FLIP_SNAP - FLIP_REST && S.flipEvery > 0) startFlip(); return; }       // (the build-up is part of the time between flips)
+    const before = whip(); flip += dt;
+    if (before < 0 && whip() >= 0) for (const o of objects) o.fling();
+    if (whip() >= FLIP_REST) { flip = -1; side = 1 - side; trails.length = objects.length = qn = 0; if (GL && GL.ok) GL.clearDust(); spawnT = 0; arrivals = S.count; }
+  }
+  const whip = () => flip < 0 ? -1e3 : flip - pullT - FLIP_SNAP;                        // seconds since the impact (negative: not yet)
+  const pose = () => Math.PI * side + S.wobble / 360 * TAU * (0.75 * Math.sin(wobT * TAU / 190) + 0.25 * Math.sin(wobT * TAU / 71));   // of the orbits
+  const pulled = () => { const x = clamp(flip / (pullT - Math.min(1.5, pullT * 0.2)), 0, 1); return Math.sin(Math.PI / 2 * Math.pow(x, 2)); };      // 0..1: creeps, speeds up, then holds at full tension for a moment
+  function grow() {
+    if (flip < 0) return 1;
+    const t = whip(); if (t >= 0) return 1 - (1 - GROW_MIN) * Math.exp(-3 * t) * Math.cos(9.5 * t) * smooth(FLIP_REST, 2, t);        // rebounds, and quivers until it rests
+    const p = pulled(), y = Math.max(0, flip - pullT) / FLIP_SNAP;
+    const heave = 0.035 * p * Math.sin(TAU * (flip / 7 + 8 * p * p * p)), shake = 0.014 * smooth(0.8, 1, p) * Math.sin(60 * flip);      // it heaves, faster and faster, and trembles near the end
+    const g = 1 + (GROW_MAX - 1) * p + (heave + shake) * (1 - y);
+    return g + (GROW_MIN - g) * Math.pow(y, 2.4);            // fastest at the moment of impact
+  }
+  function turn() {                                          // how far the hole has turned away from the orbits
+    const t = whip(); if (flip < 0 || t <= 0) return 0;
+    const z = 0.6, w = 4.3, kick = 3.2, d = w * Math.sqrt(1 - z * z);      // a damped spring, struck
+    return flipDir * Math.PI * (1 - Math.exp(-z * w * t) * (Math.cos(d * t) + (z * w - kick) / d * Math.sin(d * t)));
+  }
+  const surge = () => flip < 0 ? 0 : whip() <= 0 ? Math.pow(pulled(), 4) : Math.exp(-1.6 * whip()) * smooth(FLIP_REST, FLIP_REST - 1.5, whip());
+  const lensNow = () => S.lens / 100 * (1 + 0.5 * surge() * (whip() > 0 ? Math.cos(7 * whip()) : 1));        // the sky shakes with it
   let time = rand() * 5000;                                  // starts anywhere in the slow cycles, so every start differs
-  const hole = { x: 0, y: 0, R: 1 }, V = new Float32Array(9), off = new Float64Array(6);
+  const hole = { x: 0, y: 0, R: 1 }, V = new Float32Array(9), VD = new Float32Array(9), VT = new Float32Array(9), off = new Float64Array(6);
   function frame() {
-    const k = S.wander / 100 * unit * 0.15, t = time;
+    const k = S.wander / 100 * unit * 0.28, t = time;
     hole.R = unit * S.holeSize / 200 * (1 + 0.1 * S.wander / 100 * Math.sin(t * TAU / 830));
     hole.x = W / 2 + k * (0.7 * Math.sin(t * TAU / 613) + 0.3 * Math.sin(t * TAU / 227 + 1)) * Math.min(1.6, W / H);
     hole.y = H / 2 + k * 0.7 * (0.7 * Math.sin(t * TAU / 457 + 2) + 0.3 * Math.sin(t * TAU / 191));
-    // the orbital plane (disc frame -> view): seen from a little above, tilting and rolling over many minutes
-    const ti = 0.42 + 0.17 * Math.sin(t * TAU / 1130 + 0.5), ro = 0.42 * Math.sin(t * TAU / 1490) + 0.12 * Math.sin(t * TAU / 530);
-    const c = Math.cos(ti), s = Math.sin(ti), C = Math.cos(ro), Z = Math.sin(ro);
-    V.set([mirror * C, mirror * Z, 0, -Z * c, C * c, -s, -Z * s, C * s, c]);   // columns: images of x, y (normal), z
+    if (whip() > 0) { const a = unit * 0.012 * Math.exp(-3.5 * whip()); hole.x += a * Math.sin(41 * whip()); hole.y += a * Math.sin(33 * whip()); }      // the jolt
+    // the orbital plane (disc frame -> view): seen from a little above, tilting over many minutes
+    const ti = 0.29 + 0.1 * Math.sin(t * TAU / 1130 + 0.5), ro = pose();
+    const c = Math.cos(ti), s = Math.sin(ti), set = (M, ro) => { const C = Math.cos(ro), Z = Math.sin(ro); M.set([mirror * C, mirror * Z, 0, -Z * c, C * c, -s, -Z * s, C * s, c]); };   // columns: images of x, y (normal), z
+    set(V, ro); set(VD, ro + turn());                        // of the orbits, of the disk
+    const blow = whip() > 0 ? 1 + 5 * whip() * whip() : 1; for (let i = 0; i < 9; i++) VT[i] = V[i] * blow;      // light trails are blown outwards
   }
   const toView = (x, y, z, o) => { o[0] = V[0] * x + V[3] * y + V[6] * z; o[1] = V[1] * x + V[4] * y + V[7] * z; o[2] = V[2] * x + V[5] * y + V[8] * z; return o; };
   const toDisc = (x, y, z, o) => { o[0] = V[0] * x + V[1] * y + V[2] * z; o[1] = V[3] * x + V[4] * y + V[5] * z; o[2] = V[6] * x + V[7] * y + V[8] * z; return o; };
@@ -560,32 +710,40 @@
   }
   const speedOf = () => S.speed / 100;
   const orbitV = r => W0 * speedOf() / Math.sqrt(r);
-  // light trails come in small bundles: a few threads side by side, in two neighbouring neon colours
-  const CYAN = [0.05, 0.85, 1], MAGENTA = [1, 0.08, 0.62], VIOLET = [0.5, 0.18, 1], ORANGE = [1, 0.38, 0.04], BLUE = [0.1, 0.3, 1];
-  // planets: light from the hole's side, light from the far side
-  const SKY = [0.04, 0.6, 1], PINK = [1, 0.1, 0.7], PURPLE = [0.62, 0.16, 1];
-  const PLANETS = [[SKY, PINK], [PINK, SKY], [SKY, PURPLE], [PURPLE, SKY], [PINK, PURPLE], [PURPLE, PINK]];
-  const TRAILS = [[CYAN, BLUE], [MAGENTA, VIOLET], [VIOLET, BLUE], [ORANGE, MAGENTA], [CYAN, VIOLET]];
+  // every planet gets its own pair of neon colours: light from the hole's side, light from the far side
+  const SKY = [0.04, 0.6, 1], TEAL = [0, 0.95, 0.75], MINT = [0.08, 1, 0.4], LIME = [0.55, 1, 0.06], GOLD = [1, 0.66, 0.05], ORANGE = [1, 0.34, 0.03],
+    RED = [1, 0.07, 0.14], PINK = [1, 0.1, 0.7], PURPLE = [0.62, 0.16, 1], INDIGO = [0.2, 0.24, 1];
+  const PLANETS = [[SKY, PINK], [ORANGE, PURPLE], [MINT, SKY], [PINK, GOLD], [TEAL, ORANGE], [PURPLE, MINT], [GOLD, RED], [INDIGO, TEAL], [RED, INDIGO], [LIME, PURPLE], [GOLD, SKY], [PINK, TEAL]];
+  let palette = [];
+  function nextColours() {                                   // the pairs take turns in random order; never a colour that a planet on screen already has
+    const free = c => !objects.some(o => c.includes(o.col) || c.includes(o.col2));
+    let i = palette.findIndex(free);
+    if (i < 0) { palette.push(...PLANETS.filter(c => !palette.includes(c)).map(c => [rand(), c]).sort((a, b) => a[0] - b[0]).map(a => a[1])); i = Math.max(0, palette.findIndex(free)); }
+    return palette.splice(i, 1)[0];
+  }
+  // light trails come in small bundles: a few threads side by side, in the two colours of one of the planets on screen
   const trails = [], trailData = new Float32Array(TRAIL_MAX * 16);
-  let lastTrail = -1, trailT = 0, nextN = 3;
-  const life = (r, k) => (Math.pow(r, 1.5) - 1) / (1.5 * k) + 2;
+  let lastTrail = null, trailT = 0, nextN = 3;
+  const trailIn = () => S.disk > 0 ? 1.7 : 1;               // with a disk they end inside it, not in the dark gap around the hole
+  const life = (r, k) => (Math.pow(r, 1.5) - Math.pow(trailIn(), 1.5)) / (1.5 * k) + 2;
   function bundle(n, aged) {                                 // n trails; aged: already somewhere on their way in
-    let c; do c = Math.floor(rand() * TRAILS.length); while (c === lastTrail); lastTrail = c;
-    const r0 = 2.2 + 3.6 * rand(), ph = rand() * TAU, y = gauss() * 0.16, node = rand() * TAU, k = 0.075 + 0.04 * rand(), age = aged ? 0.85 * rand() * life(r0, k) : 0;
+    let c; for (let i = 0; i < 6; i++) { const o = objects.length && pick(objects); c = o ? [o.col, o.col2] : pick(PLANETS); if (c[0] !== lastTrail) break; } lastTrail = c[0];
+    const r0 = (S.disk > 0 ? 3.2 : 2.2) + 3.6 * rand(), ph = rand() * TAU, y = gauss() * 0.16, node = rand() * TAU, k = 0.075 + 0.04 * rand(), age = aged ? 0.85 * rand() * life(r0, k) : 0;
     for (let i = 0; i < n && trails.length < TRAIL_MAX; i++) {
       const r = r0 + (i + 0.5 * gauss()) * 0.13;
-      trails.push({ ph: ph + gauss() * 0.35, r, k, t: age, end: life(r, k), len: 0.7 + 0.9 * rand(), y: y + gauss() * 0.012, node, b: 0.45 + 0.55 * rand(), c: TRAILS[c], on: 1, out: false });
+      trails.push({ ph: ph + gauss() * 0.35, r, k, t: age, end: life(r, k), len: 0.7 + 0.9 * rand(), y: y + gauss() * 0.012, node, b: 0.45 + 0.55 * rand(), c, on: 1, out: false });
     }
   }
   const bundleSize = () => 2 + Math.floor(rand() * 4);
   function fillTrails() { for (let n; (n = Math.min(S.trailCount - trails.length, bundleSize())) > 0;) bundle(n, true); }
   // keeps as many trails alive as the slider says: new bundles fade in one after another, surplus trails fade out
   function updateTrails(dt) {
+    if (whip() > 0) { for (const t of trails) t.on = Math.max(0, t.on - dt / 0.6); return; }
     for (let i = trails.length - 1; i >= 0; i--) { const t = trails[i]; t.t += dt * speedOf(); if (t.out) t.on -= dt / 2; if (t.t > t.end || t.on <= 0) trails.splice(i, 1); }
     const alive = trails.filter(t => !t.out); trailT -= dt;
     for (let n = alive.length - S.trailCount; n > 0; n--) alive.splice(Math.floor(rand() * alive.length), 1)[0].out = true;
     const n = Math.min(nextN, S.trailCount);                 // (waits until a whole bundle is missing)
-    if (n > 0 && S.trailCount - alive.length >= n && trailT <= 0) { bundle(n, false); nextN = bundleSize(); trailT = 0.15 + 0.2 * rand(); }
+    if (n > 0 && S.trailCount - alive.length >= n && trailT <= 0) { bundle(n, false); nextN = bundleSize(); trailT = 0.15 + 0.2 * rand() + (arrivals > 0 ? 2 : 0); }      // after a flip they return slowly, in the colours of the planets as these arrive
   }
 
   // ---------------- objects ----------------
@@ -600,10 +758,9 @@
       this.seed = rand(); this.style = rand(); this.size = 0.28 + 0.27 * rand();     // style: from flaky to streaked
       this.ring = rand() < 0.2; if (this.ring) this.size = Math.min(this.size, 0.42) * 1.85;
       this.K1 = new Float32Array(3); this.K2 = new Float32Array(3);
-      let c; for (let i = 0; i < 12; i++) { c = pick(PLANETS); if (!objects.some(o => o.col === c[0])) break; }       // never the main colour of one that is already there
-      this.col = c[0]; this.col2 = c[1];
-      this.e0 = 0.08 + 0.22 * rand(); this.w = rand() * TAU; this.inc = gauss() * 0.22; this.node = rand() * TAU;
-      this.rateK = 0.8 + 0.4 * rand(); this.born = this.line = a ? 1 : 0; this.em = 0;
+      [this.col, this.col2] = nextColours();
+      this.e0 = 0.08 + 0.22 * rand(); this.w = rand() * TAU; this.inc = gauss() * 0.08; this.node = rand() * TAU; this.ci = Math.cos(this.inc); this.si = Math.sin(this.inc); this.cn = Math.cos(this.node); this.sn = Math.sin(this.node);
+      this.rateK = 0.8 + 0.4 * rand(); this.born = this.line = a ? 1 : 0; this.em = 0; this.flown = 0;
       // Rotation as in a real solar system: about an axis that stays fixed in space, leaning a little (3 to 28 degrees) from
       // the axis of its orbit, and in the same sense as it orbits. One turn takes 19 to 36 s. (Axes in the disc frame.)
       this.spin = rand() * TAU; this.spinV = 0.25 * (0.7 + 0.6 * rand());
@@ -628,23 +785,62 @@
       for (; t < 90 && this.offscreen(); t += 1.5) { this.nu += 1.5 * W0 * Math.sqrt(this.a * (1 - this.e * this.e)) / (this.r * this.r); this.a -= 0.12; this.place(); }
       this.nu = nu; this.a = a; this.place(); return t;
     }
+    // how fast the orbit shrinks, and the place on it: shared by the motion and the orbit line, so they always agree
+    shrink(a) { return S.pull / 100 * Math.sqrt(speedOf()) * this.rateK * (0.033 + 0.05 * smooth(4.2, 6, a) + 0.11 * smooth(1.9, 1.05, a)); }
+    ecc(a) { return this.e0 * smooth(1.5, 4, a); }
+    at(a, nu, o) {
+      const e = this.ecc(a), r = a * (1 - e * e) / (1 + e * Math.cos(nu)), th = nu + this.w;
+      const x = r * Math.cos(th), z = r * Math.sin(th), cn = this.cn, sn = this.sn;
+      const x1 = x * cn + z * sn, z1 = -x * sn + z * cn, z2 = z1 * this.ci;                // tilt about the node line
+      o[0] = x1 * cn - z2 * sn; o[1] = -z1 * this.si; o[2] = x1 * sn + z2 * cn; return r;
+    }
+    // the way ahead and the way it came, integrated in equal steps of angle from where it is now, with the distance flown at each point (the dots hang on it)
+    path(out, k0) {
+      const n = ORBIT_SEG / 2, d = S.orbitLen / 360 * TAU / n, q = tmp2;
+      const slope = (a, nu) => { const e = this.ecc(a), p = a * (1 - e * e), r = p / (1 + e * Math.cos(nu)); return this.shrink(a) * r * r / (W0 * speedOf() * Math.sqrt(p)); };
+      for (const dir of [1, -1]) {
+        let a = this.a, nu = this.nu, on = true, len = this.flown; this.at(a, nu, q);
+        for (let i = 0; i <= n; i++) {
+          const o = k0 + (n + dir * i) * 4; out[o] = q[0]; out[o + 1] = q[1]; out[o + 2] = q[2]; out[o + 3] = on ? len : -1e9;
+          if (!on) continue;
+          const h = dir * d, am = a - slope(a, nu) * h / 2; a -= slope(am, nu + h / 2) * h; nu += h;
+          if (a < 0.9 || a > 60) on = false; else { this.at(a, nu, q); len += dir * Math.hypot(q[0] - out[o], q[1] - out[o + 1], q[2] - out[o + 2]); }
+        }
+      }
+    }
     place() {
-      const e = this.e0 * smooth(1.5, 4, this.a), r = this.a * (1 - e * e) / (1 + e * Math.cos(this.nu)), th = this.nu + this.w;
-      this.r = r; this.e = e;
-      const x = r * Math.cos(th), z = r * Math.sin(th), ci = Math.cos(this.inc), si = Math.sin(this.inc), cn = Math.cos(this.node), sn = Math.sin(this.node);
-      const x1 = x * cn + z * sn, z1 = -x * sn + z * cn, y2 = -z1 * si, z2 = z1 * ci;       // tilt about the node line
-      this.pos[0] = x1 * cn - z2 * sn; this.pos[1] = y2; this.pos[2] = x1 * sn + z2 * cn;
+      const r = this.at(this.a, this.nu, this.pos); this.r = r; this.e = this.ecc(this.a);
       toView(this.pos[0], this.pos[1], this.pos[2], tmp);
-      const s = CAM / Math.max(CAM + tmp[2], 1.5); this.vz = tmp[2]; this.px = tmp[0] * s; this.py = tmp[1] * s; this.ps = this.size * OBJ_SCALE * S.size / 100 * s * (0.6 + 0.4 * smooth(1.0, 1.8, r));   // sinks away at the very end
+      this.project(tmp);
+    }
+    project(tmp) {
+      const r = this.r, s = CAM / Math.max(CAM + tmp[2], 1.5); this.vz = tmp[2]; this.px = tmp[0] * s; this.py = tmp[1] * s; this.ps = this.size * OBJ_SCALE * S.size / 100 * s * (0.6 + 0.4 * smooth(1.0, 1.8, r));   // sinks away at the very end
     }
     offscreen() { const m = this.ps * 1.2, e = this.vz > 0 ? 1.6 : 0; return Math.abs(this.px) > W / 2 / hole.R + m + 0.5 || Math.abs(this.py) > H / 2 / hole.R + m + 0.5 + e; }
+    // the flip: flung across and off the screen, a little towards the viewer. The shock reaches the inner planets first.
+    fling() {
+      const fast = Math.hypot(W, H) / 2 / hole.R, a = Math.atan2(this.py, this.px) + gauss() * 0.35, v = fast * (0.75 + 0.5 * rand());
+      const to = toDisc(Math.cos(a) * v, Math.sin(a) * v, -Math.min(5, v * 0.45) * rand(), [0, 0, 0]);
+      this.flung = { t: -Math.min(0.35, this.r / 25), to, heat: 0 };
+    }
+    fly(dt) {
+      const f = this.flung, k = 1 - Math.exp(-4.5 * dt), p = this.pos, v = this.vel; let r = 0;
+      for (let i = 0; i < 3; i++) { v[i] += (f.to[i] - v[i]) * k; p[i] += v[i] * dt; r += p[i] * p[i]; }
+      this.r = Math.sqrt(r); this.project(toView(p[0], p[1], p[2], tmp));
+      this.born = Math.min(1, this.born + dt * 0.5); this.fade = Math.min(this.born, this.fade + dt * 3); this.heat += (0.9 * Math.exp(-1.5 * f.t) - this.heat) * (1 - Math.exp(-8 * dt));
+      this.spin += this.spinV * (1 + 14 * smooth(0, 0.5, f.t)) * dt;       // it tumbles
+      if (f.t > 0.6 && this.offscreen()) return false;
+      return true;
+    }
     update(dt) {
+      if (this.flung && (this.flung.t += dt) > 0) return this.fly(dt);
       const a = this.a, sp = speedOf();
       this.born = Math.min(1, this.born + dt * 0.5); this.line = Math.min(1, this.line + dt / 8);
-      this.a -= dt * S.pull / 100 * Math.sqrt(sp) * this.rateK * (0.033 + 0.05 * smooth(4.2, 6, a) + 0.11 * smooth(1.9, 1.05, a));
+      this.a -= dt * this.shrink(a);
       const p = this.a * (1 - this.e * this.e), x0 = this.pos[0], y0 = this.pos[1], z0 = this.pos[2];
       this.nu += dt * W0 * sp * Math.sqrt(p) / (this.r * this.r);
       this.place();
+      this.flown += Math.hypot(this.pos[0] - x0, this.pos[1] - y0, this.pos[2] - z0);
       if (dt > 0) { this.vel[0] = (this.pos[0] - x0) / dt; this.vel[1] = (this.pos[1] - y0) / dt; this.vel[2] = (this.pos[2] - z0) / dt; }
       const r = this.r;
       this.heat = smooth(2.1, 1.2, r); this.fade = smooth(1.02, 1.5, r) * this.born;
@@ -665,6 +861,7 @@
       }
     }
     swallow() {
+      flare = Math.min(1.5, flare + 0.9);
       const c = this.col; if (S.glint <= 0) return;
       if (glints.length >= GLINTS) glints.shift();
       glints.push({ a: Math.atan2(this.py, this.px), t: 0, T: 5 + 4 * this.size * 3, s: 0.5 + 1.8 * Math.min(this.size, 0.4), c: [0.5 + 0.5 * c[0], 0.45 + 0.5 * c[1], 0.4 + 0.5 * c[2]] });
@@ -673,7 +870,7 @@
       // lights: from the hole and from opposite, both a little behind the planet (smooth: no jump as it crosses the hole)
       toView(this.pos[0], this.pos[1], this.pos[2], tmp); const x = -tmp[0] / this.r + 0.22, y = -tmp[1] / this.r + 0.2, n = 1.05 / Math.sqrt(x * x + y * y + 0.09), hx = x * n, hy = y * n;
       this.K1[0] = hx; this.K1[1] = hy; this.K1[2] = 0.3; this.K2[0] = -0.75 * hx + 0.3 * hy; this.K2[1] = -0.75 * hy - 0.3 * hx; this.K2[2] = 0.28;
-      const z = this.vz, b = Math.hypot(this.px, this.py) || 1e-3, E2 = z > 0 ? S.lens / 100 * LENS_K * z * z / (z + 2) * CAM / (CAM + z) : 0, k = (1 + Math.sqrt(1 + 4 * E2 / (b * b))) / 2;
+      const z = this.vz, b = Math.hypot(this.px, this.py) || 1e-3, E2 = z > 0 ? lensNow() * LENS_K * z * z / (z + 2) * CAM / (CAM + z) : 0, k = (1 + Math.sqrt(1 + 4 * E2 / (b * b))) / 2;
       this.lx = this.px * k; this.ly = this.py * k; this.clip = smooth(-0.15, 0.3, z);      // where the lens shows it: on its orbit line
       const m = this.ps + 0.1;
       this.hide = z < -CAM * 0.75 || Math.abs(this.lx) - m > W / 2 / hole.R + 1 || Math.abs(this.ly) - m > H / 2 / hole.R + 1;
@@ -686,7 +883,25 @@
     }
   }
 
-  let spawnT = 0;
+  // ---------------- accretion disk ----------------
+  // Burn-in: nothing in it stands still. The gas orbits and drifts inwards, the plane tilts, wobbles, the disk flips over, the hole wanders,
+  // the colour sways a little, and its brightness rises and falls over minutes, with a flare after each swallowed planet.
+  let diskT = rand() * 1000, flare = 0, glow = 0;
+  const DISK_T = 40, diskLay = new Float32Array(8), diskRamp = new Float32Array(9), diskSeed = [0, 0, 0, 0].map(() => rand() * 90), diskN = [-1, -1];
+  const hue = (h, w, o) => { for (let i = 0; i < 3; i++) { const k = ((h / 60 + [5, 3, 1][i]) % 6 + 6) % 6, v = 1 - clamp(Math.min(k, 4 - k), 0, 1); diskRamp[o + i] = w + (1 - w) * v * v; } };
+  function updateDisk(dt) {
+    diskT += dt * speedOf() * (1 + 3 * surge()); flare *= Math.exp(-dt / 22); glow += (flare - glow) * (1 - Math.exp(-dt / 2.5));
+    for (let j = 0; j < 2; j++) {
+      const c = diskT / DISK_T + j / 2, n = Math.floor(c), f = c - n;
+      if (n !== diskN[j]) { diskN[j] = n; diskSeed[2 * j] = rand() * 90; diskSeed[2 * j + 1] = rand() * 90; }       // a fresh pattern, while this layer is invisible
+      diskLay.set([f * DISK_T, Math.sin(Math.PI * f) ** 2, diskSeed[2 * j], diskSeed[2 * j + 1]], j * 4);
+    }
+    const h = S.diskHue + 7 * Math.sin(time * TAU / 701), dir = S.diskHue > 200 ? -1 : 1;
+    hue(h - 14 * dir, 0, 0); hue(h + 4 * dir, 0.02, 3); hue(h + 15 * dir, 0.04, 6);
+  }
+  const diskLevel = () => S.disk / 100 * (0.68 + 0.18 * Math.sin(time * TAU / 97) + 0.16 * Math.sin(time * TAU / 263 + 1) + 0.5 * glow + 3.2 * surge());
+
+  let spawnT = 0, arrivals = 0;                              // arrivals: planets still to come in quickly after a flip
   // One to three at a time: a new one sets out every minute or so, sooner when the last one is about to be swallowed.
   const nextSpawn = () => (38 + 42 * rand()) / (S.pull / 100 * Math.sqrt(speedOf()));
   function syncObjects() { while (objects.length > S.count) objects.pop(); }
@@ -703,7 +918,7 @@
     const np = V[3] * x + V[4] * y, z = -np / (V[5] + np / CAM), s = 1 + z / CAM;            // where the line of sight meets the orbital plane
     if (!(s > 0.2 && s < 4)) return;
     const p = toDisc(x * s, y * s, z, tmp2), r = Math.hypot(p[0], p[2]); if (r < 1.15 || r > 22) return;
-    const v = orbitV(r), c = pick(TRAILS)[0];
+    const v = orbitV(r), c = (objects.length ? pick(objects).col : pick(PLANETS)[0]);
     for (let i = 0; i < 260; i++) {
       const a = p[0] + gauss() * 0.09, b = p[2] + gauss() * 0.09, k = v * (1 + gauss() * 0.05) / r;
       dust(a, gauss() * 0.07, b, -b * k, gauss() * 0.02, a * k, 14 + 16 * rand(), c, 0.8);
@@ -713,19 +928,19 @@
   // ---------------- simulation ----------------
   let dustDt = 0;
   function step(dt) {
-    dt = Math.max(0, dt); time += dt; dustDt += dt;
+    dt = Math.max(0, dt); time += dt; dustDt += dt; updatePose(dt);
     frame();
     const da = 0.5 + 0.35 * Math.sin(time * TAU / 1700), v = unit * 0.0075 * S.starDrift / 100 * dt, sp = span();    // the sky slides by, slowly changing course
     for (let i = 0; i < 3; i++) { const k = 0.8 + 0.2 * i; off[2 * i] = (off[2 * i] - Math.cos(da) * v * k + sp[0]) % sp[0]; off[2 * i + 1] = (off[2 * i + 1] + Math.sin(da) * v * k + sp[1]) % sp[1]; }
     for (let i = objects.length - 1; i >= 0; i--) if (!objects[i].update(dt)) objects.splice(i, 1);
     spawnT -= dt;
-    if (objects.length < S.count && (spawnT <= 0 || !objects.some(o => o.a > 3.2))) { objects.push(new Body()); spawnT = nextSpawn(); }
+    if (whip() < 0 && objects.length < S.count && (spawnT <= 0 || !objects.some(o => o.a > 3.2))) { objects.push(new Body()); spawnT = --arrivals > 0 ? 7 + 6 * rand() : nextSpawn(); }
     for (let i = glints.length - 1; i >= 0; i--) if ((glints[i].t += dt / glints[i].T) >= 1) glints.splice(i, 1);
-    updateTrails(dt);
+    updateTrails(dt); updateDisk(dt);
   }
   const span = () => [W * 1.06 + 20, H * 1.06 + 20];
 
-  const orbitData = new Float32Array(MAX_O * 16);
+  const pathData = new Float32Array(MAX_O * (ORBIT_SEG + 1) * 4);
   const off32 = new Float32Array(6), Gd = new Float32Array(GLINTS * 4), GCd = new Float32Array(GLINTS * 4);
   function advanceDust() {
     flushDust();
@@ -740,11 +955,12 @@
     off32.set(off);
     glints.forEach((g, i) => { Gd.set([g.a, g.t, g.s * S.glint / 100, 0], i * 4); GCd.set(g.c, i * 4); });
     const px = unit / 1080;
-    objects.slice(0, MAX_O).forEach((o, i) => orbitData.set([o.a, o.e, o.w, smooth(0, 1, o.line) * smooth(1.2, 2.1, o.a), o.inc, o.node, o.seed * TAU, 0, ...o.col, 0, ...o.col2, 0], i * 16));
+    objects.slice(0, MAX_O).forEach((o, i) => { o.path(pathData, i * (ORBIT_SEG + 1) * 4); o.lineK = smooth(0, 1, o.line) * smooth(1.02, 1.6, o.a) * (o.flung ? smooth(0.35, 0, o.flung.t) : 1); });
     trails.forEach((t, i) => trailData.set([t.ph, t.r, t.k, t.t, t.len, t.y, t.node, t.b * smooth(0, 1, t.on), ...t.c[0], 0, ...t.c[1], 0], i * 16));
     GL.draw({
-      cx: hole.x, cy: hole.y, R: hole.R, br: S.brightness / 100, starBr: S.starBright / 100, objBr: S.objBright / 100, dustBr: 0.8 * S.dustBright / 100, dustW: Math.max(0.6, 0.72 * px),
-      px, orbits: orbitData, no: Math.min(objects.length, MAX_O), orbitBr: 0.8 * S.orbits / 100, orbitW: Math.max(0.75, 0.75 * px), trails: trailData, nt: trails.length, trailBr: 0.62 * S.dustBright / 100, trailW: Math.max(0.8, 0.8 * px), lw: Math.max(0.55, 0.62 * px) * S.lineWidth / 100, off: off32, span: span(), lens: S.lens / 100, time: time % 36000, stars: Math.round(S.stars / 100 * STAR_MAX * Math.min(1, W * H / unit / unit / 2.4)), V, vs: W0 * speedOf(),
+      trailIn: trailIn(), disk: diskLevel(), grow: grow(), diskOut: DISK_OUT * S.diskSize / 100, diskLay, diskRamp,
+      cx: hole.x, cy: hole.y, R: hole.R, br: S.brightness / 100, starBr: S.starBright / 100, objBr: S.objBright / 100, dustBr: 0.8 * S.dustBright / 100 * (flip < 0 ? 1 : smooth(pullT - 0.5, pullT - Math.min(6, pullT), flip)), dustW: Math.max(0.6, 0.72 * px),
+      px, paths: pathData, no: Math.min(objects.length, MAX_O), orbitBr: 0.8 * S.orbits / 100, orbitW: Math.max(0.75, 0.75 * px), trails: trailData, nt: trails.length, trailBr: 0.62 * S.dustBright / 100, trailW: Math.max(0.8, 0.8 * px), lw: Math.max(0.55, 0.62 * px) * S.lineWidth / 100, off: off32, span: span(), lens: lensNow(), time: time % 36000, stars: Math.round(S.stars / 100 * STAR_MAX * Math.min(1, W * H / unit / unit / 2.4)), V, VD, VT, vs: W0 * speedOf(),
       objs: objects, G: Gd, GC: GCd, ng: glints.length
     });
   }
@@ -766,6 +982,7 @@
       if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
       else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
         <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+      if (d.key === 'flipEvery') html += '<div class="btns" style="margin:0 0 10px"><button id="b_flip">Flip now</button></div>';
     }
     html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
     html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
@@ -777,6 +994,7 @@
         refreshLabels(); applySetting(k); save();
       });
     });
+    document.getElementById('b_flip').onclick = startFlip;
     document.getElementById('b_reset').onclick = () => {
       DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } });
       syncInputs(); save();
@@ -881,7 +1099,7 @@
   const warm = parseFloat(params.get('warmup') || '6');
   if (GL) for (let t = 0; t < warm; t += 1 / 30) { step(1 / 30); advanceDust(); }
   render();
-  window.__bh = { step, render, advanceDust, S, applySetting, objects, glints, hole, Body, trails, bundle, gl: GL, setTime: t => { time = t; frame(); } };
+  window.__bh = { startFlip, pose, turn, grow, V, VD, step, render, advanceDust, S, applySetting, objects, glints, hole, Body, trails, bundle, gl: GL, setTime: t => { time = t; frame(); } };
   setStats(true);
   start();
 })();

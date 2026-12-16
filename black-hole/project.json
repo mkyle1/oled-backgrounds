@@ -1,6 +1,6 @@
 {
 	"contentrating": "Everyone",
-	"description": "A huge black hole, drawn only by what it does to the things around it: stars bend into arcs, glowing light trails spiral in, and an endless stream of neon planets circles closer and disappears. Real-time WebGL, OLED-friendly (true #000 background, the hole itself is switched-off pixels, no static elements), sharp at any resolution including 4K.",
+	"description": "A huge black hole with a glowing accretion disk, bent over and under it by its gravity: stars bend into arcs, glowing light trails spiral in, and an endless stream of neon planets circles closer and disappears. Real-time WebGL, OLED-friendly (true #000 background, the hole itself is switched-off pixels, nothing stands still, the hole and its disk drift slowly), sharp at any resolution including 4K.",
 	"file": "index.html",
 	"preview": "preview.jpg",
 	"tags": [
@@ -64,8 +64,74 @@
 				"precision": 0,
 				"value": 50
 			},
-			"count": {
+			"wobble": {
 				"order": 5,
+				"text": "Wobble to each side (burn-in protection) (°)",
+				"type": "slider",
+				"min": 0,
+				"max": 45,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 20
+			},
+			"flipevery": {
+				"order": 6,
+				"text": "Flip by 180° every (0 = never) (min)",
+				"type": "slider",
+				"min": 0,
+				"max": 60,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 10
+			},
+			"buildup": {
+				"order": 7,
+				"text": "Build-up before a flip (the disk grows) (s)",
+				"type": "slider",
+				"min": 2,
+				"max": 180,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 75
+			},
+			"disk": {
+				"order": 8,
+				"text": "Disk brightness (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"disksize": {
+				"order": 9,
+				"text": "Disk size (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 160,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"diskhue": {
+				"order": 10,
+				"text": "Disk colour (20 = fire, 190 = ice, 300 = magenta) (°)",
+				"type": "slider",
+				"min": 0,
+				"max": 360,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 20
+			},
+			"count": {
+				"order": 11,
 				"text": "Planets at a time (at most)",
 				"type": "slider",
 				"min": 0,
@@ -76,7 +142,7 @@
 				"value": 3
 			},
 			"size": {
-				"order": 6,
+				"order": 12,
 				"text": "Planet size (%)",
 				"type": "slider",
 				"min": 30,
@@ -87,7 +153,7 @@
 				"value": 100
 			},
 			"spin": {
-				"order": 7,
+				"order": 13,
 				"text": "Planet rotation speed (%)",
 				"type": "slider",
 				"min": 0,
@@ -98,7 +164,7 @@
 				"value": 100
 			},
 			"speed": {
-				"order": 8,
+				"order": 14,
 				"text": "Orbit speed (%)",
 				"type": "slider",
 				"min": 10,
@@ -109,7 +175,7 @@
 				"value": 100
 			},
 			"pull": {
-				"order": 9,
+				"order": 15,
 				"text": "Pull (how fast they fall in) (%)",
 				"type": "slider",
 				"min": 10,
@@ -120,7 +186,7 @@
 				"value": 100
 			},
 			"orbits": {
-				"order": 10,
+				"order": 16,
 				"text": "Orbit lines (%)",
 				"type": "slider",
 				"min": 0,
@@ -130,8 +196,19 @@
 				"precision": 0,
 				"value": 100
 			},
+			"orbitlen": {
+				"order": 17,
+				"text": "Orbit line length (ahead of and behind the planet) (°)",
+				"type": "slider",
+				"min": 15,
+				"max": 360,
+				"step": 5,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
 			"linewidth": {
-				"order": 11,
+				"order": 18,
 				"text": "Neon line width (%)",
 				"type": "slider",
 				"min": 50,
@@ -142,7 +219,7 @@
 				"value": 100
 			},
 			"objbright": {
-				"order": 12,
+				"order": 19,
 				"text": "Planet brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -153,7 +230,7 @@
 				"value": 100
 			},
 			"trailcount": {
-				"order": 13,
+				"order": 20,
 				"text": "Number of light trails",
 				"type": "slider",
 				"min": 0,
@@ -164,7 +241,7 @@
 				"value": 30
 			},
 			"debris": {
-				"order": 14,
+				"order": 21,
 				"text": "Sparks from falling planets (%)",
 				"type": "slider",
 				"min": 0,
@@ -175,7 +252,7 @@
 				"value": 100
 			},
 			"dustbright": {
-				"order": 15,
+				"order": 22,
 				"text": "Trail and spark brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -186,13 +263,13 @@
 				"value": 100
 			},
 			"click": {
-				"order": 16,
+				"order": 23,
 				"text": "Click drops a puff of sparks",
 				"type": "bool",
 				"value": true
 			},
 			"stars": {
-				"order": 17,
+				"order": 24,
 				"text": "Number of stars (%)",
 				"type": "slider",
 				"min": 0,
@@ -203,7 +280,7 @@
 				"value": 40
 			},
 			"starbright": {
-				"order": 18,
+				"order": 25,
 				"text": "Star brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -214,7 +291,7 @@
 				"value": 100
 			},
 			"stardrift": {
-				"order": 19,
+				"order": 26,
 				"text": "Star drift (%)",
 				"type": "slider",
 				"min": 10,
@@ -225,7 +302,7 @@
 				"value": 100
 			},
 			"brightness": {
-				"order": 20,
+				"order": 27,
 				"text": "Overall brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -236,7 +313,7 @@
 				"value": 90
 			},
 			"fpscap": {
-				"order": 21,
+				"order": 28,
 				"text": "Frame rate limit (fps)",
 				"type": "slider",
 				"min": 15,
@@ -247,13 +324,13 @@
 				"value": 60
 			},
 			"ownfps": {
-				"order": 22,
+				"order": 29,
 				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
 				"type": "bool",
 				"value": false
 			},
 			"showpanel": {
-				"order": 23,
+				"order": 30,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false
