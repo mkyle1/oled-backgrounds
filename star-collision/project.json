@@ -1,0 +1,284 @@
+{
+	"contentrating": "Everyone",
+	"description": "Two neon stars circle each other, tear gas off one another and collide: a flash, two jets, gravitational waves, a shock wave and a billowing fireball that thins out into a nebula. The merged star shines out of it until a new one races in, is caught, and it all begins again, in new colours. Real-time WebGL, OLED-friendly (true #000 background, nothing stands still, every collision happens somewhere else on the screen), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Space"
+	],
+	"title": "Star Collision (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": false,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"cycle": {
+				"order": 1,
+				"text": "Time between collisions (min)",
+				"type": "slider",
+				"min": 2,
+				"max": 60,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 15
+			},
+			"scale": {
+				"order": 2,
+				"text": "Size of the whole scene (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 150,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 40
+			},
+			"size": {
+				"order": 3,
+				"text": "Star size (%)",
+				"type": "slider",
+				"min": 50,
+				"max": 360,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"speed": {
+				"order": 4,
+				"text": "Orbit speed (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"surface": {
+				"order": 5,
+				"text": "Surface texture (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"starglow": {
+				"order": 6,
+				"text": "Glow around the stars (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"objbright": {
+				"order": 7,
+				"text": "Star brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"gas": {
+				"order": 8,
+				"text": "Gas torn off the stars (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"ripple": {
+				"order": 9,
+				"text": "Gravitational waves (bend the light) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"flash": {
+				"order": 10,
+				"text": "Flash (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"shake": {
+				"order": 11,
+				"text": "Jolt and shock wave (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"jets": {
+				"order": 12,
+				"text": "Jets (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"nebula": {
+				"order": 13,
+				"text": "Nebula brightness (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"nebulatime": {
+				"order": 14,
+				"text": "Nebula lasts (s)",
+				"type": "slider",
+				"min": 60,
+				"max": 360,
+				"step": 10,
+				"fraction": false,
+				"precision": 0,
+				"value": 180
+			},
+			"dust": {
+				"order": 15,
+				"text": "Stardust (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"detail": {
+				"order": 16,
+				"text": "Nebula sharpness (costs GPU) (%)",
+				"type": "slider",
+				"min": 25,
+				"max": 100,
+				"step": 5,
+				"fraction": false,
+				"precision": 0,
+				"value": 75
+			},
+			"click": {
+				"order": 17,
+				"text": "Click stirs up stardust",
+				"type": "bool",
+				"value": true
+			},
+			"stars": {
+				"order": 18,
+				"text": "Number of stars (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 40
+			},
+			"starbright": {
+				"order": 19,
+				"text": "Brightness of the background stars (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"stardrift": {
+				"order": 20,
+				"text": "Star drift (%)",
+				"type": "slider",
+				"min": 10,
+				"max": 400,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"wander": {
+				"order": 21,
+				"text": "Slow drift of the scene (burn-in protection) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 70
+			},
+			"brightness": {
+				"order": 22,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 23,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 24,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 25,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}

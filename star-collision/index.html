@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Collision</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8df; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #39c; margin: 0; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .skips { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .skips button { background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 5px 4px; cursor: pointer; font: inherit; font-size: 12px; }
+  .skips button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Stars' },
+    { key: 'cycle',      we: 'cycle',      label: 'Time between collisions', min: 2, max: 60, step: 0.5, def: 15, unit: ' min' },
+    { key: 'scale',      we: 'scale',      label: 'Size of the whole scene', min: 20, max: 150, step: 1, def: 40, unit: '%' },
+    { key: 'size',       we: 'size',       label: 'Star size',            min: 50, max: 360, step: 1, def: 100, unit: '%' },
+    { key: 'speed',      we: 'speed',      label: 'Orbit speed',          min: 30, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'surface',    we: 'surface',    label: 'Surface texture',      min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'starGlow',   we: 'starglow',   label: 'Glow around the stars', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'objBright',  we: 'objbright',  label: 'Star brightness',      min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Gas and gravitational waves' },
+    { key: 'gas',        we: 'gas',        label: 'Gas torn off the stars', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'ripple',     we: 'ripple',     label: 'Gravitational waves (bend the light)', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Collision' },
+    { key: 'flash',      we: 'flash',      label: 'Flash',                min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'shake',      we: 'shake',      label: 'Jolt and shock wave',  min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'jets',       we: 'jets',       label: 'Jets',                 min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'nebula',     we: 'nebula',     label: 'Nebula brightness',    min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'nebulaTime', we: 'nebulatime', label: 'Nebula lasts',         min: 60, max: 360, step: 10, def: 180, unit: ' s' },
+    { key: 'dust',       we: 'dust',       label: 'Stardust',             min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'detail',     we: 'detail',     label: 'Nebula sharpness (costs GPU)', min: 25, max: 100, step: 5, def: 75, unit: '%' },
+    { key: 'click',      we: 'click',      label: 'Click stirs up stardust', type: 'bool', def: true },
+    { g: 'Background stars' },
+    { key: 'stars',      we: 'stars',      label: 'Number of stars',      min: 0,  max: 100, step: 1, def: 40, unit: '%' },
+    { key: 'starBright', we: 'starbright', label: 'Brightness of the background stars', min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'starDrift',  we: 'stardrift',  label: 'Star drift',           min: 10, max: 400, step: 1, def: 100, unit: '%' },
+    { g: 'Display' },
+    { key: 'wander',     we: 'wander',     label: 'Slow drift of the scene (burn-in protection)', min: 0, max: 100, step: 1, def: 70, unit: '%' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'starcollision.settings.v4';
+  try { const old = JSON.parse(localStorage.getItem('starcollision.settings.v3') || '{}'); delete old.size; Object.assign(S, old, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}      // (v3: 100% star size was twice as large)
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+  const mix = (a, b, t) => a + (b - a) * t;
+  const gauss = () => (rand() + rand() + rand() - 1.5) * 1.15;
+  const pick = a => a[Math.floor(rand() * a.length)];
+
+  // Units: 1 = half the short side of the screen (at zoom 1 and 100% scene size), origin = where the two stars' centre of mass rests,
+  // x right, y up, z away from the viewer. "Plane frame": x, z lie in the orbital plane, y is its normal; V turns it into the view.
+  const CAM = 6;              // camera distance
+  const P_MAX = 65536;        // stardust particles (ring buffer on the GPU)
+  const STAR_MAX = 9000;
+  const VEL_N = 256, DYE_N = 1536, JACOBI = 18, SRC = 5;     // gas simulation: grid of the velocity, of the colour; pressure iterations; places that feed it
+  const HIST_N = 512, WAVE_C = 3.0, HIST_T = 3;             // gravitational waves: speed; how far back (s) the history of the orbit goes
+  const NOISE_N = 128;        // size of the 3D noise texture
+  const FIRE_N = 128, FIRE_L = 1.9, FIRE_J = 12;             // 3D simulation of the explosion: grid, half its size (1 = about the radius of the fireball; it grows with it), pressure iterations
+
+  // =====================================================================================================
+  // WebGL2 renderer. Everything is drawn in HDR into a float target; bloom and tone mapping follow at the end.
+  // =====================================================================================================
+  function createGL(cv) {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
+    if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+
+    const HEAD = `#version 300 es
+      precision highp float; precision highp int; precision highp sampler2D; precision highp sampler3D;
+      uniform vec2 uC, uRes; uniform float uR;`;             // centre (px), canvas (px), px per unit
+    const CLIP = `vec4 toClip(vec2 p) { return vec4((uC + p * uR) / uRes * 2.0 - 1.0, 0.0, 1.0); }`;
+    const QVS = `#version 300 es
+      out vec2 vUv; void main() { vUv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0; gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0); }`;
+    const NOFS = `#version 300 es
+      precision mediump float; out vec4 o; void main() { o = vec4(0.0); }`;
+
+    // ---- tileable 3D noise, made once on the GPU: R soft noise, G billows (puffy cells), B ridges (filaments), A another soft noise
+    const N3FS = `#version 300 es
+      precision highp float; precision highp int; in vec2 vUv; uniform float uZ; out vec4 o;
+      uvec3 pcg(ivec3 q) { uvec3 v = uvec3(q + 64) * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v; }
+      vec3 h(ivec3 i, int n, int s) { i = ((i % n) + n) % n; return vec3(pcg(i + ivec3(s * 71, s * 37, s * 13)) & 0xffffu) / 65535.0; }
+      float perlin(vec3 p, int n, int s) {
+        ivec3 i = ivec3(floor(p)); vec3 f = fract(p), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); float r = 0.0;
+        for (int k = 0; k < 8; k++) { ivec3 c = ivec3(k & 1, (k >> 1) & 1, k >> 2); vec3 w = mix(1.0 - u, u, vec3(c)); r += w.x * w.y * w.z * dot(h(i + c, n, s) * 2.0 - 1.0, f - vec3(c)); }
+        return r;
+      }
+      float worley(vec3 p, int n, int s) {
+        ivec3 i = ivec3(floor(p)); vec3 f = fract(p); float m = 9.0;
+        for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec3 c = ivec3(x, y, z); vec3 d = vec3(c) + h(i + c, n, s) - f; m = min(m, dot(d, d)); }
+        return 1.0 - min(sqrt(m), 1.0);
+      }
+      void main() {
+        vec3 p = vec3(vUv, uZ); vec4 c = vec4(0.0); float a = 0.5;
+        for (int k = 0; k < 4; k++) {
+          int n = 4 << k; float x = perlin(p * float(n), n, 1 + k), y = perlin(p * float(n), n, 11 + k), z = perlin(p * float(n), n, 21 + k);
+          c.r += a * x; c.a += a * y; c.b += a * (1.0 - min(abs(z) * 3.2, 1.0)); if (k < 3) c.g += a * worley(p * float(n) * 1.5, n * 3 / 2, 31 + k); a *= 0.5;
+        }
+        o = vec4(c.r * 1.1 + 0.5, c.g / 0.875 * 1.25, c.b / 0.9375, c.a * 1.1 + 0.5);
+      }`;
+    const N3 = `uniform sampler3D uN3; vec4 N(vec3 p) { return textureLod(uN3, p, 0.0); }`;
+
+    // ---- gravitational waves. They leave the pair at a finite speed, so at the distance r we see how the stars stood r / c ago:
+    // the history of the orbit (angle, strength) is all there is to it. Two arms, tighter and stronger as the pair speeds up.
+    const WAVE = `
+      uniform sampler2D uHist; uniform float uTh;              // history (angle relative to now, strength); the angle now
+      vec2 wave(float r) { float x = min(r / ${(WAVE_C * HIST_T).toFixed(4)}, 0.998) * ${HIST_N - 1}.0; int i = int(x); return mix(texelFetch(uHist, ivec2(i, 0), 0).xy, texelFetch(uHist, ivec2(i + 1, 0), 0).xy, x - float(i)); }`;
+
+    // ---- background stars
+    const SVS = `${HEAD}
+      layout(location = 0) in vec4 aS; layout(location = 1) in vec4 aK;   // x, y (0..1), layer, radius | colour, seed
+      uniform vec2 uOff[3], uSpan; uniform float uTime, uPx, uBr;
+      out vec2 vQ; out vec3 vC; flat out float vX;
+      void main() {
+        vec2 q = mod(aS.xy * uSpan + uOff[int(aS.z)], uSpan) - (uSpan - uRes) * 0.5;
+        float rad = aS.w * uPx, k = 1.0; if (rad < 0.6) { k = rad / 0.6; rad = 0.6; }
+        vC = aK.rgb * k * (0.85 + 0.15 * sin(uTime * (0.6 + aK.w) + aK.w * 50.0)) * uBr; vX = step(2.5, aS.w);
+        vQ = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * 2.4; gl_Position = vec4((q + vQ * rad) / uRes * 2.0 - 1.0, 0.0, 1.0);
+      }`;
+    const SFS = `#version 300 es
+      precision highp float; in vec2 vQ; in vec3 vC; flat in float vX; out vec4 o;
+      void main() {                                       // a dot, or a four-pointed sparkle
+        vec2 a = abs(vQ); float g = exp(-dot(vQ, vQ));
+        float x = exp(-dot(vQ, vQ) * 16.0) + 0.75 * (exp(-a.x * 1.9 - a.y * a.y * 90.0) + exp(-a.y * 1.9 - a.x * a.x * 90.0)) * smoothstep(2.4, 1.2, max(a.x, a.y)) + 0.07 * g;
+        o = vec4(vC * max(0.0, mix(g, x, vX) - 0.004), 0.0);
+      }`;
+
+    // ---- gas: a real 2D flow in the orbital plane (stable fluids): velocity on a coarse grid, colour on a fine one
+    const FHEAD = `#version 300 es
+      precision highp float; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform float uL, uDt;
+      uniform sampler2D uVel; uniform float uWind, uBlast;
+      float edge(vec2 uv) { vec2 d = min(uv, 1.0 - uv); return smoothstep(0.0, 0.06, min(d.x, d.y)); }
+      vec2 flow(vec2 uv) { vec2 w = (uv * 2.0 - 1.0) * uL; float r = length(w); return texture(uVel, uv).xy + w / max(r, 1e-3) * uWind * smoothstep(0.0, 0.35, r) + w * uBlast; }`;
+    const VELFS = `${FHEAD}
+      uniform vec4 uSrc[${SRC}], uSrcV[${SRC}]; uniform float uTime;         // x, z, radius, grip | velocity, colour rate, outward push
+      void main() {
+        vec2 w = (vUv * 2.0 - 1.0) * uL, v = texture(uVel, vUv - flow(vUv) * uDt / (2.0 * uL)).xy * exp(-0.35 * uDt);
+        for (int i = 0; i < ${SRC}; i++) { vec2 d = w - uSrc[i].xy; float g = exp(-dot(d, d) / (uSrc[i].z * uSrc[i].z)); v = mix(v, uSrcV[i].xy, g * min(1.0, uSrc[i].w * uDt)); v += d / uSrc[i].z * uSrcV[i].w * g * uDt; }
+        v += uDt * 0.006 * vec2(sin(w.y * 6.3 + uTime * 0.7 + w.x * 4.0) + sin(w.y * 13.0 - uTime * 1.1 + w.x * 9.0), sin(w.x * 5.7 - uTime * 0.6 - w.y * 5.0) + sin(w.x * 12.0 + uTime * 0.9 - w.y * 8.0));
+        o = vec4(v * edge(vUv), 0.0, 0.0);
+      }`;
+    const DIVFS = `${FHEAD}
+      void main() { vec2 e = vec2(1.0 / ${VEL_N}.0, 0.0); o = vec4(0.5 * (texture(uVel, vUv + e.xy).x - texture(uVel, vUv - e.xy).x + texture(uVel, vUv + e.yx).y - texture(uVel, vUv - e.yx).y), 0.0, 0.0, 0.0); }`;
+    const JACFS = `${FHEAD}
+      uniform sampler2D uPr, uDiv;
+      void main() { vec2 e = vec2(1.0 / ${VEL_N}.0, 0.0); o = vec4(0.25 * (texture(uPr, vUv + e.xy).x + texture(uPr, vUv - e.xy).x + texture(uPr, vUv + e.yx).x + texture(uPr, vUv - e.yx).x - texture(uDiv, vUv).x), 0.0, 0.0, 0.0); }`;
+    const SUBFS = `${FHEAD}
+      uniform sampler2D uPr;
+      void main() { vec2 e = vec2(1.0 / ${VEL_N}.0, 0.0); o = vec4(texture(uVel, vUv).xy - 0.5 * vec2(texture(uPr, vUv + e.xy).x - texture(uPr, vUv - e.xy).x, texture(uPr, vUv + e.yx).x - texture(uPr, vUv - e.yx).x), 0.0, 0.0); }`;
+    const DYEFS = `${FHEAD}
+      uniform sampler2D uDye; uniform vec4 uSrc[${SRC}], uSrcV[${SRC}]; uniform vec3 uSrcC[${SRC}]; uniform vec2 uSrcU[${SRC}]; uniform float uDecay, uTime;
+      vec3 cubic(vec2 uv) {                                  // Catmull-Rom: plain bilinear lookups would blur the threads away
+        vec2 n = vec2(${DYE_N}.0), x = uv * n, c = floor(x - 0.5) + 0.5, f = x - c;
+        vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
+        vec2 a = (c - 1.0) / n, b = (c + w2 / w12) / n, d = (c + 2.0) / n;
+        vec3 s = texture(uDye, b).rgb * w12.x * w12.y + texture(uDye, vec2(b.x, a.y)).rgb * w12.x * w0.y + texture(uDye, vec2(a.x, b.y)).rgb * w0.x * w12.y + texture(uDye, vec2(d.x, b.y)).rgb * w3.x * w12.y + texture(uDye, vec2(b.x, d.y)).rgb * w12.x * w3.y;
+        return max(s / (w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y), 0.0);
+      }
+      void main() {
+        vec2 w = (vUv * 2.0 - 1.0) * uL; vec3 c = cubic(vUv - flow(vUv) * uDt / (2.0 * uL)) * exp(-uDecay * uDt);
+        for (int i = 0; i < ${SRC}; i++) { vec2 d = w - uSrc[i].xy; float x = dot(d, uSrcU[i]) * 230.0, s = 0.5 + 0.5 * sin(x + 2.0 * sin(x * 0.31 + uTime * 0.23) + float(i) * 2.0 + 1.5 * sin(uTime * 0.37)); c += uSrcC[i] * uSrcV[i].z * uDt * (0.12 + 2.2 * s * s * s) * exp(-dot(d, d) / (uSrc[i].z * uSrc[i].z * 0.5)); }      // in strands, which the flow draws out into silk
+        o = vec4(min(c, 6.0) * edge(vUv), 0.0);
+      }`;
+    // what we see of the plane: the gas (a few layers on top of each other give it some thickness) and the shock ring
+    const PFS = `${HEAD}
+      uniform mat3 uV; uniform float uL, uGas, uTime; uniform sampler2D uDye; uniform vec3 uSC; uniform vec2 uSh; out vec4 o;
+      ${N3}
+      vec2 plane(vec3 d, float h, out float t) { vec3 n = uV[1]; t = (h + n.z * ${CAM}.0) / dot(n, d); vec3 p = d * t - vec3(0.0, 0.0, ${CAM}.0); return vec2(dot(p, uV[0]), dot(p, uV[2])); }
+      void main() {
+        vec3 d = vec3((gl_FragCoord.xy - uC) / uR, ${CAM}.0), c = vec3(0.0); float t; vec2 p = plane(d, 0.0, t); float r = length(p);
+        if (t > 0.0 && r < 12.0) {
+          float th = 0.008 + 0.006 * min(r, 2.0);
+          for (int i = -2; i <= 2; i++) {
+            float t2, h = float(i) * 0.5; vec2 q = plane(d, h * th, t2), uv = q / uL * 0.5 + 0.5;
+            float n = N(vec3(q.x, h * 0.4, q.y) * 0.55 + vec3(0.0, uTime * 0.004, 0.0)).a; uv += (n - 0.5) * 0.02 * vec2(1.0, -1.0);
+            vec3 g = texture(uDye, uv).rgb * uGas * (1.0 - 0.3 * h * h) * (0.35 + 1.3 * n) * smoothstep(0.97, 0.70, length(q) / uL); float m = max(g.r, max(g.g, g.b));
+            c += 0.26 * g * m / (m + 0.35) * mix(g / max(m, 1e-4), vec3(1.0), smoothstep(0.1, 0.9, m));                     // thin gas is deeper in hue
+          }
+          if (uSh.y > 0.0) {                                 // shock ring: sharp in front, trailing off inwards
+            float x = (r - uSh.x) / (0.05 + 0.10 * uSh.x), n = N(vec3(p / max(r, 0.01) * 0.7, uSh.x * 0.15)).b;
+            c += uSC * uSh.y * (x > 0.0 ? exp(-x * x * 60.0) : exp(x * 2.6)) * (0.25 + 1.3 * n * n);
+          }
+        }
+        float mx = max(c.r, max(c.g, c.b)); o = vec4(c * smoothstep(0.004, 0.035, mx), 0.0);           // the faintest haze is cut off: those pixels stay switched off
+      }`;
+
+    // ---- the two stars: spheres, drawn out toward each other and melting into one (smooth union), ray-marched
+    const UVS = `${HEAD}
+      uniform vec4 uBox; ${CLIP} void main() { gl_Position = toClip(mix(uBox.xy, uBox.zw, vec2(gl_VertexID & 1, gl_VertexID >> 1))); }`;
+    const UFS = `${HEAD}
+      uniform vec4 uA, uB; uniform float uTwo, uK, uSt, uTime, uSurf, uGlow, uHot, uObj, uPart; uniform vec3 uAx, uCa, uCb, uLife; uniform mat3 uMa, uMb; out vec4 o;   // uLife: brightness of A, B
+      ${N3}
+      float ball(vec3 p, float r) { float a = dot(p, uAx); return length(p - uAx * a * (1.0 - 1.0 / uSt)) - r; }
+      float sd(vec3 p, out float w) {
+        float a = ball(p - uA.xyz, uA.w); w = 0.0; if (uTwo < 0.5) return a;
+        float b = ball(p - uB.xyz, uB.w), h = clamp(0.5 + 0.5 * (b - a) / uK, 0.0, 1.0); w = 1.0 - h; return mix(b, a, h) - uK * h * (1.0 - h);
+      }
+      // the surface: bright grains that boil, dark lanes between them, a few darker spots, drawn-out fiery veins
+      vec2 plasma(vec3 q, float s) {
+        float t = uTime * 0.012; vec3 b = q * 0.16 + s; vec4 n = N(b + vec3(0.0, t, 0.0));
+        vec3 wp = (vec3(n.r, n.a, N(b.zxy + t).r) - 0.5);
+        float g = N(q * 0.62 + wp * 0.22 + vec3(t * 1.5, s, -t)).g, f = N(q * 0.30 + wp * 0.5 + vec3(s, -t, t)).b, g2 = N(q * 1.5 + wp * 0.4 - vec3(t * 3.0)).g;
+        float spot = smoothstep(0.60, 0.70, n.r + 0.25 * (n.a - 0.5));
+        return vec2(clamp(0.55 * g + 0.25 * g2 + 0.65 * f * f - 0.08, 0.0, 1.3) * (1.0 - 0.5 * spot), f);
+      }
+      vec3 corona(vec3 ro, vec3 rd, vec4 s, mat3 M, vec3 col) {
+        vec3 q = ro + rd * dot(s.xyz - ro, rd) - s.xyz; float l = length(q), d = max(l / s.w - 1.0, 0.0); if (d > 5.0) return vec3(0.0);
+        vec3 dir = q * M / max(l, 1e-4), st = N(dir * 0.42 + vec3(0.0, uTime * 0.01, 0.0) - dir * uTime * 0.012).rgb; float fl = N(dir * 0.9 + vec3(uTime * 0.02) - dir * d * 0.12).b;
+        float gl = 0.45 * exp(-d * (2.1 + 2.5 * st.r)) * (0.35 + 1.1 * fl * st.b) + 0.11 * exp(-d * 0.95); return mix(col * col, col, exp(-d * 1.5)) * gl * smoothstep(5.0, 2.0, d) * uGlow * (1.0 + 1.3 * uHot);
+      }
+      void main() {
+        vec3 ro = vec3(0.0, 0.0, -${CAM}.0), rd = normalize(vec3((gl_FragCoord.xy - uC) / uR, ${CAM}.0));
+        float R = uTwo > 0.5 ? max(uA.w, uB.w) : uA.w, za = length(uA.xyz - ro), zb = uTwo > 0.5 ? length(uB.xyz - ro) : za, t = min(za, zb) - 2.0 * R, end = max(za, zb) + 2.0 * R, best = 1e9, tb = t, w;
+        bool hit = false;
+        for (int i = 0; i < 56; i++) { float d = sd(ro + rd * t, w); if (d < best) { best = d; tb = t; } if (d < 0.0006 * R) { hit = true; break; } t += d * 0.85; if (t > end) break; }
+        vec3 p = ro + rd * tb; sd(p, w); float px = tb / ${CAM}.0 / uR, cov = hit ? 1.0 : clamp(1.0 - best / px, 0.0, 1.0); vec3 c = vec3(0.0), col = mix(uCa, uCb, w); float lf = mix(uLife.x, uLife.y, w);
+        vec3 qa = (p - uA.xyz) * uMa / uA.w, qb = uTwo > 0.5 ? (p - uB.xyz) * uMb / uB.w : qa;
+        if (cov > 0.0) {
+          vec2 e = vec2(1.0, -1.0) * 0.004 * R; float x; vec3 n = normalize(e.xyy * sd(p + e.xyy, x) + e.yyx * sd(p + e.yyx, x) + e.yxy * sd(p + e.yxy, x) + e.xxx * sd(p + e.xxx, x));
+          float mu = clamp(-dot(n, rd), 0.0, 1.0); vec2 s = vec2(0.0); if (w < 0.99) s += plasma(qa, 0.13) * (1.0 - w); if (w > 0.01) s += plasma(qb, 0.61) * w;
+          float I = mix(0.6, s.x, uSurf) * (1.0 + 0.25 * uHot) + 0.35 * uHot;
+          c = mix(col * col * 0.12 + col * 0.02, col * 0.95, smoothstep(0.22, 0.72, I)); c = mix(c, mix(col, vec3(1.0), 0.30) * 2.0, smoothstep(0.68, 1.1, I));      // ember, neon, white-hot
+          float rim = pow(1.0 - mu, 2.5); c = c * (0.45 + 0.65 * mu) + col * rim * 1.7; c = mix(c, (col * 0.6 + 0.4) * 3.0, uHot * uHot * 0.8);
+        }
+        // corona: a tight bright edge, streamers that flow outward, a wide faint halo that ends
+        vec3 k = corona(ro, rd, uA, uMa, uCa) * uLife.x; if (uTwo > 0.5) k += corona(ro, rd, uB, uMb, uCb) * uLife.y;
+        k += col * 0.6 * exp(-max(best, 0.0) / R * 9.0) * lf * uGlow;                 // the bright edge follows the shape they melt into
+        o = vec4((c * cov * lf + k * (1.0 - cov)) * uObj, cov * min(lf * 1.5, 1.0)) * uPart;
+      }`;
+
+    // ---- the explosion, simulated: a 3D flow on a grid that grows with the fireball (q = p / radius). The hot gas pushes outward into the
+    // surroundings, which is unstable: its bumps grow into rolling plumes; a bubble blown by the new star in the middle hollows it out.
+    // The grid doesn't carry the gas itself but, for every place, where the gas there came from (minus the place: uMap.xyz) and how far
+    // it has thinned out (w). The cloud is then looked up at that origin, so its details are stretched and folded by the flow
+    // but never blurred by the grid. Each pass writes 8 layers at a time.
+    const F3 = (body, uni = '') => `#version 300 es
+      precision highp float; precision highp int; precision highp sampler3D; in vec2 vUv; ${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `layout(location = ${i}) out vec4 o${i};`).join(' ')}
+      uniform sampler3D uU, uMap, uP, uDiv; uniform float uZ, uDt, uPush, uBub, uSeed, uDamp; uniform int uReset; ${uni}
+      ${N3}
+      const float L = ${FIRE_L.toFixed(3)}, N1 = 1.0 / ${FIRE_N}.0;
+      ${body}
+      void main() { ${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `o${i} = cell(vec3(vUv, uZ + ${i}.5 * N1));`).join(' ')} }`;
+    const FVEL = F3(`
+      vec3 curl(vec3 p) { vec2 e = vec2(N1, 0.0); vec3 x = textureLod(uU, p + e.xyy, 0.0).xyz - textureLod(uU, p - e.xyy, 0.0).xyz, y = textureLod(uU, p + e.yxy, 0.0).xyz - textureLod(uU, p - e.yxy, 0.0).xyz, z = textureLod(uU, p + e.yyx, 0.0).xyz - textureLod(uU, p - e.yyx, 0.0).xyz; return vec3(y.z - z.y, z.x - x.z, x.y - y.x); }
+      vec4 cell(vec3 p) {                                    // velocity; w = how much gas is here (coarse; it also casts the shadows)
+        vec3 q = (p * 2.0 - 1.0) * L, s = q * 0.5 + uSeed; if (uReset == 1) return vec4((vec3(N(s).r, N(s).a, N(s.zxy + 0.4).r) - 0.5) * 0.25, 0.0);
+        vec3 v = textureLod(uU, p - textureLod(uU, p, 0.0).xyz * uDt / (2.0 * L), 0.0).xyz * exp(-uDamp * uDt); vec4 m = textureLod(uMap, p, 0.0); vec3 X = q + m.xyz;
+        float bil = 0.66 * N(X * 0.46 + uSeed).g + 0.34 * N(X * 1.05 + uSeed * 2.0).g, d = smoothstep(-0.06, 0.14, 0.84 + 0.60 * (bil - 0.52) - length(X)) * m.w, l = length(q);
+        v += q / max(l, 0.05) * uDt * uPush * d * (4.0 * bil - 1.2) * smoothstep(0.1, 0.5, l);
+        // small whirls die on a grid this coarse: give them back some of their spin (vorticity confinement)
+        vec2 h = vec2(N1, 0.0); vec3 w0 = curl(p), g = vec3(length(curl(p + h.xyy)) - length(curl(p - h.xyy)), length(curl(p + h.yxy)) - length(curl(p - h.yxy)), length(curl(p + h.yyx)) - length(curl(p - h.yyx)));
+        v += cross(g / (length(g) + 1e-4), w0) * uDt * 1.6 * smoothstep(0.0, 0.2, d);
+        vec3 e = min(p, 1.0 - p); return vec4(v * smoothstep(0.0, 0.08, min(e.x, min(e.y, e.z))), d);
+      }`);
+    const FDIV = F3(`
+      vec4 cell(vec3 p) {                                    // (the bubble: gas is let in around the centre)
+        vec3 q = (p * 2.0 - 1.0) * L; vec2 e = vec2(N1, 0.0);
+        return vec4(0.5 * (textureLod(uU, p + e.xyy, 0.0).x - textureLod(uU, p - e.xyy, 0.0).x + textureLod(uU, p + e.yxy, 0.0).y - textureLod(uU, p - e.yxy, 0.0).y + textureLod(uU, p + e.yyx, 0.0).z - textureLod(uU, p - e.yyx, 0.0).z) - uBub * exp(-dot(q, q) * 9.0) * 2.0 * L * N1, 0.0, 0.0, 0.0);
+      }`);
+    const FJAC = F3(`
+      vec4 cell(vec3 p) { vec2 e = vec2(N1, 0.0); return vec4((textureLod(uP, p + e.xyy, 0.0).x + textureLod(uP, p - e.xyy, 0.0).x + textureLod(uP, p + e.yxy, 0.0).x + textureLod(uP, p - e.yxy, 0.0).x + textureLod(uP, p + e.yyx, 0.0).x + textureLod(uP, p - e.yyx, 0.0).x - textureLod(uDiv, p, 0.0).x) / 6.0, 0.0, 0.0, 0.0); }`);
+    const FSUB = F3(`
+      vec4 cell(vec3 p) { vec2 e = vec2(N1, 0.0); vec4 v = textureLod(uU, p, 0.0); return vec4(v.xyz - 0.5 * vec3(textureLod(uP, p + e.xyy, 0.0).x - textureLod(uP, p - e.xyy, 0.0).x, textureLod(uP, p + e.yxy, 0.0).x - textureLod(uP, p - e.yxy, 0.0).x, textureLod(uP, p + e.yyx, 0.0).x - textureLod(uP, p - e.yyx, 0.0).x), v.w); }`);
+    const FMAP = F3(`
+      vec4 cell(vec3 p) {
+        if (uReset == 1) return vec4(0.0, 0.0, 0.0, 1.0); vec3 q = (p * 2.0 - 1.0) * L, d = textureLod(uU, p - textureLod(uU, p, 0.0).xyz * uDt / (4.0 * L), 0.0).xyz * uDt;
+        vec4 m = textureLod(uMap, p - d / (2.0 * L), 0.0); return vec4(m.xyz - d, m.w * exp(-uBub * exp(-dot(q, q) * 9.0) * uDt));
+      }`);
+
+    // ---- and drawn, ray-marched at a lower resolution. At first it is opaque: a billowing fireball. It thins out as it grows, gaps tear open
+    // between the folds, the light reaches deeper layers of other colours, and what is left is a nebula.
+    // Around it: two jets, the hot spots where they ram the gas, and two thin shells of shocked gas.
+    const X_STEPS = 80, XFS = `${HEAD}
+      uniform mat3 uV; uniform sampler2D uOld; uniform sampler3D uMap, uU; uniform float uKeep, uTurn, uRad, uKap, uAge, uNeb, uSeed, uTime, uHeat, uFrame; uniform vec4 uJet, uCap, uFall; uniform vec3 uE1, uE2, uE3, uCk, uCj, uCh, uCc; out vec4 o;   // uJet: front, rear, strength, strength of the hot spots; uCap: radius, strength
+      ${N3}
+      vec3 turn(vec3 p) { float c = cos(uTurn), s = sin(uTurn); return vec3(c * p.x + s * p.z, p.y, c * p.z - s * p.x); }
+      // the new star swallows its nebula: what is now at the distance l from it was at (l^3 + C)^(1/3) before, and it has swung round the star on its
+      // way in. C differs by direction, so some streams arrive first. The gas is drawn out into threads that spiral into the star.
+      vec3 fall(vec3 q, out float heat) {
+        heat = 0.0; if (uFall.w <= 0.0) return q; vec3 d = q - uFall.xyz; float l = max(length(d), 1e-3); vec3 n = d / l;
+        float C = uFall.w * (0.5 + 1.1 * smoothstep(0.25, 0.75, N(n * 0.30 + uSeed * 1.3).a)), r0 = pow(l * l * l + C, 1.0 / 3.0), k = min(r0 / l - 1.0, 6.0), a = 1.5 * k / (1.0 + 0.35 * k), c = cos(a), s = sin(a);
+        heat = min(k, 4.0) * 0.25; n.y *= 1.0 + 0.5 * heat; n = normalize(n); return uFall.xyz + vec3(c * n.x + s * n.z, n.y, c * n.z - s * n.x) * r0;
+      }
+      vec4 ejecta(vec3 q) {                                   // colour, density
+        float heat; q = fall(q, heat);
+        vec3 g = q / ${(2 * FIRE_L).toFixed(3)} + 0.5; vec4 m = textureLod(uMap, g, 0.0); vec3 X = q + m.xyz; float l = length(X); if (l > 1.25 || m.w < 0.004) return vec4(0.0);      // X: where in the young fireball this gas comes from
+        vec4 a = N(X * 0.46 + uSeed), b = N(X * 1.05 + uSeed * 2.0); float bil = 0.66 * a.g + 0.34 * b.g, fire = smoothstep(0.0, 0.10, 0.84 + 0.60 * (bil - 0.52) - l); if (fire <= 0.0) return vec4(0.0);
+        float up = smoothstep(0.66, 0.98, l + 0.16 * (b.g - 0.5)); vec3 hot = mix(uCk * uCk * 0.20 + uE2 * 0.02, mix(uCk, vec3(1.0), 0.5 * uHeat) * 1.9, up * up) * (0.62 + 0.38 * uHeat);      // the puffs glow, the gaps between them are deep
+        if (uAge < 0.003) return vec4(hot, fire);
+        vec4 c = N(X * 2.4 + uSeed * 3.0), lo = N(X * 0.24 + uSeed * 1.7); float fil = 0.42 * a.b * a.b + 0.42 * b.b * b.b + 0.34 * c.b * c.b;
+        // it cools from the outside in, and its layers have different colours; the flow has folded them into each other
+        float age = smoothstep(0.0, 0.75, uAge * 1.25 - 0.35 * (1.0 - l)), tear = mix(1.0, 0.015 + 5.0 * pow(fil, 2.8), age);
+        vec3 cool = mix(uE3, uE2, smoothstep(0.34, 0.56, l + 0.5 * (lo.a - 0.5))); cool = mix(cool, uE1, smoothstep(0.60, 0.90, l + 0.6 * (lo.r - 0.5)));
+        // lit by the star in the middle: what lies behind thick gas stays dark
+        float sh = textureLod(uU, (q * 0.72) / ${(2 * FIRE_L).toFixed(3)} + 0.5, 0.0).w + textureLod(uU, (q * 0.45) / ${(2 * FIRE_L).toFixed(3)} + 0.5, 0.0).w;
+        cool *= (0.45 + 3.2 * fil * fil) * (0.50 + 1.7 * exp(-1.5 * sh)) * (1.0 + 0.5 * uHeat) * (1.0 + 1.2 * heat);
+        return vec4(mix(hot, cool, age), fire * tear * m.w * (1.0 + 3.0 * heat) * smoothstep(1.70 - 0.40 * min(uFall.w, 1.0), 1.35 - 0.65 * min(uFall.w, 1.0), length(q)));
+      }
+      vec3 cap(vec3 ro, vec3 rd, float sg) {                  // a thin bowl-shaped shell over each pole
+        vec3 q = ro - vec3(0.0, sg * uCap.x * 0.72, 0.0); float R = uCap.x * 0.62, b = dot(q, rd), D = b * b - dot(q, q) + R * R; if (D <= 0.0) return vec3(0.0); vec3 c = vec3(0.0); D = sqrt(D);
+        for (int i = 0; i < 2; i++) { vec3 n = (q + rd * (i == 0 ? -b - D : -b + D)) / R; float f = N(n * 0.33 + uSeed + uTime * 0.03).b, g = N(n * 0.9 - uSeed + vec3(0.0, uTime * 0.05, uTime * 0.02)).b; c += uCc * (2.2 * pow(f * 0.7 + g * 0.45, 6.0)) * smoothstep(-0.25, 0.45, n.y * sg) * min(0.35 / max(abs(dot(n, rd)), 0.07), 2.6); }
+        return c * smoothstep(0.0, 0.25, D / R);
+      }
+      void main() {
+        vec3 ro = vec3(0.0, 0.0, -${CAM}.0) * uV, rd = normalize(vec3((gl_FragCoord.xy - uC) / uR, ${CAM}.0)) * uV, c = vec3(0.0); ro = turn(ro); rd = turn(rd); float T = 1.0, Tf = 1.0, b = dot(ro, rd), Rb = uRad * 1.72, D = b * b - dot(ro, ro) + Rb * Rb;
+        float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uFrame, vec2(0.06711056, 0.00583715))));
+        if (D > 0.0 && uNeb > 0.0) {
+          D = sqrt(D); float h = 2.0 * D / ${X_STEPS}.0, t = -b - D + h * ign; bool half_ = false;
+          for (int i = 0; i < ${X_STEPS}; i++, t += h) {
+            if (!half_ && t > -b) { half_ = true; Tf = T; }
+            vec4 e = ejecta((ro + rd * t) / uRad); if (e.a > 0.002) { float a = 1.0 - exp(-e.a * uKap * h / uRad); c += T * a * e.rgb; T *= 1.0 - a; if (T < 0.01) { if (!half_) Tf = T; half_ = true; break; } }
+          }
+          if (!half_) Tf = T; c *= uNeb;
+        }
+        float al = (1.0 - Tf) * min(uNeb * 1.5, 1.0) * mix(1.0, 0.3, uAge); /* glows more than it hides: the star shines through */ vec3 j = vec3(0.0);
+        if (uJet.z > 0.0) {
+          float k = max(dot(rd.xz, rd.xz), 0.02), t0 = -dot(ro.xz, rd.xz) / k, y0 = ro.y + rd.y * t0, w0 = 0.02 + 0.12 * min(abs(y0), 3.0), hw = 1.5 * w0 / sqrt(k);
+          for (int i = 0; i < 16; i++) {
+            vec3 p = ro + rd * (t0 + hw * ((float(i) + ign) / 8.0 - 1.0)); float h = abs(p.y), w = 0.02 + 0.12 * min(h, 3.0), r = length(p.xz) / w; if (r > 1.3) continue;
+            vec3 q = vec3(p.x / sqrt(w) * 0.45, p.y * 0.42 - sign(p.y) * uTime * 0.42, p.z / sqrt(w) * 0.45) + uSeed; vec4 n = N(q), m = N(q * 2.3 + 0.3);
+            float f = smoothstep(0.34, 1.0, n.b * 0.85 + m.b * 0.5 - 0.40 * r * r); f *= 0.45 + 1.1 * f;
+            j += (mix(uCj * uCj, uCj, f) + vec3(1.0, 0.9, 0.8) * 0.5 * exp(-r * r * 7.0) * exp(-h * 2.0)) * f * smoothstep(uJet.x, uJet.x - 0.25 * min(uJet.x, 1.0), h) * smoothstep(uJet.y - 0.3, uJet.y + 0.2, h) / (1.0 + 0.5 * h) * 0.3;
+          }
+          j *= uJet.z;
+        }
+        if (uJet.w > 0.0) for (float s = -1.0; s < 2.0; s += 2.0) {
+          vec3 h = vec3(0.0, s * uJet.x * 0.97, 0.0), q = h - ro; float t = dot(q, rd); vec3 p = ro + rd * t - h; float z = 0.05 + 0.10 * uJet.x, r = length(p * vec3(1.0, 0.8, 1.0)) / z, n = N(p / z * 0.16 + uSeed - vec3(0.0, s * uTime * 0.2, 0.0)).b;
+          j += uCh * uJet.w * (2.2 * exp(-r * r * 2.2) * (0.25 + 1.6 * n * n) + 0.30 * exp(-r * 1.3) * smoothstep(5.0, 2.0, r));
+        }
+        if (uCap.y > 0.0) j += (cap(ro, rd, 1.0) + cap(ro, rd, -1.0)) * uCap.y;
+        o = mix(vec4(c + j * mix(1.0, Tf, step(0.0001, uNeb)), al), texelFetch(uOld, ivec2(gl_FragCoord.xy), 0), uKeep);          // averaged with the frames before: no grain
+      }`;
+
+    // ---- stardust: A = position, age; B = velocity, life (plane frame). The stars pull on it; drag slows it down until it hangs there, glittering.
+    const DUVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aK;
+      uniform float uDt, uTime, uCalm; uniform vec4 uG1, uG2; uniform vec2 uRad; out vec4 oA; out vec4 oB;                     // the stars: position, pull
+      vec3 pull(vec3 p, vec4 g) { vec3 d = g.xyz - p; float r2 = dot(d, d) + 0.012; return d * g.w / (r2 * sqrt(r2)); }
+      void main() {
+        oA = aA; oB = aB; if (aA.w >= aB.w) return;
+        vec3 p = aA.xyz, v = aB.xyz; float sd = fract(aK.w), k = length(v); if (aA.w > 0.4 && (length(p - uG1.xyz) < uRad.x || length(p - uG2.xyz) < uRad.y)) { oA.w = aB.w; return; }
+        v += (pull(p, uG1) + pull(p, uG2)) * uDt; v *= exp(-(0.10 + 0.55 * k + 0.25 * sd) * uDt);
+        if (uCalm > 0.0) {                                     // around the lone star: it falls in slowly and almost straight, instead of racing round it
+          vec3 n = uG1.xyz - p; float r = length(n), f = uCalm * smoothstep(1.6, 0.3, r); n /= max(r, 1e-3); float a = dot(v, n); v = n * a + (v - n * a) * exp(-5.0 * f * uDt); float s = length(v); v *= mix(1.0, min(1.0, 0.22 / max(s, 1e-4)), f * (1.0 - exp(-6.0 * uDt)));
+        }
+        v += (aK.w >= 1.0 ? 0.045 : 0.016) * uDt * vec3(sin(p.z * 5.1 + uTime * 0.31 + p.y * 3.0), sin(p.x * 4.3 - uTime * 0.27 + p.z * 2.0), sin(p.y * 6.0 + p.x * 4.7));
+        oA = vec4(p + v * uDt, aA.w + uDt); oB = vec4(v, aB.w);
+      }`;
+    const DRVS = `${HEAD}
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aK;
+      uniform mat3 uV; uniform float uW, uDB, uTime; uniform vec4 uA, uB; out vec2 vQ; out vec3 vC; ${CLIP}
+      bool behind(vec3 p, vec2 a, vec4 s) { return p.z > s.z && length(a - s.xy * ${CAM}.0 / (${CAM}.0 + s.z)) < s.w * 0.97; }
+      void main() {
+        gl_Position = vec4(2.0, 2.0, 0.0, 1.0); vQ = vec2(0.0); vC = vec3(0.0); if (aA.w >= aB.w) return;
+        vec3 p = uV * aA.xyz, q = p - uV * aB.xyz * 0.035; if (p.z < -${CAM}.0 * 0.8) return;
+        float s = ${CAM}.0 / (${CAM}.0 + p.z); vec2 a = p.xy * s, b = q.xy * ${CAM}.0 / (${CAM}.0 + q.z), t = a - b; float l = length(t), f = aA.w / aB.w, sd = fract(aK.w); if (behind(p, a, uA) || behind(p, a, uB)) return; t = l > 1e-5 ? t / l : vec2(1.0, 0.0);
+        float tw = 0.65 + 0.5 * sin(uTime * (1.5 + 4.0 * sd) + sd * 90.0), k = smoothstep(0.0, 0.02, f) * pow(1.0 - f, 1.3) * mix(1.0, tw, smoothstep(0.3, 4.0, aA.w));
+        bool wisp = aK.w >= 1.0; if (wisp) k = smoothstep(0.0, 0.02, f) * pow(1.0 - f, 1.5);
+        float wd = wisp ? (0.013 + 0.052 * (1.0 - exp(-aA.w / 6.0))) * (0.5 + 1.1 * sd) * s : uW * (0.65 + 1.0 * sd * sd * sd) * s / uR, hl = 0.5 * l + wd; vec3 c = mix(aK.rgb, vec3(1.0, 0.95, 0.9) * max(aK.r, max(aK.g, aK.b)), 0.6 * exp(-aA.w * 1.2));
+        vC = c * k * (wisp ? 0.60 * pow(0.006 / wd, 0.9) : 0.25 + 1.1 * sd * sd) * (1.0 + 2.5 * exp(-aA.w * 0.9)) * sqrt(wd / hl) * uDB; vQ = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * 2.2;
+        gl_Position = toClip((a + b) * 0.5 + t * vQ.x * hl * 0.7 + vec2(-t.y, t.x) * vQ.y * wd);
+      }`;
+    const GFS = `#version 300 es
+      precision highp float; in vec2 vQ; in vec3 vC; out vec4 o; void main() { o = vec4(vC * max(0.0, exp(-dot(vQ, vQ)) - 0.008), 0.0); }`;
+
+    // ---- bloom and the final image
+    const COPYFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; out vec4 o; void main() { o = texture(uT, vUv); }`;
+    const DOWNFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uCut; out vec4 o;
+      vec3 s(float x, float y) { vec3 c = min(texture(uT, vUv + uE * vec2(x, y)).rgb, 12.0); if (uCut > 0.0) { float m = max(c.r, max(c.g, c.b)); c *= max(m - uCut, 0.0) / max(m, 1e-4); c /= 1.0 + 0.12 * m; } return c; }
+      void main() { o = vec4(0.125 * (s(-1.0, -1.0) + s(1.0, -1.0) + s(-1.0, 1.0) + s(1.0, 1.0)) + 0.125 * s(0.0, 0.0) + 0.0625 * (s(-2.0, 0.0) + s(2.0, 0.0) + s(0.0, 2.0) + s(0.0, -2.0)) + 0.03125 * (s(-2.0, -2.0) + s(2.0, -2.0) + s(-2.0, 2.0) + s(2.0, 2.0)), 0.0); }`;
+    const UPFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uK; out vec4 o; vec3 s(float x, float y) { return texture(uT, vUv + uE * vec2(x, y)).rgb; }
+      void main() { o = vec4((4.0 * s(0.0, 0.0) + 2.0 * (s(1.0, 0.0) + s(-1.0, 0.0) + s(0.0, 1.0) + s(0.0, -1.0)) + s(1.0, 1.0) + s(-1.0, 1.0) + s(1.0, -1.0) + s(-1.0, -1.0)) / 16.0 * uK, 0.0); }`;
+    const ENDFS = `${HEAD}
+      in vec2 vUv; uniform sampler2D uT, uBl; uniform float uBr, uFl, uFrame, uRip, uIn; uniform mat2 uInv, uFwd; uniform vec2 uSh; uniform vec3 uFC; out vec4 o;
+      ${WAVE}
+      void main() {
+        vec2 d = (gl_FragCoord.xy - uC) / uR, uv = vUv; float r = length(d);
+        if (uSh.y > 0.0) { float x = (r - uSh.x) / (0.06 + 0.07 * uSh.x); uv -= d / max(r, 1e-3) * x * exp(-x * x) * uSh.y * uR / uRes; }       // the blast bends the light that crosses it
+        // gravitational waves: crests and troughs of bent space run outward and work like lenses on everything behind them. The bending
+        // is limited by the steepness of the wave, so it never folds over; red, green and blue bend a little differently, as in glass
+        vec2 p = uInv * d; float q = max(length(p), 1e-3), glint = 1.0; vec2 sh = vec2(0.0);
+        if (uRip > 0.0 && q < 8.0) {
+          vec2 w = wave(q), w2 = wave(q + 0.03); float k = max(2.0 * abs(w2.x - w.x) / 0.03, 0.5), a = 2.0 * (atan(p.y, p.x) - uTh - w.x);
+          float steep = min(uRip * w.y * 2.6 / (0.9 + q), 0.85) * smoothstep(uIn, uIn * 1.6 + 0.15, q) * smoothstep(7.8, 4.5, q) * smoothstep(34.0, 14.0, k); /* very short waves would cut everything into slices */
+          sh = uFwd * (p / q) * cos(a) * min(steep / k, 0.16) * uR / uRes; glint = 1.0 + 0.9 * steep * sin(a) * smoothstep(0.5, 3.0, k);
+        }
+        vec3 c = vec3(texture(uT, uv + sh * 0.82).r, texture(uT, uv + sh).g, texture(uT, uv + sh * 1.18).b) * glint + texture(uBl, uv + sh).rgb;
+        if (uFl > 0.0) c += uFl * ((uFC * 0.4 + 0.6) * 5.0 * exp(-r * r * 14.0) + uFC * (0.9 * exp(-r * r * 2.2) + 0.16 * smoothstep(3.2, 0.3, r)));      // white-hot core, coloured haze
+        float m = max(c.r, max(c.g, c.b)); if (m > 0.0) { float k = 1.0 - exp(-m * 1.15); c = mix(c / m, vec3(1.0), 0.8 * smoothstep(1.6, 9.0, m)) * k; }        // brighter, not paler: only the very brightest turns white
+        c = max(c - 0.006, 0.0) * 1.006 * uBr; float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uFrame, vec2(0.06711056, 0.00583715)))) - 0.5;
+        o = vec4(c + n / 255.0 * smoothstep(0.0, 0.006, max(c.r, max(c.g, c.b))), 1.0);       // dithered (no bands in dark gradients), but black stays exactly black
+      }`;
+
+    // ---- setup ----
+    function compile(vs, fs, tf) {
+      const p = gl.createProgram();
+      const sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, src]) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
+      if (tf) gl.transformFeedbackVaryings(p, tf, gl.SEPARATE_ATTRIBS);
+      gl.linkProgram(p);
+      return { p, sh, u: null };
+    }
+    function use(P) {                                        // checked on first use, so all shaders compile in parallel
+      if (!P.u) {
+        if (!gl.getProgramParameter(P.p, gl.LINK_STATUS)) {
+          if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(P.p), ...P.sh.map(s => gl.getShaderInfoLog(s)));
+          P.u = {}; P.bad = true;
+        } else {
+          P.u = {}; const n = gl.getProgramParameter(P.p, gl.ACTIVE_UNIFORMS);
+          for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P.p, i); P.u[a.name.replace('[0]', '')] = gl.getUniformLocation(P.p, a.name); }
+        }
+      }
+      if (!P.bad) gl.useProgram(P.p);
+      return P.bad ? null : P.u;
+    }
+    const tex = (w, h, f, filter = gl.LINEAR) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, f, w, h);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    const target = (w, h, f) => {
+      const t = tex(w, h, f), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return { t, fb, w, h };
+    };
+    const box = f => {                                       // a 3D texture that can be drawn into, 8 layers at a time
+      const t = gl.createTexture(), fb = []; gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_3D, t); gl.texStorage3D(gl.TEXTURE_3D, 1, f, FIRE_N, FIRE_N, FIRE_N);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+      for (let z = 0; z < FIRE_N; z += 8) {
+        const b = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, b); const at = [];
+        for (let i = 0; i < 8; i++) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, t, 0, z + i); at.push(gl.COLOR_ATTACHMENT0 + i); } gl.drawBuffers(at); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); fb.push(b);
+      }
+      return { t, fb };
+    };
+    const bind3 = (unit, T, u) => { if (!u) return; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, T.t); gl.uniform1i(u, unit); };
+    const drop = T => { if (T) { gl.deleteTexture(T.t); gl.deleteFramebuffer(T.fb); } };
+    const bind = (unit, t, u) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); if (u) gl.uniform1i(u, unit); };
+    const into = T => { gl.bindFramebuffer(gl.FRAMEBUFFER, T ? T.fb : null); gl.viewport(0, 0, T ? T.w : cv.width, T ? T.h : cv.height); };
+    const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const swap = a => { const t = a[0]; a[0] = a[1]; a[1] = t; };
+
+    let PR, buf, vao, tfo, cur, empty, starBuf, starVao, n3, hist, vel, prs, div, dye, fU, fM, fP, fD, fireSeed = null, cold = true, scene, soft, vol, vol2, volOld = true, mips = [];
+    function attr(b, loc, stride, off, div) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); }
+    function init() {
+      gl.getExtension('EXT_color_buffer_float');
+      PR = { n3: compile(QVS, N3FS), star: compile(SVS, SFS), vel: compile(QVS, VELFS), div: compile(QVS, DIVFS), jac: compile(QVS, JACFS), sub: compile(QVS, SUBFS), dye: compile(QVS, DYEFS), plane: compile(QVS, PFS), sun: compile(UVS, UFS),
+        boom: compile(QVS, XFS), fvel: compile(QVS, FVEL), fdiv: compile(QVS, FDIV), fjac: compile(QVS, FJAC), fsub: compile(QVS, FSUB), fmap: compile(QVS, FMAP), upd: compile(DUVS, NOFS, ['oA', 'oB']), dust: compile(DRVS, GFS), copy: compile(QVS, COPYFS), down: compile(QVS, DOWNFS), up: compile(QVS, UPFS), end: compile(QVS, ENDFS) };
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+      const mk = (d, u) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, u); return b; };
+      const zero = new Float32Array(P_MAX * 4), K = mk(zero, gl.DYNAMIC_DRAW);
+      buf = [0, 1].map(() => ({ A: mk(zero, gl.DYNAMIC_COPY), B: mk(zero, gl.DYNAMIC_COPY), K }));
+      vao = buf.map(b => [0, 1].map(div => { const v = gl.createVertexArray(); gl.bindVertexArray(v); attr(b.A, 0, 16, 0, div); attr(b.B, 1, 16, 0, div); attr(b.K, 2, 16, 0, div); return v; }));   // [update, draw]
+      gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      tfo = buf.map(b => { const t = gl.createTransformFeedback(); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, t); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, b.A); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 1, b.B); return t; });
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null); cur = 0;
+      starBuf = mk(makeStars(), gl.STATIC_DRAW); starVao = gl.createVertexArray(); gl.bindVertexArray(starVao); attr(starBuf, 0, 32, 0, 1); attr(starBuf, 1, 32, 16, 1);
+      empty = gl.createVertexArray(); gl.bindVertexArray(empty); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      // noise
+      n3 = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_3D, n3); gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, NOISE_N, NOISE_N, NOISE_N);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT], [gl.TEXTURE_WRAP_R, gl.REPEAT]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+      const fb = gl.createFramebuffer(), u = use(PR.n3); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, NOISE_N, NOISE_N);
+      if (u) for (let z = 0; z < NOISE_N; z++) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, n3, 0, z); gl.uniform1f(u.uZ, (z + 0.5) / NOISE_N); tri(); }
+      gl.deleteFramebuffer(fb); gl.activeTexture(gl.TEXTURE0);
+      hist = tex(HIST_N, 1, gl.RG32F, gl.NEAREST);
+      fU = [0, 1].map(() => box(gl.RGBA16F)); fM = [0, 1].map(() => box(gl.RGBA16F)); fP = [0, 1].map(() => box(gl.R16F)); fD = box(gl.R16F); fireSeed = null; cold = true; gl.activeTexture(gl.TEXTURE0);
+      vel = [0, 1].map(() => target(VEL_N, VEL_N, gl.RG16F)); prs = [0, 1].map(() => target(VEL_N, VEL_N, gl.R16F)); div = target(VEL_N, VEL_N, gl.R16F); dye = [0, 1].map(() => target(DYE_N, DYE_N, gl.RGBA16F));
+      scene = soft = vol = vol2 = null; mips = [];
+    }
+    init();
+
+    function size(detail) {                                  // (re)makes the targets that depend on the canvas
+      const w = cv.width, h = cv.height; gl.activeTexture(gl.TEXTURE0);
+      if (!scene || scene.w !== w || scene.h !== h) {
+        drop(scene); mips.forEach(drop); mips = []; scene = target(w, h, gl.RGBA16F);
+        for (let i = 0, a = w, b = h; i < 7; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); if (i && Math.min(a, b) < 6) break; mips.push(target(a, b, gl.RGBA16F)); }
+      }
+      const k = detail / 100 * Math.min(1, 1080 / Math.min(w, h)), vw = Math.max(8, Math.round(w * k)), vh = Math.max(8, Math.round(h * k));
+      if (!vol || vol.w !== vw || vol.h !== vh) { drop(vol); drop(vol2); vol = target(vw, vh, gl.RGBA16F); vol2 = target(vw, vh, gl.RGBA16F); volOld = true; }
+    }
+
+    const G = {
+      ok: true, gl,
+      addDust(A, B, K, start, n) {                           // into the ring buffer; callers split at the end
+        for (const [b, d] of [[buf[cur].A, A], [buf[cur].B, B], [buf[cur].K, K]]) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, start * 16, d, 0, n * 4); }
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      },
+      advance(f, dt) {                                       // dust and gas
+        const u = use(PR.upd); gl.disable(gl.BLEND);
+        if (u) {
+          gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uTime, f.time); gl.uniform4fv(u.uG1, f.g1); gl.uniform4fv(u.uG2, f.g2); gl.uniform2fv(u.uRad, f.rad); gl.uniform1f(u.uCalm, f.calm);
+          gl.bindVertexArray(vao[cur][0]); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tfo[1 - cur]); gl.enable(gl.RASTERIZER_DISCARD);
+          gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, P_MAX); gl.endTransformFeedback();
+          gl.disable(gl.RASTERIZER_DISCARD); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); cur = 1 - cur;
+        }
+        gl.bindVertexArray(empty); if (f.gas <= 0) return;
+        const pass = (P, T, fn) => { const u = use(P); if (!u) return; into(T); gl.uniform1f(u.uL, f.L); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uWind, f.wind); gl.uniform1f(u.uBlast, f.blast); bind(0, vel[0].t, u.uVel); if (u.uSrc) gl.uniform4fv(u.uSrc, f.src); if (u.uSrcV) gl.uniform4fv(u.uSrcV, f.srcV); fn(u); tri(); };
+        pass(PR.vel, vel[1], u => gl.uniform1f(u.uTime, f.time)); swap(vel);
+        pass(PR.div, div, () => {});
+        for (let i = 0; i < JACOBI; i++) { pass(PR.jac, prs[1], u => { bind(1, prs[0].t, u.uPr); bind(2, div.t, u.uDiv); }); swap(prs); }
+        pass(PR.sub, vel[1], u => bind(1, prs[0].t, u.uPr)); swap(vel);
+        pass(PR.dye, dye[1], u => { bind(1, dye[0].t, u.uDye); gl.uniform3fv(u.uSrcC, f.srcC); gl.uniform2fv(u.uSrcU, f.srcU); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uDecay, f.decay); }); swap(dye);
+      },
+      clear() {                                              // all gas and dust gone
+        for (const T of [...vel, ...prs, ...dye]) { into(T); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+        const zero = new Float32Array(P_MAX * 4); for (const b of buf) for (const k of [b.A, b.B]) { gl.bindBuffer(gl.ARRAY_BUFFER, k); gl.bufferSubData(gl.ARRAY_BUFFER, 0, zero); } gl.bindBuffer(gl.ARRAY_BUFFER, null); fireSeed = null; volOld = true;
+      },
+      fire(f, dt) {                                          // one step of the explosion
+        const reset = fireSeed !== f.seed; fireSeed = f.seed; gl.disable(gl.BLEND); gl.bindVertexArray(empty); gl.viewport(0, 0, FIRE_N, FIRE_N);
+        const pass = (P, T, p) => {
+          const u = use(P); if (!u) return; bind3(4, fU[0], u.uU); bind3(5, fM[0], u.uMap); bind3(6, p || fP[0], u.uP); bind3(3, fD, u.uDiv); if (u.uN3) gl.uniform1i(u.uN3, 7);
+          gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uPush, f.push); gl.uniform1f(u.uBub, f.bubble); gl.uniform1f(u.uSeed, f.seed); gl.uniform1f(u.uDamp, f.damp); gl.uniform1i(u.uReset, reset ? 1 : 0);
+          for (let i = 0; i < T.fb.length; i++) { gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb[i]); gl.uniform1f(u.uZ, i * 8 / FIRE_N); tri(); }
+        };
+        pass(PR.fvel, fU[1]); swap(fU); pass(PR.fdiv, fD); for (let i = 0; i < FIRE_J; i++) { pass(PR.fjac, fP[1]); swap(fP); }
+        pass(PR.fsub, fU[1]); swap(fU); pass(PR.fmap, fM[1]); swap(fM); gl.activeTexture(gl.TEXTURE0);
+      },
+      draw(f) {
+        size(f.detail); let u;
+        const base = (P, k = 1) => { const u = use(P); if (u) { gl.uniform2f(u.uC, f.cx * k, f.cy * k); gl.uniform2f(u.uRes, cv.width * k, cv.height * k); gl.uniform1f(u.uR, f.R * k); if (u.uTime) gl.uniform1f(u.uTime, f.time); if (u.uV) gl.uniformMatrix3fv(u.uV, false, f.V); if (u.uN3) gl.uniform1i(u.uN3, 7); if (u.uHist) { bind(3, hist, u.uHist); gl.uniform1f(u.uTh, f.th); } } return u; };
+        bind(3, hist); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HIST_N, 1, gl.RG, gl.FLOAT, f.hist);
+        if (cold) {                                          // use the shaders of the explosion once now: the first use takes the driver up to half a second, which would freeze the first flash
+          cold = false; const s = fireSeed; if (s === null) { G.fire({ seed: -1, push: 0, bubble: 0, damp: 0 }, 0); fireSeed = null; }
+          if ((u = base(PR.boom, vol.w / cv.width))) { into(vol); bind(0, vol2.t, u.uOld); bind3(4, fU[0], u.uU); bind3(5, fM[0], u.uMap); gl.disable(gl.BLEND); gl.bindVertexArray(empty); tri(); gl.activeTexture(gl.TEXTURE0); volOld = true; }
+        }
+        const X = f.boom; if (!X) volOld = true;
+        if (X && (u = base(PR.boom, vol.w / cv.width))) {
+          [vol, vol2] = [vol2, vol]; into(vol); bind(0, vol2.t, u.uOld); gl.uniform1f(u.uKeep, volOld ? 0 : X.Keep); volOld = false; gl.disable(gl.BLEND); gl.bindVertexArray(empty);
+          bind3(4, fU[0], u.uU); bind3(5, fM[0], u.uMap); for (const k of ['Rad', 'Kap', 'Age', 'Neb', 'Seed', 'Heat', 'Turn']) gl.uniform1f(u['u' + k], X[k]); gl.uniform1f(u.uFrame, f.frame % 64); gl.uniform4fv(u.uJet, X.Jet); gl.uniform4fv(u.uCap, X.Cap); gl.uniform4fv(u.uFall, X.Fall);
+          for (const k of ['E1', 'E2', 'E3', 'Ck', 'Cj', 'Ch', 'Cc']) gl.uniform3fv(u['u' + k], X[k]);
+          tri();
+        }
+        into(scene); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        if (f.stars > 0 && (u = base(PR.star))) {
+          gl.uniform1f(u.uBr, f.starBr); gl.uniform2fv(u.uOff, f.off); gl.uniform2f(u.uSpan, f.span[0], f.span[1]); gl.uniform1f(u.uPx, f.px);
+          gl.bindVertexArray(starVao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.stars);
+        }
+        gl.bindVertexArray(empty);
+        if ((u = base(PR.plane))) {
+          gl.uniform1f(u.uL, f.L); gl.uniform1f(u.uGas, f.gas); bind(0, dye[0].t, u.uDye);
+          gl.uniform3fv(u.uSC, f.sc); gl.uniform2fv(u.uSh, f.ring); tri();
+        }
+        const blur = clamp(Math.ceil(f.arc / 0.07), 1, 12);    // whirling fast: the average of several positions along the way, like the open shutter of a camera
+        if (blur > 1) { if (!soft || soft.w !== scene.w || soft.h !== scene.h) { drop(soft); soft = target(scene.w, scene.h, gl.RGBA16F); } into(soft); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+        for (let i = blur - 1; i >= 0; i--) if ((u = base(PR.sun))) {
+          if (blur > 1) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(u.uPart, 1 / blur); const q = i ? f.suns(f.arc * i / blur) : f.suns();
+          for (const k of ['Two', 'K', 'St', 'Surf', 'Glow', 'Hot', 'Obj']) gl.uniform1f(u['u' + k], q[k]); for (const k of ['Box', 'A', 'B']) gl.uniform4fv(u['u' + k], q[k]); for (const k of ['Ax', 'Ca', 'Cb', 'Life']) gl.uniform3fv(u['u' + k], q[k]);
+          gl.uniformMatrix3fv(u.uMa, false, q.Ma); gl.uniformMatrix3fv(u.uMb, false, q.Mb); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+        if (blur > 1) { into(scene); if ((u = use(PR.copy))) { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); bind(0, soft.t, u.uT); tri(); } }
+        if (X && (u = use(PR.copy))) { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); bind(0, vol.t, u.uT); tri(); }
+        if (f.dustBr > 0 && (u = base(PR.dust))) {
+          gl.blendFunc(gl.ONE, gl.ONE); gl.uniform1f(u.uW, f.dustW); gl.uniform1f(u.uDB, f.dustBr); gl.uniform4fv(u.uA, f.sun.A); gl.uniform4fv(u.uB, f.sun.Two ? f.sun.B : [0, 0, 1, 0]); gl.bindVertexArray(vao[cur][1]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P_MAX); gl.bindVertexArray(empty);
+        }
+        gl.disable(gl.BLEND);                                // bloom: shrink step by step, then add back up
+        for (let i = 0; i < mips.length; i++) { const s = i ? mips[i - 1] : scene, u = use(PR.down); if (!u) break; into(mips[i]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uCut, i ? 0 : 0.55); tri(); }
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        for (let i = mips.length - 1; i > 0; i--) { const s = mips[i], u = use(PR.up); if (!u) break; into(mips[i - 1]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uK, 0.72); tri(); }
+        gl.disable(gl.BLEND); into(null);
+        if ((u = base(PR.end))) { bind(0, scene.t, u.uT); bind(1, mips[0].t, u.uBl); gl.uniform1f(u.uBr, f.br); gl.uniform1f(u.uFl, f.flash); gl.uniform1f(u.uRip, f.rip); gl.uniform1f(u.uIn, f.waveIn); gl.uniformMatrix2fv(u.uInv, false, f.inv); gl.uniformMatrix2fv(u.uFwd, false, f.fwd); gl.uniform3fv(u.uFC, f.fc); gl.uniform2fv(u.uSh, f.shock); gl.uniform1f(u.uFrame, f.frame % 64); tri(); }
+      }
+    };
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); G.ok = false; });
+    cv.addEventListener('webglcontextrestored', () => { init(); G.ok = true; });
+    return G;
+  }
+
+  // ---------------- background stars: spread over a torus a little larger than the screen; a third of them along a loose band ----------------
+  function makeStars() {
+    const d = new Float32Array(STAR_MAX * 8), tints = [[0.2, 0.9, 1], [1, 0.25, 0.8], [0.6, 0.4, 1], [0.35, 0.55, 1], [0.9, 0.92, 1]];
+    for (let i = 0; i < STAR_MAX; i++) {
+      const o = i * 8, x = rand(), band = rand() < 0.42, m = Math.pow(rand(), 5), t = pick(tints);
+      d[o] = x; d[o + 1] = band ? (0.5 + 0.13 * Math.sin(x * TAU) + 0.05 * Math.sin(x * TAU * 3 + 1) + gauss() * 0.13 + 1) % 1 : rand();
+      d[o + 2] = Math.floor(rand() * 3); d[o + 3] = 0.75 + 0.85 * m;       // layer, radius (px at 1080p; scaled below)
+      const star4 = rand() < 0.012; if (star4) d[o + 3] = 4.5 + 3.5 * rand();   // a few sparkles
+      const b = star4 ? 0.85 : (band ? 0.2 : 0.28) + 0.18 * rand() + 0.75 * m;
+      d[o + 4] = t[0] * b; d[o + 5] = t[1] * b; d[o + 6] = t[2] * b; d[o + 7] = rand();
+    }
+    return d;
+  }
+
+  // ---------------- canvas ----------------
+  const cv = document.getElementById('gl');
+  const GL = createGL(cv);
+  if (!GL) console.warn('Star collision: WebGL2 with float render targets is not available, the wallpaper stays black.');
+  let W = 1, H = 1, unit = 1;
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = cv.width = Math.max(1, Math.round(window.innerWidth * dpr)); H = cv.height = Math.max(1, Math.round(window.innerHeight * dpr));
+    unit = Math.min(W, H);
+    if (ready) { frame(); render(); }   // resizing clears the canvas: redraw at once
+  }
+  let ready = false;
+  const halfW = () => W / unit / (S.scale / 100);            // half the screen's width in units
+  const gasL = () => clamp(halfW() * 0.9, 3.2, 5);           // half the size of the gas simulation's square
+
+  // ---------------- colours ----------------
+  // Every star has a neon hue. The explosion takes the hues of the two stars that made it and one opposite to both.
+  const HUES = [14, 27, 42, 180, 192, 204, 222, 268, 288, 312, 334];       // no greens: next to red or orange they look like Christmas
+  const hueDist = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  const mid = (a, b) => (a + (((b - a) % 360 + 540) % 360 - 180) / 2 + 360) % 360;
+  const nearest = h => HUES.reduce((a, b) => hueDist(b, h) < hueDist(a, h) ? b : a);
+  const neon = h => [5, 3, 1].map(o => { const k = ((h / 60 + o) % 6 + 6) % 6; return 0.045 + 0.955 * (1 - clamp(Math.min(k, 4 - k), 0, 1)); });
+  const otherHue = h => pick(HUES.filter(x => hueDist(x, h) > 62));
+
+  // ---------------- the story ----------------
+  // spiral: a new star races in, swings closely round the old one and is caught; the two are flung apart and settle on a wide, calm
+  //         orbit. There they stay until the approach (the last APPROACH seconds): then they fall towards each other, whirling ever faster
+  // merge:  the stars touch, melt into each other, spinning
+  // after:  the explosion. The stars have become one, which shines out of its nebula once that clears, until the next one comes.
+  const GM = 0.53, P_IN = 1.3, CHIRP = 0.65, APPROACH = 90, SPIN_MAX = 48, WHIRL_T = 2, MERGE_T = WHIRL_T + 1.9, E0 = 0.92, R_STAR = 0.054;      // SPIN_MAX: rad/s
+  const sizeK = () => S.size / 100, room = () => Math.max(1, sizeK() * 0.425);         // larger stars need larger orbits
+  const spiralT = () => Math.max(30, S.cycle * 60 - restT() - MERGE_T), restT = () => Math.max(clamp(S.cycle * 60 * 0.22, 26, 200), Math.min(S.nebulaTime + 10, S.cycle * 60 * 0.4));
+  const nebT = () => Math.min(S.nebulaTime, restT() - 6), GROW = 0.42;                  // the nebula spreads for the first 42% of its time
+  // The new star pulls the nebula in from the start, slowly at first. It grows by what it has swallowed, and the bigger it is the harder it pulls:
+  // fallU = time (0..1), swallowed = volume that has fallen in (in cubed radii of the nebula), starGrow = 0..1, the size that follows from it
+  const fallU = () => event ? clamp((te - 3) / (0.98 * nebT() - 3), 0, 1) : 1, swallowed = () => { const u = fallU(); return 2.1 * (0.04 * u + 0.96 * Math.pow(u, 3)); }, starGrow = () => Math.cbrt(Math.min(1, swallowed() / 1.8));
+  const makeStar = h => ({ hue: h, col: neon(h), r: R_STAR * (0.86 + 0.34 * rand()), life: 1, spin: rand() * TAU, spinV: 0.10 + 0.08 * rand(), x: 0, z: 0, vx: 0, vz: 0 });
+  let A = makeStar(pick(HUES)), B = makeStar(otherHue(A.hue));
+  let phase = 'spiral', left = 0, total = 1, te = 1e9, mt = 0, nu = 0, turnW = 0, dir = 1, dist = 1, omega = 0, share = 1, kick = [0, 0], offX = 0, offZ = 0, contactD = 0.2;
+  let zoom = 1, time = rand() * 5000, frameNo = 0, hotE = 0, event = null;
+  const theta = () => turnW + dir * nu, ecc = () => E0 * Math.exp(-0.22 * Math.max(0, nu + 0.4));
+  const wide = () => clamp(Math.min(halfW() * 0.72, 122 / S.scale), 1.5 * room(), 4.2);       // the settled orbit: as wide as the screen allows
+  const shrink = l => { const u = Math.pow(Math.max(l, 1e-4) / Math.min(APPROACH, total * 0.16), CHIRP); return u / Math.pow(1 + u ** 4, 0.25); };      // 1 for most of the time, then down to 0 as the clock l runs out
+  const pNow = () => mix(Math.min(P_IN * room(), wide()), wide(), smooth(0, 9, nu)) * shrink(left);
+  const whirl = r => Math.min(SPIN_MAX, S.speed / 100 * Math.sqrt(GM * pNow()) / (r * r) * (1 + 5.5 * smooth(1.7, 0.25, r / room())));      // Kepler's law, and more than that when they are close
+  const mergeX = () => clamp((mt - WHIRL_T) / (MERGE_T - WHIRL_T), 0, 1);       // the touching stars whirl round each other for WHIRL_T seconds, then they melt into one (0..1)
+  const radius = s => s.r * sizeK();
+
+  function newcomer() {                                      // the next star sets out from beyond the edge of the screen
+    B = makeStar(otherHue(A.hue)); phase = 'spiral'; total = left = spiralT(); dir = rand() < 0.5 ? -1 : 1; share = 0; offX = A.x; offZ = A.z;
+    const far = halfW() * (1.1 + 0.8 * S.wander / 100) + 0.8, p = pNow(); nu = -Math.acos(clamp((p / far - 1) / E0, -0.999, 0.9));
+    const from = (rand() < 0.5 ? 0 : Math.PI) + gauss() * 0.25; turnW = from - dir * nu;       // it comes in from the left or the right, not from behind
+    dist = p / (1 + ecc() * Math.cos(nu)); place(0); nextSpot();             // (the pan takes most of the time until the next collision)
+  }
+  function place(dt) {
+    const x0 = A.x, z0 = A.z, x1 = B.x, z1 = B.z, th = theta(), dx = Math.cos(th) * dist, dz = Math.sin(th) * dist, mA = A.r ** 3, mB = B.r ** 3, m = mB / (mA + mB);
+    if (phase === 'after') { const k = 1 - Math.exp(-te / 60); A.x = kick[0] * k; A.z = kick[1] * k; }
+    else { const g = m * share; A.x = offX - dx * g; A.z = offZ - dz * g; B.x = A.x + dx; B.z = A.z + dz; }      // share: how much the old star reacts; it is at rest until the new one comes near
+    if (dt > 0) { A.vx = (A.x - x0) / dt; A.vz = (A.z - z0) / dt; B.vx = (B.x - x1) / dt; B.vz = (B.z - z1) / dt; }
+  }
+  function bang() {
+    const h3 = HUES.reduce((a, b) => Math.min(hueDist(b, A.hue), hueDist(b, B.hue)) > Math.min(hueDist(a, A.hue), hueDist(a, B.hue)) ? b : a), warm = hueDist(A.hue, 25) < hueDist(B.hue, 25) ? A : B, cool = warm === A ? B : A;
+    event = { seed: rand() * 7, c1: cool.col, c2: warm.col, c3: neon(h3), axisK: 0.85 + 0.3 * rand(), bits: 0 };
+    phase = 'after'; te = 0; const a = rand() * TAU, v = 0.20 + 0.22 * rand(); kick = [Math.cos(a) * v, Math.sin(a) * v];
+    const s = makeStar(nearest(mid(A.hue, B.hue))); s.spin = A.spin; A = s; A.life = 0; B.life = 0; dist = 0;
+  }
+  const closeness = () => phase === 'spiral' ? smooth(0.8, 0.22, dist / room()) : phase === 'merge' ? 1 : 0;
+
+  function story(dt) {
+    if (phase === 'spiral') {
+      left = Math.max(0, left - dt);
+      const n0 = nu, h = dt / 4; let r = dist; for (let i = 0; i < 4; i++) { nu += h * whirl(r); r = pNow() / (1 + ecc() * Math.cos(nu)); }
+      omega = dt > 0 ? (nu - n0) / dt : omega; dist = r;
+      share = Math.max(share, smooth(-2.1, 1.2, nu)); const ease = Math.exp(-dt / 9 * smooth(0, 1, nu)); offX *= ease; offZ *= ease;
+      contactD = (radius(A) + radius(B)) * 0.97; if (dist < contactD && left < total * 0.5) { phase = 'merge'; mt = 0; }
+      A.life = Math.min(1, A.life + dt / 4);
+    } else if (phase === 'merge') {
+      mt += dt; const x = mergeX(); nu += dt * omega * (1 + 0.25 * x); dist = contactD * (1 - smooth(0, 1, Math.pow(x, 1.25))); offX *= 1 - Math.min(1, dt * 3); offZ *= 1 - Math.min(1, dt * 3);
+      if (mt >= MERGE_T) bang();
+    } else {
+      nu += dt * omega * 1.25 * Math.exp(-te * 0.6); A.life = smooth(8, 36, te);
+      if (te > restT()) newcomer();
+    }
+    te += dt; place(dt);
+    for (const s of [A, B]) s.spin += dir * dt * (s.spinV * 1.4 + (phase === 'merge' ? omega : phase === 'spiral' ? omega * closeness() * 0.8 : 0));
+    const hotT = phase === 'merge' ? 0.25 + 0.75 * smooth(0.2, 1, mergeX()) : 0.25 * smooth(0.45, 1, closeness()); hotE += (hotT - hotE) * (1 - Math.exp(-dt * 6));
+    // the camera moves closer as the stars do, is thrown back by the explosion, and returns
+    const zT = te < 40 ? mix(0.80, 1, smooth(10, 40, te)) : 1 + 0.38 * closeness(); zoom += (zT - zoom) * (1 - Math.exp(-dt * (te < 2 ? 3.2 : 0.7)));
+  }
+
+  // history of the orbit for the gravitational waves
+  let wavePh = 0;                                            // the waves turn with the pair, but never so fast that they would flicker
+  const past = [], hist = new Float32Array(HIST_N * 2);
+  function remember(dt) {
+    wavePh += dir * dt * Math.min(omega, 20) * (phase === 'after' ? Math.exp(-te * 0.6) : 1);
+    const amp = phase === 'spiral' ? Math.pow(0.2 * room() / Math.max(dist, 0.1), 1.5) * smooth(0.50, 0.27, dist / room()) :       // only just before they touch; earlier it was too much
+      phase === 'merge' ? 1 + 0.8 * mergeX() : 1.8 * Math.exp(-te * 2.2);
+    past.push(time, wavePh, amp); let n = 0; while (n < past.length - 6 && past[n + 3] < time - HIST_T - 0.2) n += 3; if (n > 300) past.splice(0, n);
+  }
+  function fillHist() {
+    let i = past.length - 3; if (i < 0) { hist.fill(0); return 0; } const now = past[i + 1];
+    for (let k = 0; k < HIST_N; k++) {
+      const t = time - k / (HIST_N - 1) * HIST_T; while (i >= 3 && past[i - 3] > t) i -= 3;
+      const j = Math.max(0, i - 3), a = i > j ? clamp((past[i] - t) / (past[i] - past[j]), 0, 1) : 0, gone = t < past[0];
+      hist[2 * k] = mix(past[i + 1], past[j + 1], a) - now; hist[2 * k + 1] = gone ? 0 : mix(past[i + 2], past[j + 2], a);
+    }
+    return now % TAU;
+  }
+
+  // ---------------- view: drifts slowly, so nothing rests on the same pixels ----------------
+  const view = { x: 0, y: 0, R: 1 }, V = new Float32Array(9), off = new Float64Array(6), inv = new Float32Array(4);
+  function frame() {
+    const k = S.wander / 100 * unit * 0.17, t = time;
+    view.R = unit / 2 * zoom * S.scale / 100;
+    view.x = W / 2 + k * (0.7 * Math.sin(t * TAU / 613) + 0.3 * Math.sin(t * TAU / 227 + 1)) * Math.min(1.6, W / H) + pan.x * pan.mx;
+    view.y = H / 2 + k * 0.7 * (0.7 * Math.sin(t * TAU / 457 + 2) + 0.3 * Math.sin(t * TAU / 191)) + pan.y * pan.my;
+    const j = unit * S.shake / 100 * (phase === 'after' ? 0.022 * Math.exp(-2.2 * te) : phase === 'merge' ? 0.004 * (mergeX()) ** 2 : 0); view.x += j * Math.sin(43 * t); view.y += j * Math.sin(37 * t + 1);      // the jolt
+    const ti = 0.50 + 0.12 * Math.sin(t * TAU / 530 + 0.5), ro = 0.36 * Math.sin(t * TAU / 391) + 0.10 * Math.sin(t * TAU / 127);      // seen from above, leaning to one side or the other
+    const c = Math.cos(ti), s = Math.sin(ti), C = Math.cos(ro), Z = Math.sin(ro); V.set([C, Z, 0, -Z * c, C * c, -s, -Z * s, C * s, c]);      // columns: images of x, y (normal), z
+    const d = V[0] * V[7] - V[6] * V[1]; inv.set([V[7] / d, -V[1] / d, -V[6] / d, V[0] / d]);      // screen -> plane, for the background stars
+  }
+  // every round takes place somewhere else on the screen: while the new pair circles, the camera pans slowly to the next spot,
+  // the one out of a few random ones that lies farthest from the last few (burn-in protection)
+  const spots = [[0.7 * rand() - 0.35, 0.7 * rand() - 0.35]], pan = { x: 0, y: 0, fx: spots[0][0], fy: spots[0][1], t: 1, mx: -1, my: 0 };
+  function nextSpot() {
+    let best = -1, s; for (let i = 0; i < 12; i++) { const a = rand() * TAU, q = Math.sqrt(rand()), c = [q * Math.cos(a), q * Math.sin(a)], d = Math.min(...spots.map(o => Math.hypot(o[0] - c[0], o[1] - c[1]))); if (d > best) { best = d; s = c; } }
+    spots.push(s); if (spots.length > 5) spots.shift(); pan.fx = pan.x; pan.fy = pan.y; pan.t = 0;
+  }
+  function movePan(dt) { pan.t = Math.min(1, pan.t + dt / Math.max(25, total * 0.7)); const k = smooth(0, 1, pan.t), s = spots[spots.length - 1]; pan.x = mix(pan.fx, s[0], k); pan.y = mix(pan.fy, s[1], k);
+    // how far it may go: a wide orbit has to fit on the screen
+    const w = S.wander / 100, a = A.r ** 3, b = B.r ** 3, r = phase === 'spiral' && nu > 0 ? pNow() * Math.max(a, b) / (a + b) + 0.25 : 0.25, R = unit / 2 * S.scale / 100, e = pan.mx < 0 ? 1 : 1 - Math.exp(-dt / 14);
+    const mx = clamp(W / 2 - r * R - 0.17 * w * unit * Math.min(1.6, W / H), 0, 0.46 * W * w), my = clamp(H / 2 - 0.85 * r * R - 0.12 * w * unit, 0, 0.36 * H * w); pan.mx = e === 1 ? mx : pan.mx + (mx - pan.mx) * e; pan.my += (my - pan.my) * e; }
+  const toView = (x, y, z) => [V[0] * x + V[3] * y + V[6] * z, V[1] * x + V[4] * y + V[7] * z, V[2] * x + V[5] * y + V[8] * z];
+
+  // ---------------- stardust ----------------
+  const QN = 4096, qA = new Float32Array(QN * 4), qB = new Float32Array(QN * 4), qK = new Float32Array(QN * 4);
+  let qn = 0, head = 0;
+  function dust(x, y, z, vx, vy, vz, life, c, b, wisp = 0) {
+    if (qn >= QN) flushDust();
+    const o = qn++ * 4;
+    qA[o] = x; qA[o + 1] = y; qA[o + 2] = z; qA[o + 3] = 0; qB[o] = vx; qB[o + 1] = vy; qB[o + 2] = vz; qB[o + 3] = life;
+    qK[o] = c[0] * b; qK[o + 1] = c[1] * b; qK[o + 2] = c[2] * b; qK[o + 3] = wisp + rand() * 0.999;
+  }
+  function flushDust() {
+    if (!qn) return;
+    if (GL && GL.ok) {
+      const n1 = Math.min(qn, P_MAX - head);
+      GL.addDust(qA, qB, qK, head, n1);
+      if (n1 < qn) GL.addDust(qA.subarray(n1 * 4), qB.subarray(n1 * 4), qK.subarray(n1 * 4), 0, qn - n1);
+    }
+    head = (head + qn) % P_MAX; qn = 0;
+  }
+  function behind(s, o) {
+    let ux = s.x - o.x, uz = s.z - o.z; const l = Math.hypot(ux, uz) || 1; ux /= l; uz /= l; const v = Math.hypot(s.vx, s.vz), k = smooth(0.42, 1.3, dist / room()) * smooth(0.01, 0.06, v); if (v > 1e-6) { ux = mix(ux, -s.vx / v, k); uz = mix(uz, -s.vz / v, k); }
+    const m = Math.hypot(ux, uz) || 1; return [ux / m, uz / m];
+  }
+  let em = 0;
+  function shed(dt) {                                        // sparks off the stars while they circle, a storm of them in the explosion
+    const k = S.dust / 100;
+    if (phase !== 'after') {
+      const c = closeness(); em += dt * k * (900 * c * c + (phase === 'merge' ? 1800 : 0));      // none while they circle calmly: caught by a star's gravity, they looked like electrons around an atom
+      for (; em >= 1; em--) {
+        const s = rand() < 0.5 ? A : B, o = s === A ? B : A, r = radius(s), [ux, uz] = behind(s, o);
+        if (Math.abs(s.x) > halfW() * 1.3) continue;
+        const b = -dir * omega * dt * rand(), C = Math.cos(b), Z = Math.sin(b), tx = (x, z) => C * x - Z * z, tz = (x, z) => Z * x + C * z;      // anywhere on the way since the last frame: otherwise fast stars drop their sparks in clumps
+        const a = gauss() * 1.1, cx = ux * Math.cos(a) - uz * Math.sin(a), cz = ux * Math.sin(a) + uz * Math.cos(a), v = (0.10 + 0.35 * rand()) * (0.5 + c), px = s.x + cx * r - offX, pz = s.z + cz * r - offZ, sv = Math.hypot(s.vx, s.vz), vk = Math.min(0.75, 1.5 / (sv + 1e-6)), wx = s.vx * vk + cx * v, wz = s.vz * vk + cz * v;
+        dust(offX + tx(px, pz), gauss() * r * 0.5, offZ + tz(px, pz), tx(wx, wz), gauss() * 0.06 * (1 + 2 * c), tz(wx, wz), 4 + 9 * rand(), s.col, 0.5);
+      }
+    } else if (te < 1.8) {
+      const want = Math.floor(34000 * k * smooth(0, 1.6, te)), q = event;
+      // Not evenly in all directions: it gathers along the ridges of a smooth pattern on the sphere, speed and colour change smoothly with the
+      // direction as well, and most grains are soft wisps of gas (seed + 1). So it hangs there in threads and veils; every grain in a random colour looked like confetti.
+      const f = (x, y, z, s) => Math.sin(x * 2.3 + s + 1.7 * Math.sin(y * 1.9 + 2 * s)) * 0.5 + Math.sin(z * 2.9 - s * 1.3 + 1.5 * Math.sin(x * 2.6 - s)) * 0.5, hue = [q.c1, q.c2, q.c3];
+      for (; q.bits < want; q.bits++) {
+        const u = rand(), flat = u >= 0.55 && u < 0.85; let dx, dy, dz, e, n = 0;
+        do { const y = (2 * rand() - 1) * (flat ? 0.12 : 1), a = rand() * TAU, h = Math.sqrt(1 - y * y); dx = h * Math.cos(a); dy = y; dz = h * Math.sin(a); e = 1 - Math.abs(0.65 * f(dx * 1.6, dy * 1.6, dz * 1.6, q.seed) + 0.35 * f(dx * 4, dy * 4, dz * 4, q.seed * 3)); } while (u < 0.85 && n++ < 8 && rand() > Math.pow(e, 7));
+        const g = 0.5 + 0.5 * f(dx, dy, dz, q.seed * 5 + 1), m = smooth(0.25, 0.75, g + 0.04 * gauss()) * 2, i = Math.min(1, Math.floor(m)), c = hue[i].map((x, j) => mix(x, hue[i + 1][j], m - i)), wisp = rand() < 0.9 ? 1 : 0;
+        const w0 = 0.5 + 0.5 * f(dx * 2, dy * 2, dz * 2, q.seed * 7), life = (35 + 70 * rand() + 60 * rand() * rand()) * (u < 0.85 ? 1 : 0.45); let v;
+        if (u < 0.55) v = (0.5 + 1.9 * w0) * (0.55 + 0.6 * rand());                                   // all around
+        else if (flat) v = (1.0 + 2.6 * w0) * (0.6 + 0.5 * rand());                                  // along the plane
+        else { const w = 0.16 * Math.sqrt(rand()); dx *= w; dz *= w; dy = Math.sign(dy); v = 1.5 + 5 * rand(); }       // with the jets
+        dust(dx * 0.07, dy * 0.07, dz * 0.07, dx * v, dy * v, dz * v, life, u < 0.85 ? c : q.c2, wisp ? 0.30 : 0.20, wisp);
+      }
+    }
+  }
+
+  // ---------------- mouse: a click stirs the gas and throws up a puff of stardust ----------------
+  const poke = { x: 0, z: 0, t: 0 };
+  window.addEventListener('mousedown', e => {
+    if (!S.click || e.button !== 0 || e.target.closest('#panel, #gear')) return;
+    const dpr = window.devicePixelRatio || 1, x = (e.clientX * dpr - view.x) / view.R, y = (H - e.clientY * dpr - view.y) / view.R;
+    const t = V[5] * CAM / (V[3] * x + V[4] * y + V[5] * CAM), px = x * t, py = y * t, pz = CAM * t - CAM;       // where the line of sight meets the orbital plane
+    if (!(t > 0.2 && t < 4)) return;
+    poke.x = V[0] * px + V[1] * py + V[2] * pz; poke.z = V[6] * px + V[7] * py + V[8] * pz; poke.t = 0.5; const c = [phase === 'after' ? A.col : B.col, A.col];
+    for (let i = 0; i < 320; i++) { const a = rand() * TAU, v = 0.05 + 0.5 * rand() * rand(); dust(poke.x, 0, poke.z, Math.cos(a) * v, gauss() * 0.15, Math.sin(a) * v, 4 + 9 * rand(), c[i & 1], 0.6); }
+  });
+
+  // ---------------- simulation ----------------
+  let simDt = 0, lastDt = 0;
+  const span = () => [W * 1.06 + 20, H * 1.06 + 20];
+  function step(dt) {
+    dt = Math.max(0, dt); time += dt; simDt += dt;
+    story(dt); movePan(dt); remember(dt); lastDt = dt; shed(dt); frame(); if (poke.t > 0) poke.t -= dt;
+    const da = 0.5 + 0.35 * Math.sin(time * TAU / 1700), v = unit * 0.0075 * S.starDrift / 100 * dt, sp = span();    // the sky slides by, slowly changing course
+    for (let i = 0; i < 3; i++) { const k = 0.8 + 0.2 * i; off[2 * i] = (off[2 * i] - Math.cos(da) * v * k + sp[0]) % sp[0]; off[2 * i + 1] = (off[2 * i + 1] + Math.sin(da) * v * k + sp[1]) % sp[1]; }
+  }
+
+  const src = new Float32Array(SRC * 4), srcV = new Float32Array(SRC * 4), srcC = new Float32Array(SRC * 3), srcU = new Float32Array(SRC * 2), g1 = new Float32Array(4), g2 = new Float32Array(4);
+  let fireDt = 0;
+  function advance(coarse) {                                       // what runs on the GPU: gas and stardust
+    flushDust(); if (!GL || !GL.ok) { simDt = 0; return; }
+    const c = closeness(), two = phase !== 'after', L = gasL(); src.fill(0); srcV.fill(0); srcC.fill(0); for (let i = 0; i < SRC; i++) src[i * 4 + 2] = 1;
+    const put = (i, x, z, r, grip, vx, vz, rate, push, col) => { if (Math.max(Math.abs(x), Math.abs(z)) > L * 0.9) return; src.set([x, z, r, grip], i * 4); srcV.set([vx, vz, rate, push], i * 4); srcC.set(col, i * 3); };
+    const fast = two ? Math.min(omega * dist, 4) : 0, rate = two ? (1.5 + 3.2 * smooth(2.2, 0.6, dist / room())) * (1 + 1.3 * fast) * mix(1, 0.14, c) * (phase === 'merge' ? mix(1, 0.2, smooth(0, 1, mt)) : 1) : 0;      // a fast star spreads its gas over a longer way; but when they are close, all of it lands in one small place
+    [A, B].forEach((s, i) => {
+      if (!two && i) return; const o = i ? A : B, r = radius(s); let [ux, uz] = behind(s, o);
+      if (!two) { ux = Math.cos(s.spin * 1.5); uz = Math.sin(s.spin * 1.5); }                                  // a lone star has a wind that its rotation winds up
+      srcU.set([ux, uz], (2 + i) * 2); const rg = Math.max(r, mix(0.075, 0.105, smooth(1.6, 0.7, dist / room())));      // the jet of gas must not be too thin for the grid, or the arms of fast stars fall apart into dashes
+      put(i, s.x, s.z, rg * 1.1, 5, s.vx * 0.8, s.vz * 0.8, 0, 0, s.col);
+      put(2 + i, s.x + ux * r * 1.05, s.z + uz * r * 1.05, rg * (0.50 + 0.35 * c), 9, s.vx * 0.4 + ux * (0.16 + 0.9 * c), s.vz * 0.4 + uz * (0.16 + 0.9 * c), two ? rate : 0.25 * s.life, 0, s.col);
+    });
+    if (poke.t > 0) put(4, poke.x, poke.z, 0.20, 0, 0, 0, 0.5, 9, A.col);
+    const mA = A.r ** 3, mB = two ? B.r ** 3 : 0, pull = GM * (two ? smooth(0, 0.3, c) : 0.35 * A.life + 5 * starGrow() ** 2 * smooth(1, 0.95, fallU())); g1.set([A.x, 0, A.z, pull * mA / (mA + mB)]); g2.set([B.x, 0, B.z, pull * mB / (mA + mB)]);
+    if (event && te < nebT() && S.nebula > 0) {          // the explosion runs at 30 steps per second
+      fireDt = Math.min(fireDt + simDt, coarse ? 0.1 : 0.067); if (fireDt > 1 / 31) { GL.fire({ seed: event.seed, push: 0.10 * smooth(1, 4, te) * Math.exp(-te / 20), bubble: 0.17 * smooth(8, 24, te) * Math.exp(-te / 60), damp: 0.12 + 0.06 * smooth(20, 80, te) }, fireDt); fireDt = 0; }
+    }
+    const blast = te < 12 ? 1.9 * Math.exp(-te / 1.1) : 0;
+    for (let d = Math.min(simDt, 0.1); d > 1e-5;) { const h = Math.min(d, coarse ? 0.1 : 1 / 30); GL.advance({ time: time % 3600, g1, g2, calm: two ? 0 : smooth(5, 14, te), rad: two ? [radius(A), radius(B)] : [Math.max(0.055, radius(A) * 0.9 * (0.25 + 0.75 * starGrow())) * smooth(4, 8, te), 0], gas: S.gas, L, wind: 0.075 + 0.16 * c, blast, decay: 0.09 + 0.22 * c + 1.4 * blast, src, srcV, srcC, srcU }, h); d -= h; }
+    simDt = 0;
+  }
+
+  // ---------------- the explosion, from its age ----------------
+  const boom = { Jet: new Float32Array(4), Cap: new Float32Array(4), Fall: new Float32Array(4), Turn: 0 };
+  function explosion() {
+    const T = nebT(), q = event; if (!q || te > T) return null;
+    const u = fallU(), t0 = T * GROW, tg = te < t0 ? te : t0 + 14 * (1 - Math.exp((t0 - te) / 14)), c = Math.cos(boom.Turn), s = Math.sin(boom.Turn);      // (then it spreads no further)
+    boom.Rad = 0.06 + 0.50 * (1 - Math.exp(-te / 3.2)) + 0.030 * tg / Math.pow(1 + tg / 14, 0.45); boom.Turn = 0.5 * Math.log(1 + te / 12);      // (turning slowly, so that it shows its depth)
+    boom.Age = 1 - Math.exp(-((Math.max(0, te - 3) / 34) ** 1.4)); boom.Heat = Math.exp(-te / 7); boom.Seed = q.seed; boom.Keep = 0.85 * smooth(2, 10, te);
+    const k = 1 / boom.Rad; boom.Fall.set([(c * A.x + s * A.z) * k, 0, (c * A.z - s * A.x) * k, swallowed()]);
+    boom.Kap = mix(26, 5, boom.Age); boom.Neb = S.nebula / 100 * smooth(0, 0.35, te) * smooth(1, 0.82, u) * mix(1.35, 1.15, boom.Age);
+    const J = S.jets / 100; boom.Jet.set([0.05 + 0.95 * te * q.axisK / (1 + te * 0.05), Math.max(-1, 0.55 * (te - 5.5)), J * smooth(0.02, 0.4, te) * smooth(11, 5.5, te) * 1.5, J * smooth(0.1, 0.8, te) * smooth(5.5, 2.5, te) * 1.6]);
+    boom.Cap.set([0.10 + 0.95 * (1 - Math.exp(-te / 5.5)), 1.1 * S.nebula / 100 * smooth(0.8, 2.2, te) * smooth(7, 2.8, te), 0, 0]);
+    boom.E1 = q.c1; boom.E2 = q.c2; boom.E3 = q.c3; boom.Ck = q.c1; boom.Cj = q.c2; boom.Ch = q.c3; boom.Cc = q.c3;
+    return boom;
+  }
+
+  const off32 = new Float32Array(6), Ma = new Float32Array(9), Mb = new Float32Array(9);
+  function spinM(M, a) {                                     // columns: the star's own axes (equator, pole, equator) seen in the view; the pole is the orbit's
+    const c = Math.cos(a), s = Math.sin(a); for (let i = 0; i < 3; i++) { M[i] = c * V[i] + s * V[6 + i]; M[3 + i] = V[3 + i]; M[6 + i] = -s * V[i] + c * V[6 + i]; } return M;
+  }
+  function suns(back = 0) {                                  // back: angle by which the pair is turned back (motion blur)
+    const bc = Math.cos(-dir * back), bs = Math.sin(-dir * back), old = s => { const x = s.x - offX, z = s.z - offZ; return back ? toView(offX + bc * x - bs * z, 0, offZ + bs * x + bc * z) : toView(s.x, 0, s.z); };
+    const two = phase !== 'after', a = old(A), b = old(B), lock = dir * back * (phase === 'merge' ? 1 : 0.8 * closeness()); let ra = radius(A), rb = radius(B);
+    const fu = fallU(); if (!two) ra *= 0.25 + 0.75 * starGrow(); const gap = (dist - ra - rb) / (ra + rb), near = two ? smooth(1.1, 0, gap) : 0;
+    const x = phase === 'merge' ? smooth(0, 1, mergeX()) : 0, l = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) || 1, pulse = 1 + 0.05 * x * Math.sin(time * 31);
+    ra *= pulse * (1 + 0.10 * x); rb *= pulse * (1 + 0.16 * x);
+    const box = [1e9, 1e9, -1e9, -1e9], R = two ? Math.max(ra, rb) : ra; for (const p of two ? [a, b] : [a]) { const s = CAM / Math.max(CAM + p[2], 1), m = 6.6 * R * s; box[0] = Math.min(box[0], p[0] * s - m); box[1] = Math.min(box[1], p[1] * s - m); box[2] = Math.max(box[2], p[0] * s + m); box[3] = Math.max(box[3], p[1] * s + m); }
+    const Ax = two && dist > 1e-3 ? [(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l] : [1, 0, 0];
+    return { Two: two ? 1 : 0, K: Math.max(1e-4, 0.95 * Math.min(ra, rb) * near), St: 1 + 0.26 * near * (1 - x), Surf: S.surface / 100, Glow: S.starGlow / 100, Hot: two ? hotE : 0.35 * starGrow() ** 2 * smooth(1, 0.85, fu), Obj: S.objBright / 100,
+      Box: box, A: [...a, ra], B: [...b, rb], Ax, Ca: A.col, Cb: B.col, Life: [A.life, B.life, 0], Ma: spinM(Ma, A.spin - lock), Mb: spinM(Mb, B.spin - lock) };
+  }
+  function render() {
+    if (!GL || !GL.ok) return;
+    advance(); off32.set(off); const px = unit / 1080, th = fillHist(), on = event && te < 8, sh = S.shake / 100;
+    GL.draw({
+      cx: view.x, cy: view.y, R: view.R, V, inv, time: time % 3600, frame: frameNo++, br: S.brightness / 100, px, detail: S.detail, th, hist,
+      off: off32, span: span(), starBr: S.starBright / 100, stars: Math.round(S.stars / 100 * STAR_MAX * Math.min(1, W * H / unit / unit / 2.4)), rip: S.ripple / 100 * (phase === 'after' ? mix(1, 0.35, smooth(0, 0.5, te)) : 1),
+      L: gasL(), gas: 1.5 * S.gas / 100, waveIn: phase === 'after' ? 0.02 : dist * 0.75 + 0.1, fwd: [V[0], V[1], V[6], V[7]],
+      sc: on ? event.c1 : A.col, ring: on ? [1.35 * te / (1 + 0.05 * te), 1.3 * sh * smooth(0, 0.1, te) * Math.exp(-te * 0.75) * smooth(8, 4, te)] : [0, 0],
+      shock: on ? [1.9 * te, sh * 0.075 * Math.exp(-te * 1.1) * smooth(8, 4, te)] : [0, 0], flash: on ? S.flash / 100 * 3.2 * Math.exp(-te * 2.6) * smooth(0, 0.06, te) * smooth(6, 3, te) : 0, fc: event ? event.c1 : A.col,
+      sun: suns(), suns, arc: phase === 'after' ? 0 : 0.85 * omega * Math.min(lastDt, 1 / 30), boom: explosion(), dustBr: 1.5, dustW: Math.max(0.6, 0.8 * px)
+    });
+  }
+
+  // ---------------- for development: jump to a point of the story (buttons in the settings panel, keys 1 to 9 and 0) ----------------
+  // The last seconds before that point are simulated quickly, so that the gas, the explosion and the dust are as they would be.
+  const SKIPS = [['New star arrives', 'new', 2], ['New star caught', 'new', 45], ['Settled orbit', 'left', 0.5], ['1 min before', 'before', 60], ['15 s before', 'before', 15], ['Stars touch', 'before', 2.2],
+    ['Explosion', 'after', 0], ['Fireball', 'after', 7], ['Tearing open', 'after', 22], ['Nebula', 'after', 60], ['Nebula half swallowed', 'after', -0.68], ['Last of the nebula', 'after', -0.9]];
+  function skipTo(i) {
+    const [, kind, v0] = SKIPS[i], v = v0 < 0 ? -v0 * nebT() : v0, run = (dt, until) => { for (let n = 0; n < 4000 && !until(); n++) { step(dt); advance(dt > 0.05); } };
+    if (GL && GL.ok) GL.clear(); past.length = qn = 0; if (phase === 'after') B = makeStar(otherHue(A.hue)); A.life = B.life = 1; event = null; te = 1e9; offX = offZ = 0; share = 1;
+    if (kind === 'new') { A.x = A.z = 0; newcomer(); const t0 = time; run(1 / 20, () => time - t0 >= v); } else {
+      phase = 'spiral'; total = spiralT(); nu = 40; let touch = 0; while (wide() * shrink(touch) < (radius(A) + radius(B)) * 0.97) touch += 0.02; const to = kind === 'left' ? total * v : touch + (kind === 'before' ? v : 0);      // clock at the point we want
+      left = Math.min(total, to + 16); dist = pNow() / (1 + ecc() * Math.cos(nu)); place(0); const t0 = time;
+      if (kind !== 'after') run(1 / 30, () => time - t0 >= 16); else { run(1 / 30, () => phase === 'after' && te >= Math.min(v, 8)); if (v > 8) run(1 / 10, () => te >= v); }
+    }
+    render();
+  }
+
+  function applySetting(key) { if (key === 'showPanel') updateGear(); }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Star Collision <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    html += '<h4>Skip to (for testing; keys 1-9, 0)</h4><div class="skips">' + SKIPS.map((s, i) => `<button data-skip="${i}">${s[0]}</button>`).join('') + '</div>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    panel.querySelectorAll('[data-skip]').forEach(b => { b.onclick = () => skipTo(+b.dataset.skip); });
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } });
+      syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        S[d.key] = d.type === 'bool' ? !!p[d.we].value : p[d.we].value;
+        applySetting(d.key);
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, ${phase} ${Math.min(999, phase === 'after' ? te : left).toFixed(0)} s`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { const n = /^(Digit|Numpad)(\d)$/.exec(e.code); if (n && gearAllowed() && !e.ctrlKey && !e.metaKey && !e.altKey) skipTo((+n[2] + 9) % 10); });
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  resize();
+  // the first collision comes about three minutes after the start (?left=S: clock at the start)
+  total = spiralT(); left = Math.min(total * 0.6, parseFloat(params.get('left') || '190')); nu = 40; turnW = rand() * TAU; dir = rand() < 0.5 ? -1 : 1;
+  dist = pNow(); place(0); frame(); ready = true;
+  buildPanel(); updateGear();
+  // warmup: simulate a few seconds first, so there is gas around the stars when the first frame appears
+  const warm = parseFloat(params.get('warmup') || '14');
+  if (GL) for (let t = 0; t < warm; t += 1 / 30) { step(1 / 30); advance(); }
+  render();
+  window.__sc = { step, advance, render, S, applySetting, skipTo, view, V, gl: GL, get state() { return { phase, left, te, dist, zoom, A, B, nu, omega }; } };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>
