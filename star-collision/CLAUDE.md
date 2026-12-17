@@ -21,7 +21,7 @@ Feedback after the second version:
 - Stardust after the explosion looked like **confetti**: it must look like a nebula.
 - The nebula must not just grow and fade out: the new star **sucks it in, slowly from the very start** (together with the particles, while the nebula still grows), and harder the bigger the star gets.
 - Gas must leave a circling star at its **back** (against its motion), not at 90 degrees to the orbit.
-- Rotation at contact even faster, and that last whirl 2 s longer (`WHIRL_T`).
+- Rotation at contact even faster, and that last whirl longer. Holding the stars at one distance for a while (tried: fused, and just touching) was **not liked**: they must come together in one natural movement.
 - **No sparks racing round the stars**: they looked like electrons around an atom, not like stars.
 - Stars half as large as before (old 50% = new 100%), **explosion unchanged**: it looked too small for the stars. The explosion does not depend on the star size. The gas jets have a minimum width (`rg` in `advance`), or the arms of small, fast stars fall apart into dashes.
 - Trails must **follow the way the star really took**; drifting outward with time is fine. No jagged edges in them.
@@ -29,7 +29,7 @@ Feedback after the second version:
 
 ## The story (`story`, `phase`)
 - **spiral**: the new star (`newcomer`) starts off-screen at the left or right on a long ellipse (`E0` = 0.92) and swings closely round the old one (`P_IN`). The orbit then widens and gets rounder with the angle travelled (`pNow`, `ecc`) and settles at `wide()`, as wide as the screen allows: about 3 units, one turn in 45 s. It stays there until the **approach** (`shrink`): over the last `APPROACH` = 90 s the distance falls as time left to the power `CHIRP`. `whirl` gives the turning speed: Kepler's law, exaggerated up to 6.5 times when the stars are close, at most `SPIN_MAX` = 48 rad/s (7.6 turns per second; 0.14 rad/s on the settled orbit). `share` = how much the old star reacts: 0 until the new one is near, then 1, so it is torn out of its place. Scripted, not integrated: the collision comes on time.
-- **merge** (`MERGE_T` = 3.9 s): the touching stars whirl round each other at full speed for `WHIRL_T` = 2 s, then melt together in 1.9 s (`mergeX`, smooth union in `UFS`), turning white-hot. They shed less gas meanwhile, or it piles up into a flat, milky disc.
+- **merge** (`MERGE_T` = 4.75 s): begins at `TOUCH` = 1.42 star radii (both added), just before the surfaces meet (at about 1.39, because the stars bulge towards each other). From there the distance falls to 0 by the same law as in the approach (`CHIRP`), only slower: never a stop, ever faster towards the end. Meanwhile they whirl at full speed and, from 30% of the time on, melt into one (`mergeX`, smooth union in `UFS`), turning white-hot. They shed less gas meanwhile, or it piles up into a flat, milky disc.
 - **after**: `bang` picks the colours; everything in the explosion depends only on its age `te` (`explosion`, `render`). The merged star appears inside the nebula and drifts off (`kick`). From 3 s after the bang the star pulls the nebula in (`fallU`, `swallowed`); it grows by what it has swallowed (`starGrow`), and its size sets the pull on the particles. The nebula itself spreads for the first 42% of its time (`GROW`). At the end the star is alone when the next star comes after `restT` (`nebT` always ends before that).
 - The first collision comes about three minutes after the start, later ones every `cycle` minutes (measured 898 s from bang to bang at 15 min). `restT` (22% of the cycle, at most 200 s) is the time the merged star is alone in its nebula.
 
@@ -62,6 +62,15 @@ It runs all day behind other windows, so skip everything that does nothing at th
 - Tried, not worth it: R11F_G11F_B10F for the bloom and the soft dust (no faster, and the dust got up to 7% darker).
 - GPU time per frame at 4K on an RTX 5080 (timer queries, average), before all this and now: settled orbit 0.95 / 0.23 ms, 8 s before contact 1.7 / 0.35, whirl 1.5 / 0.5, 10 s after the bang 3.0 / 1.1, 25 s 3.7 / 0.9, nebula after 1 min 2.4 / 0.7, after 2 min 2.1 / 0.65. JS 0.1 ms.
 - Comparing two versions: same `?seed`, same `skipTo` and steps give the same picture, so compare pixels. Any change to the 3D flow changes the shape of the nebula after about 10 s; compare its character over several seeds then.
+
+## Camera that follows the stars (setting `follow`, off by default)
+A test the user asked for: both stars always in the picture, all the way in for the merger, all the way out for the explosion. With it off, the picture is exactly as before (compared pixel by pixel); keep it that way, as that look is approved.
+- `fitZoom` looks one turn ahead and fits the tilted orbit into the screen, so the zoom changes calmly instead of pumping with every turn. Closest: the touching pair fills about a third of the height (zoom 7-8 with the default settings). While a new star is still coming in from outside, it cannot be in the picture yet.
+- The end of `story` moves `zoom` by factors: slowly inwards at first, faster just before contact, and out to 0.8 within about a second after the bang. `movePan` pans less, so there is more room.
+- Close up, some things must not grow with the zoom: the flash (`flashZ`), the gas (dimmed in `PFS`' brightness, or it becomes a milky wall) and above all the **gravitational waves** (`rip`): at full strength they shook the enlarged gas, and 17% of the screen flickered. The background stars come only slightly closer (`sky`).
+- The motion blur uses up to 20 positions close up (fewer showed double edges), at half size from 1300 lines up.
+- **Flicker**: 5-8% of the screen still changes strongly more than three times a second during the whirl (1-2% with the camera off). That is the stars themselves, large and at 7.6 turns a second. A longer exposure (up to half a turn) hardly helped. Slower or smaller stars would.
+- Measured: after its arrival no star leaves the picture, at 16:9, 21:9, 32:9 and portrait, also with extreme settings. Burn-in 2.1% (3.7% with the camera off). GPU at 4K: settled 0.24 ms, 8 s before contact 1.2, whirl 1.5, after the bang 1.2.
 
 ## Burn-in
 - **Every round takes place somewhere else** (`nextSpot`, `movePan`): while the new pair circles, the view pans slowly to the next spot, far from the last few. The pan is smaller while the orbit is wide, so that both stars stay on the screen (`pan.mx`, `pan.my`; checked at 16:9, 32:9 and portrait; only at 100% scene size or 360% star size can a star be cut off for a moment, during the first wide swing). On top of it the slow drift, tilt and lean as in `black-hole` (`frame`). Both scale with "Slow drift of the scene".

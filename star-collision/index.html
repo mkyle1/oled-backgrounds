@@ -48,6 +48,7 @@
     { g: 'Stars' },
     { key: 'cycle',      we: 'cycle',      label: 'Time between collisions', min: 2, max: 60, step: 0.5, def: 15, unit: ' min' },
     { key: 'scale',      we: 'scale',      label: 'Size of the whole scene', min: 20, max: 150, step: 1, def: 40, unit: '%' },
+    { key: 'follow',     we: 'follow',     label: 'Camera follows the stars (zooms in on the merger, out for the explosion)', type: 'bool', def: false },
     { key: 'size',       we: 'size',       label: 'Star size',            min: 50, max: 360, step: 1, def: 100, unit: '%' },
     { key: 'speed',      we: 'speed',      label: 'Orbit speed',          min: 30, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'surface',    we: 'surface',    label: 'Surface texture',      min: 0,  max: 200, step: 1, def: 100, unit: '%' },
@@ -161,10 +162,10 @@
     // ---- background stars
     const SVS = `${HEAD}
       layout(location = 0) in vec4 aS; layout(location = 1) in vec4 aK;   // x, y (0..1), layer, radius | colour, seed
-      uniform vec2 uOff[3], uSpan; uniform float uTime, uPx, uBr;
+      uniform vec2 uOff[3], uSpan; uniform float uTime, uPx, uBr, uSky;
       out vec2 vQ; out vec3 vC; flat out float vX;
       void main() {
-        vec2 q = mod(aS.xy * uSpan + uOff[int(aS.z)], uSpan) - (uSpan - uRes) * 0.5;
+        vec2 q = mod(aS.xy * uSpan + uOff[int(aS.z)], uSpan) - (uSpan - uRes) * 0.5; q = (q - uC) * uSky + uC;      // (uSky: the camera zooms in)
         float rad = aS.w * uPx, k = 1.0; if (rad < 0.6) { k = rad / 0.6; rad = 0.6; }
         vC = aK.rgb * k * (0.85 + 0.15 * sin(uTime * (0.6 + aK.w) + aK.w * 50.0)) * uBr; vX = step(2.5, aS.w);
         vQ = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * 2.4; gl_Position = vec4((q + vQ * rad) / uRes * 2.0 - 1.0, 0.0, 1.0);
@@ -474,7 +475,7 @@
       precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uK; out vec4 o; vec3 s(float x, float y) { return texture(uT, vUv + uE * vec2(x, y)).rgb; }
       void main() { o = vec4((4.0 * s(0.0, 0.0) + 2.0 * (s(1.0, 0.0) + s(-1.0, 0.0) + s(0.0, 1.0) + s(0.0, -1.0)) + s(1.0, 1.0) + s(-1.0, 1.0) + s(1.0, -1.0) + s(-1.0, -1.0)) / 16.0 * uK, 0.0); }`;
     const ENDFS = `${HEAD}
-      in vec2 vUv; uniform sampler2D uT, uBl; uniform float uBr, uFl, uFrame, uRip, uIn, uBK; uniform mat2 uInv, uFwd; uniform vec2 uSh; uniform vec3 uFC; out vec4 o;
+      in vec2 vUv; uniform sampler2D uT, uBl; uniform float uBr, uFl, uFz, uFrame, uRip, uIn, uBK; uniform mat2 uInv, uFwd; uniform vec2 uSh; uniform vec3 uFC; out vec4 o;
       ${WAVE}
       void main() {
         vec2 d = (gl_FragCoord.xy - uC) / uR, uv = vUv; float r = length(d);
@@ -488,7 +489,7 @@
           sh = uFwd * (p / q) * cos(a) * min(steep / k, 0.16) * uR / uRes; glint = 1.0 + 0.9 * steep * sin(a) * smoothstep(0.5, 3.0, k);
         }
         vec3 c = (uRip > 0.0 ? vec3(texture(uT, uv + sh * 0.82).r, texture(uT, uv + sh).g, texture(uT, uv + sh * 1.18).b) * glint : texture(uT, uv).rgb) + texture(uBl, uv + sh).rgb * uBK;
-        if (uFl > 0.0) c += uFl * ((uFC * 0.4 + 0.6) * 5.0 * exp(-r * r * 14.0) + uFC * (0.9 * exp(-r * r * 2.2) + 0.16 * smoothstep(3.2, 0.3, r)));      // white-hot core, coloured haze
+        if (uFl > 0.0) r *= uFz; if (uFl > 0.0) c += uFl * ((uFC * 0.4 + 0.6) * 5.0 * exp(-r * r * 14.0) + uFC * (0.9 * exp(-r * r * 2.2) + 0.16 * smoothstep(3.2, 0.3, r)));      // white-hot core, coloured haze
         float m = max(c.r, max(c.g, c.b)); if (m > 0.0) { float k = 1.0 - exp(-m * 1.15); c = mix(c / m, vec3(1.0), 0.8 * smoothstep(1.6, 9.0, m)) * k; }        // brighter, not paler: only the very brightest turns white
         c = max(c - 0.006, 0.0) * 1.006 * uBr; float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uFrame, vec2(0.06711056, 0.00583715)))) - 0.5;
         o = vec4(c + n / 255.0 * smoothstep(0.0, 0.006, max(c.r, max(c.g, c.b))), 1.0);       // dithered (no bands in dark gradients), but black stays exactly black
@@ -631,7 +632,7 @@
         pass(PR.fsub, fU[1]); swap(fU); pass(PR.fmap, fM[1]); swap(fM); gl.activeTexture(gl.TEXTURE0);
       },
       draw(f) {
-        size(f.detail); let u;
+        size(f.detail); let u, cut;
         const base = (P, k = 1) => { const u = use(P); if (u) { gl.uniform2f(u.uC, f.cx * k, f.cy * k); gl.uniform2f(u.uRes, cv.width * k, cv.height * k); gl.uniform1f(u.uR, f.R * k); if (u.uTime) gl.uniform1f(u.uTime, f.time); if (u.uV) gl.uniformMatrix3fv(u.uV, false, f.V); if (u.uN3) gl.uniform1i(u.uN3, 7); if (u.uHist) { bind(3, hist, u.uHist); gl.uniform1f(u.uTh, f.th); } } return u; };
         bind(3, hist); if (f.rip > 0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HIST_N, 1, gl.RG, gl.FLOAT, f.hist);
         if (cold) {                                          // use the shaders of the explosion once now: the first use takes the driver up to half a second, which would freeze the first flash
@@ -648,7 +649,7 @@
         }
         into(scene); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
         if (f.stars > 0 && (u = base(PR.star))) {
-          gl.uniform1f(u.uBr, f.starBr); gl.uniform2fv(u.uOff, f.off); gl.uniform2f(u.uSpan, f.span[0], f.span[1]); gl.uniform1f(u.uPx, f.px);
+          gl.uniform1f(u.uBr, f.starBr); gl.uniform1f(u.uSky, f.sky); gl.uniform2fv(u.uOff, f.off); gl.uniform2f(u.uSpan, f.span[0], f.span[1]); gl.uniform1f(u.uPx, f.px);
           gl.bindVertexArray(starVao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.stars);
         }
         gl.bindVertexArray(empty);
@@ -657,18 +658,19 @@
           gl.uniform3fv(u.uSC, f.sc); gl.uniform2f(u.uSh, 0, 0); if (f.gas > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, TILE_N * TILE_N);
           if (ring) { gl.uniform1f(u.uFull, 1); gl.uniform1f(u.uGas, 0); gl.uniform2fv(u.uSh, f.ring); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }      // the shock ring can be anywhere
         }
-        const blur = clamp(Math.ceil(f.arc / 0.07), 1, 12);    // whirling fast: the average of several positions along the way, like the open shutter of a camera
-        if (blur > 1) { if (!soft || soft.w !== scene.w || soft.h !== scene.h) { drop(soft); soft = target(scene.w, scene.h, gl.RGBA16F); } into(soft);
+        const smear = f.arc * f.orbit * f.R / Math.min(cv.width, cv.height), close = f.zoom > 1.5, blur = close ? clamp(Math.ceil(Math.max(f.arc / 0.07, smear / 0.0035)), 1, 20) : clamp(Math.ceil(f.arc / 0.07), 1, 12);    // whirling fast: the average of several positions along the way, like the open shutter of a camera
+        const sk = close && smear > 0.008 && Math.min(cv.width, cv.height) >= 1300 ? 0.5 : 1;      // close up they fill much of the screen; what is smeared anyway is drawn at half the size
+        if (blur > 1) { const sw = Math.ceil(scene.w * sk), sh = Math.ceil(scene.h * sk); if (!soft || soft.w !== sw || soft.h !== sh) { drop(soft); soft = target(sw, sh, gl.RGBA16F); } into(soft);
           let b = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < blur; i++) { const q = f.suns(f.arc * i / blur).Box; b = [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])]; }
-          const x = Math.floor(f.cx + b[0] * f.R) - 1, y = Math.floor(f.cy + b[1] * f.R) - 1; gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, Math.ceil((b[2] - b[0]) * f.R) + 3, Math.ceil((b[3] - b[1]) * f.R) + 3); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }      // only the part of the screen with the stars
-        for (let i = blur - 1; i >= 0; i--) if ((u = base(PR.sun))) {
+          gl.enable(gl.SCISSOR_TEST); cut = k => gl.scissor(Math.floor((f.cx + b[0] * f.R) * k) - 1, Math.floor((f.cy + b[1] * f.R) * k) - 1, Math.ceil((b[2] - b[0]) * f.R * k) + 3, Math.ceil((b[3] - b[1]) * f.R * k) + 3); cut(sk); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }      // only the part of the screen with the stars
+        for (let i = blur - 1; i >= 0; i--) if ((u = base(PR.sun, blur > 1 ? sk : 1))) {
           if (blur > 1) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(u.uPart, 1 / blur); const q = i ? f.suns(f.arc * i / blur) : f.suns();
           for (const k of ['Two', 'Big', 'K', 'St', 'Surf', 'Glow', 'Hot', 'Obj']) gl.uniform1f(u['u' + k], q[k]); for (const k of ['Box', 'A', 'B']) gl.uniform4fv(u['u' + k], q[k]); for (const k of ['Ax', 'Ca', 'Cb', 'Life']) gl.uniform3fv(u['u' + k], q[k]);
           gl.uniformMatrix3fv(u.uMa, false, q.Ma); gl.uniformMatrix3fv(u.uMb, false, q.Mb);
           gl.uniform1f(u.uSkin, 0.13); if (q.apart) { gl.uniform1f(u.uTwo, 0); gl.uniform4fv(u.uBox, q.boxA); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.uniform4fv(u.uBox, q.boxB); gl.uniform1f(u.uSkin, 0.61); gl.uniform4fv(u.uA, q.B); gl.uniform3fv(u.uCa, q.Cb); gl.uniform3f(u.uLife, q.Life[1], 0, 0); gl.uniformMatrix3fv(u.uMa, false, q.Mb); }
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
-        if (blur > 1) { into(scene); if ((u = use(PR.copy))) { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); bind(0, soft.t, u.uT); tri(); } gl.disable(gl.SCISSOR_TEST); }
+        if (blur > 1) { into(scene); cut(1); if ((u = use(PR.copy))) { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); bind(0, soft.t, u.uT); tri(); } gl.disable(gl.SCISSOR_TEST); }
         const dust = (wisp, live, k = 1) => {
           if (!(u = base(PR.dust, k))) return;
           gl.blendFunc(gl.ONE, gl.ONE); gl.uniform1f(u.uWisp, wisp); gl.uniform1f(u.uW, f.dustW); gl.uniform1f(u.uDB, f.dustBr); gl.uniform4fv(u.uA, f.sun.A); gl.uniform4fv(u.uB, f.sun.Two ? f.sun.B : [0, 0, 1, 0]); gl.bindVertexArray(vao[cur][1]); const b = buf[cur];
@@ -682,7 +684,7 @@
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
         for (let i = mips.length - 1; i > 0; i--) { const s = mips[i], u = use(PR.up); if (!u) break; into(mips[i - 1]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uK, 0.72); tri(); }
         gl.disable(gl.BLEND); into(null);
-        if ((u = base(PR.end))) { bind(0, scene.t, u.uT); bind(1, mips[0].t, u.uBl); gl.uniform1f(u.uBr, f.br); gl.uniform1f(u.uFl, f.flash); gl.uniform1f(u.uBK, quarter ? 0.72 : 1); gl.uniform1f(u.uRip, f.rip); gl.uniform1f(u.uIn, f.waveIn); gl.uniformMatrix2fv(u.uInv, false, f.inv); gl.uniformMatrix2fv(u.uFwd, false, f.fwd); gl.uniform3fv(u.uFC, f.fc); gl.uniform2fv(u.uSh, f.shock); gl.uniform1f(u.uFrame, f.frame % 64); tri(); }
+        if ((u = base(PR.end))) { bind(0, scene.t, u.uT); bind(1, mips[0].t, u.uBl); gl.uniform1f(u.uBr, f.br); gl.uniform1f(u.uFl, f.flash); gl.uniform1f(u.uFz, f.flashZ); gl.uniform1f(u.uBK, quarter ? 0.72 : 1); gl.uniform1f(u.uRip, f.rip); gl.uniform1f(u.uIn, f.waveIn); gl.uniformMatrix2fv(u.uInv, false, f.inv); gl.uniformMatrix2fv(u.uFwd, false, f.fwd); gl.uniform3fv(u.uFC, f.fc); gl.uniform2fv(u.uSh, f.shock); gl.uniform1f(u.uFrame, f.frame % 64); tri(); }
       }
     };
     cv.addEventListener('webglcontextlost', e => { e.preventDefault(); G.ok = false; });
@@ -733,7 +735,7 @@
   //         orbit. There they stay until the approach (the last APPROACH seconds): then they fall towards each other, whirling ever faster
   // merge:  the stars touch, melt into each other, spinning
   // after:  the explosion. The stars have become one, which shines out of its nebula once that clears, until the next one comes.
-  const GM = 0.53, P_IN = 1.3, CHIRP = 0.65, APPROACH = 90, SPIN_MAX = 48, WHIRL_T = 2, MERGE_T = WHIRL_T + 1.9, E0 = 0.92, R_STAR = 0.054;      // SPIN_MAX: rad/s
+  const GM = 0.53, P_IN = 1.3, CHIRP = 0.65, APPROACH = 90, SPIN_MAX = 48, TOUCH = 1.42, MERGE_T = 4.75, E0 = 0.92, R_STAR = 0.054;      // SPIN_MAX: rad/s; TOUCH: distance in star radii (both added) just before the surfaces meet: they bulge towards each other
   const sizeK = () => S.size / 100, room = () => Math.max(1, sizeK() * 0.425);         // larger stars need larger orbits
   const spiralT = () => Math.max(30, S.cycle * 60 - restT() - MERGE_T), restT = () => Math.max(clamp(S.cycle * 60 * 0.22, 26, 200), Math.min(S.nebulaTime + 10, S.cycle * 60 * 0.4));
   const nebT = () => Math.min(S.nebulaTime, restT() - 6), GROW = 0.42;                  // the nebula spreads for the first 42% of its time
@@ -747,9 +749,9 @@
   const theta = () => turnW + dir * nu, ecc = () => E0 * Math.exp(-0.22 * Math.max(0, nu + 0.4));
   const wide = () => clamp(Math.min(halfW() * 0.72, 122 / S.scale), 1.5 * room(), 4.2);       // the settled orbit: as wide as the screen allows
   const shrink = l => { const u = Math.pow(Math.max(l, 1e-4) / Math.min(APPROACH, total * 0.16), CHIRP); return u / Math.pow(1 + u ** 4, 0.25); };      // 1 for most of the time, then down to 0 as the clock l runs out
-  const pNow = () => mix(Math.min(P_IN * room(), wide()), wide(), smooth(0, 9, nu)) * shrink(left);
+  const pNow = (n = nu) => mix(Math.min(P_IN * room(), wide()), wide(), smooth(0, 9, n)) * shrink(left);
   const whirl = r => Math.min(SPIN_MAX, S.speed / 100 * Math.sqrt(GM * pNow()) / (r * r) * (1 + 5.5 * smooth(1.7, 0.25, r / room())));      // Kepler's law, and more than that when they are close
-  const mergeX = () => clamp((mt - WHIRL_T) / (MERGE_T - WHIRL_T), 0, 1);       // the touching stars whirl round each other for WHIRL_T seconds, then they melt into one (0..1)
+  const mergeX = () => clamp((mt / MERGE_T - 0.3) / 0.7, 0, 1);       // how far the touching stars have melted into one (0..1)
   const radius = s => s.r * sizeK();
 
   function newcomer() {                                      // the next star sets out from beyond the edge of the screen
@@ -778,10 +780,11 @@
       const n0 = nu, h = dt / 4; let r = dist; for (let i = 0; i < 4; i++) { nu += h * whirl(r); r = pNow() / (1 + ecc() * Math.cos(nu)); }
       omega = dt > 0 ? (nu - n0) / dt : omega; dist = r;
       share = Math.max(share, smooth(-2.1, 1.2, nu)); const ease = Math.exp(-dt / 9 * smooth(0, 1, nu)); offX *= ease; offZ *= ease;
-      contactD = (radius(A) + radius(B)) * 0.97; if (dist < contactD && left < total * 0.5) { phase = 'merge'; mt = 0; }
+      contactD = radius(A) + radius(B); if (dist < contactD * TOUCH && left < total * 0.5) { phase = 'merge'; mt = 0; }
       A.life = Math.min(1, A.life + dt / 4);
     } else if (phase === 'merge') {
-      mt += dt; const x = mergeX(); nu += dt * omega * (1 + 0.25 * x); dist = contactD * (1 - smooth(0, 1, Math.pow(x, 1.25))); offX *= 1 - Math.min(1, dt * 3); offZ *= 1 - Math.min(1, dt * 3);
+      mt += dt; const x = mergeX(); nu += dt * omega * (1 + 0.25 * x); dist = contactD * ((TOUCH - 0.115) * Math.pow(Math.max(0, 1 - mt / MERGE_T), CHIRP) + 0.115 * Math.exp(-mt / 0.12));      // they go on falling together by the same law as before, only slower, as they rub against each other: no stop, ever faster towards the end
+      offX *= 1 - Math.min(1, dt * 3); offZ *= 1 - Math.min(1, dt * 3);
       if (mt >= MERGE_T) bang();
     } else {
       nu += dt * omega * 1.25 * Math.exp(-te * 0.6); A.life = smooth(8, 36, te);
@@ -791,7 +794,18 @@
     for (const s of [A, B]) s.spin += dir * dt * (s.spinV * 1.4 + (phase === 'merge' ? omega : phase === 'spiral' ? omega * closeness() * 0.8 : 0));
     const hotT = phase === 'merge' ? 0.25 + 0.75 * smooth(0.2, 1, mergeX()) : 0.25 * smooth(0.45, 1, closeness()); hotE += (hotT - hotE) * (1 - Math.exp(-dt * 6));
     // the camera moves closer as the stars do, is thrown back by the explosion, and returns
-    const zT = te < 40 ? mix(0.80, 1, smooth(10, 40, te)) : 1 + 0.38 * closeness(); zoom += (zT - zoom) * (1 - Math.exp(-dt * (te < 2 ? 3.2 : 0.7)));
+    const back = te < 40 ? mix(0.80, 1, smooth(10, 40, te)) : 1;
+    if (!S.follow) { const zT = te < 40 ? back : 1 + 0.38 * closeness(); zoom += (zT - zoom) * (1 - Math.exp(-dt * (te < 2 ? 3.2 : 0.7))); return; }
+    const zT = phase === 'after' || (phase === 'spiral' && nu < 0) ? back : fitZoom(), c = closeness(), rate = phase === 'after' ? (te < 2 ? 3.6 : 0.7) : zT < zoom ? 1.2 : mix(0.25, 2.5, c);
+    zoom *= Math.pow(zT / zoom, 1 - Math.exp(-dt * rate));      // (by factors, so that the speed looks even)
+  }
+  // Camera follows the stars: how far can it zoom in so that both stars stay on the screen during the whole next turn? Not closer than the touching pair filling a third of the height
+  function fitZoom() {
+    const base = unit / 2 * S.scale / 100, most = Math.max(1.2, 0.17 * unit / (radius(A) + radius(B)) / base); if (phase === 'merge') return most;
+    let d = dist; for (let i = 1; i <= 16; i++) { const n = nu + i * TAU / 16, e = E0 * Math.exp(-0.22 * Math.max(0, n + 0.4)); d = Math.max(d, pNow(n) / (1 + e * Math.cos(n))); }
+    const mA = A.r ** 3, mB = B.r ** 3, r = d * Math.max(mA, mB) / (mA + mB), persp = 1 / Math.max(0.3, 1 - r * Math.hypot(V[2], V[8]) / CAM), glow = 2.5 * Math.max(radius(A), radius(B));      // an orbit as a circle of this radius, tilted
+    const fit = (half, c, ext) => Math.min(0.74 * half, 0.94 * Math.min(c, 2 * half - c)) / (ext * persp + glow);
+    return clamp(Math.min(fit(W / 2, view.x, r * Math.hypot(V[0], V[6])), fit(H / 2, view.y, r * Math.hypot(V[1], V[7]))) / base, 0.35, most);
   }
 
   // history of the orbit for the gravitational waves
@@ -836,7 +850,7 @@
   function movePan(dt) { pan.t = Math.min(1, pan.t + dt / Math.max(25, total * 0.7)); const k = smooth(0, 1, pan.t), s = spots[spots.length - 1]; pan.x = mix(pan.fx, s[0], k); pan.y = mix(pan.fy, s[1], k);
     // how far it may go: a wide orbit has to fit on the screen
     const w = S.wander / 100, a = A.r ** 3, b = B.r ** 3, r = phase === 'spiral' && nu > 0 ? pNow() * Math.max(a, b) / (a + b) + 0.25 : 0.25, R = unit / 2 * S.scale / 100, e = pan.mx < 0 ? 1 : 1 - Math.exp(-dt / 14);
-    const mx = clamp(W / 2 - r * R - 0.17 * w * unit * Math.min(1.6, W / H), 0, 0.46 * W * w), my = clamp(H / 2 - 0.85 * r * R - 0.12 * w * unit, 0, 0.36 * H * w); pan.mx = e === 1 ? mx : pan.mx + (mx - pan.mx) * e; pan.my += (my - pan.my) * e; }
+    const mx = clamp(W / 2 - r * R - 0.17 * w * unit * Math.min(1.6, W / H), 0, 0.46 * W * w), my = clamp(H / 2 - 0.85 * r * R - 0.12 * w * unit, 0, 0.36 * H * w); const near = S.follow && phase !== 'after' && nu > 0, tx = near ? Math.min(mx, 0.12 * W) : mx, ty = near ? Math.min(my, 0.10 * H) : my; pan.mx = e === 1 ? tx : pan.mx + (tx - pan.mx) * e; pan.my += (ty - pan.my) * e; }
   const toView = (x, y, z) => [V[0] * x + V[3] * y + V[6] * z, V[1] * x + V[4] * y + V[7] * z, V[2] * x + V[5] * y + V[8] * z];
 
   // ---------------- stardust ----------------
@@ -980,9 +994,9 @@
     if (boomNow) { if (since > 0) boom.Keep = te < 10 ? Math.pow(boom.Keep, Math.min(1, since * 60)) : Math.pow(0.8, Math.min(1, since * 30)); nebAt = time; }
     const px = unit / 1080, th = fillHist(), on = event && te < 8, sh = S.shake / 100;
     GL.draw({
-      cx: view.x, cy: view.y, R: view.R, V, inv, time: time % 3600, frame: frameNo++, br: S.brightness / 100, px, detail: S.detail, th, hist,
-      off: off32, span: span(), starBr: S.starBright / 100, stars: Math.round(S.stars / 100 * STAR_MAX * Math.min(1, W * H / unit / unit / 2.4)), rip: !waving() ? 0 : S.ripple / 100 * (phase === 'after' ? mix(1, 0.35, smooth(0, 0.5, te)) : 1),
-      L: gasL(), gas: 1.5 * S.gas / 100, waveIn: phase === 'after' ? 0.02 : dist * 0.75 + 0.1, fwd: [V[0], V[1], V[6], V[7]],
+      cx: view.x, cy: view.y, R: view.R, zoom, orbit: dist * 0.6, flashZ: Math.max(1, zoom / 1.4), sky: S.follow ? Math.pow(Math.max(1, zoom), 0.15) : 1, V, inv, time: time % 3600, frame: frameNo++, br: S.brightness / 100, px, detail: S.detail, th, hist,
+      off: off32, span: span(), starBr: S.starBright / 100, stars: Math.round(S.stars / 100 * STAR_MAX * Math.min(1, W * H / unit / unit / 2.4)), rip: !waving() ? 0 : S.ripple / 100 / (S.follow ? 1 + 2 * Math.max(0, zoom - 1.4) : 1) * (phase === 'after' ? mix(1, 0.35, smooth(0, 0.5, te)) : 1),
+      L: gasL(), gas: 1.5 * S.gas / 100 / (1 + 0.22 * Math.max(0, zoom - 1.4)), /* close up it would fill the screen and hide the stars */ waveIn: phase === 'after' ? 0.02 : dist * 0.75 + 0.1, fwd: [V[0], V[1], V[6], V[7]],
       sc: on ? event.c1 : A.col, ring: on ? [1.35 * te / (1 + 0.05 * te), 1.3 * sh * smooth(0, 0.1, te) * Math.exp(-te * 0.75) * smooth(8, 4, te)] : [0, 0],
       shock: on ? [1.9 * te, sh * 0.075 * Math.exp(-te * 1.1) * smooth(8, 4, te)] : [0, 0], flash: on ? S.flash / 100 * 3.2 * Math.exp(-te * 2.6) * smooth(0, 0.06, te) * smooth(6, 3, te) : 0, fc: event ? event.c1 : A.col,
       sun: suns(), suns, arc: phase === 'after' ? 0 : 0.85 * omega * Math.min(lastDt, 1 / 30), boom, boomNow, live: alive(dieAt), wisps: alive(dieAtW), dustBr: 1.5, dustW: Math.max(0.6, 0.8 * px)
@@ -997,7 +1011,7 @@
     const [, kind, v0] = SKIPS[i], v = v0 < 0 ? -v0 * nebT() : v0, run = (dt, until) => { for (let n = 0; n < 4000 && !until(); n++) { step(dt); advance(dt > 0.05); } };
     if (GL && GL.ok) GL.clear(); dieAt.fill(0); dieAtW.fill(0); past.length = qn = 0; if (phase === 'after') B = makeStar(otherHue(A.hue)); A.life = B.life = 1; event = null; te = 1e9; offX = offZ = 0; share = 1;
     if (kind === 'new') { A.x = A.z = 0; newcomer(); const t0 = time; run(1 / 20, () => time - t0 >= v); } else {
-      phase = 'spiral'; total = spiralT(); nu = 40; let touch = 0; while (wide() * shrink(touch) < (radius(A) + radius(B)) * 0.97) touch += 0.02; const to = kind === 'left' ? total * v : touch + (kind === 'before' ? v : 0);      // clock at the point we want
+      phase = 'spiral'; total = spiralT(); nu = 40; let touch = 0; while (wide() * shrink(touch) < (radius(A) + radius(B)) * TOUCH) touch += 0.02; const to = kind === 'left' ? total * v : touch + (kind === 'before' ? v : 0);      // clock at the point we want
       left = Math.min(total, to + 16); dist = pNow() / (1 + ecc() * Math.cos(nu)); place(0); const t0 = time;
       if (kind !== 'after') run(1 / 30, () => time - t0 >= 16); else { run(1 / 30, () => phase === 'after' && te >= Math.min(v, 8)); if (v > 8) run(1 / 10, () => te >= v); }
     }
