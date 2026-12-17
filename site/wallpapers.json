@@ -1,0 +1,32 @@
+[
+  {
+    "id": "aquarium",
+    "title": "Night Aquarium",
+    "tagline": "Jellyfish and clownfish in a dark tank",
+    "description": "A side view into a dark aquarium. Sea nettles and moon jellies pulse through pure black, and every pulse rolls the drifting particles into glowing vortex rings. Clownfish dart between them in bursts, leaving zigzag trails of orange light.",
+    "interact": ["Move the cursor to stir the water", "Touch a jellyfish to make it pulse", "Clownfish dart away from the cursor"],
+    "accent": "#ff8a3d",
+    "added": "2026-12-15",
+    "capture": { "hook": "__aq", "seed": 21, "warmup": 10, "posterAt": 3 }
+  },
+  {
+    "id": "jellyfish",
+    "title": "Night Jellyfish",
+    "tagline": "Only the jellyfish, pulsing in the dark",
+    "description": "Translucent sea nettles and moon jellies drift up through pure black and sink back down. Every pulse sheds a pair of vortices that roll the floating particles into glowing spirals, and a slow current carries everything around the tank.",
+    "interact": ["Move the cursor to stir the water", "Touch a jellyfish to make it pulse"],
+    "accent": "#5ec8ff",
+    "added": "2026-12-15",
+    "capture": { "hook": "__aq", "seed": 7, "warmup": 10, "posterAt": 3 }
+  },
+  {
+    "id": "rainbow-kois",
+    "title": "Chroma Koi",
+    "tagline": "Colour-shifting koi seen from above",
+    "description": "Koi that slowly cycle through every colour glide through black water, parting it with soft V-shaped wakes. Floating particles light up in a fish's colour as it passes and drift back into its path.",
+    "interact": ["Click to drop food", "Koi dart away from the cursor", "Move the cursor to stir the water"],
+    "accent": "#c78bff",
+    "added": "2026-12-13",
+    "capture": { "hook": "__ck", "seed": 5, "warmup": 8, "posterAt": 4, "events": { "45": "A.dropFood(innerWidth * 0.5, innerHeight * 0.5)" } }
+  }
+]
