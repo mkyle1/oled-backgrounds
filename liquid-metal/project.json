@@ -215,7 +215,7 @@
 			},
 			"click": {
 				"order": 16,
-				"text": "Click makes the drops wobble",
+				"text": "Click splits a drop",
 				"type": "bool",
 				"value": true
 			},

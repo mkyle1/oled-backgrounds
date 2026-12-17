@@ -64,7 +64,7 @@
     { key: 'glow',       we: 'glow',       label: 'Glow',                 min: 0,  max: 300, step: 1, def: 100, unit: '%' },
     { g: 'Mouse' },
     { key: 'push',       we: 'push',       label: 'The cursor pushes the drops', min: 0, max: 200, step: 1, def: 100, unit: '%' },
-    { key: 'click',      we: 'click',      label: 'Click makes the drops wobble', type: 'bool', def: true },
+    { key: 'click',      we: 'click',      label: 'Click splits a drop', type: 'bool', def: true },
     { g: 'Display' },
     { key: 'wander',     we: 'wander',     label: 'Slow drift of the scene (burn-in protection)', min: 0, max: 100, step: 1, def: 70, unit: '%' },
     { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
@@ -225,7 +225,7 @@
     step(dt, o) {                                            // o: sig, nu, tau, stretch (by turning); to: shape that outer forces pull it into (parts of the volume)
       const R = this.R, R3 = R ** 3; this.sig = o.sig; const big = 2.2 / (o.soft || 1) * Math.sqrt(o.sig / R3) * Math.max(0, this.amp - 0.14 * Math.min(1, o.soft || 1));      // large swings lose more than the linear modes know
       for (let l = 1; l <= NL; l++) {
-        const b = l === 1 ? 1.5 / o.tau : 1 / o.tau + o.nu * (l - 1) * (2 * l + 1) / (R * R) + big, w2 = l === 1 ? 0.5 / (o.tau * o.tau) : o.sig / R3 * l * (l - 1) * (l + 2), t = this.to[l] * R3 + (l === 2 ? o.stretch * R3 : 0), x = this.s[l] - t, v = this.w[l], D = w2 - b * b, e = Math.exp(-b * dt);
+        const b = l === 1 ? 1.5 / o.tau : 1 / o.tau + o.nu * (l - 1) * (2 * l + 1) / (R * R) + big + (l > 2 ? o.quiet || 0 : 0), w2 = l === 1 ? 0.5 / (o.tau * o.tau) : o.sig / R3 * l * (l - 1) * (l + 2), t = this.to[l] * R3 + (l === 2 ? o.stretch * R3 : 0), x = this.s[l] - t, v = this.w[l], D = w2 - b * b, e = Math.exp(-b * dt);
         let c, s; if (D > 1e-9) { const w = Math.sqrt(D); c = Math.cos(w * dt); s = Math.sin(w * dt) / w; } else { const w = Math.sqrt(Math.max(-D, 1e-9)); if (w * dt > 30) { this.s[l] = t; this.w[l] = 0; continue; } c = Math.cosh(w * dt); s = Math.sinh(w * dt) / w; }
         this.s[l] = t + e * (x * c + (v + b * x) * s); this.w[l] = e * (v * c - (w2 * x + b * v) * s);
       }
@@ -257,8 +257,8 @@
     return out;
   }
   const P0 = new Float64Array(NT), P1 = new Float64Array(NT);
-  function ring(M, o, lim) {                                 // Metal -> Ball with the same shape and motion, or null if it is too early
-    if (!M.blunt() || !polar(M, P1, lim)) return null; const C = new Metal(1); for (const k of ['z', 'v', 'V', 'bal']) C[k].set(M[k]); C.R = M.R; const h = 1 / 240; C.step(h, o); if (!polar(C, P0, lim * 1.5)) return null;
+  function ring(M, o, lim, now) {                                 // Metal -> Ball with the same shape and motion, or null if it is too early
+    if ((!now && !M.blunt()) || !polar(M, P1, lim)) return null; const C = new Metal(1); for (const k of ['z', 'v', 'V', 'bal']) C[k].set(M[k]); C.R = M.R; const h = 1 / 240; C.step(h, o); if (!polar(C, P0, lim * 1.5)) return null;
     const B = new Ball(M.R);
     for (let l = 1; l <= NL; l++) { let a = 0, b = 0; for (let k = 0; k < NT; k++) { a += P1[k] * PL[l][k] * WT[k]; b += P0[k] * PL[l][k] * WT[k]; } B.s[l] = a * (2 * l + 1) / 2; B.w[l] = (b - a) * (2 * l + 1) / 2 / h; }
     let e = 0; for (let k = 0; k < NT; k++) { let x = P1[k] - M.R ** 3 / 3; for (let l = 1; l <= NL; l++) x -= B.s[l] * PL[l][k]; B.rest[k] = x; e = Math.max(e, Math.abs(x)); } B.restK = 1; B.err = e / M.R ** 3; B.shape(); return B;
@@ -266,9 +266,11 @@
   function cuts(r, R, z, V) {                                // outline by angle -> slices along the axis
     const n = NT; let t = 0; const m = k => (r[NT - k - 1] + r[NT - k]) / 2, h = k => k === 0 || k === n ? 0 : (m(k) * Math.sin(Math.PI * k / n)) ** 2;
     for (let k = 0; k <= n; k++) z[k] = k === 0 ? -(9 * r[NT - 1] - r[NT - 2]) / 8 : k === n ? (9 * r[0] - r[1]) / 8 : -m(k) * Math.cos(Math.PI * k / n);
+    for (let k = n / 2; k < n; k++) z[k + 1] = Math.max(z[k + 1], z[k] + 1e-5 * R); for (let k = n / 2; k > 0; k--) z[k - 1] = Math.min(z[k - 1], z[k] - 1e-5 * R);
     for (let k = 0; k < n; k++) { const y = r[NT - 1 - k] * Math.sin(Math.PI * (k + 0.5) / n); V[k] = (h(k) + 4 * y * y + h(k + 1)) / 6 * Math.max(z[k + 1] - z[k], 1e-7); t += V[k]; }
     const f = R ** 3 * 4 / 3 / t; for (let k = 0; k < n; k++) V[k] *= f;
   }
+  function sound(B) { for (let k = 0; k < NT - 1; k++) if (B.r[k] * CT[k] - B.r[k + 1] * CT[k + 1] < 0.4 * B.R * (CT[k] - CT[k + 1])) return false; return true; }      // no flat or hollow end: slices could not hold that
   function melt(B, o) {                                      // Ball -> Metal, with the same shape and motion
     const n = NT, z = new Float64Array(n + 1), v = new Float64Array(n + 1), V = new Float64Array(n), z1 = new Float64Array(n + 1), V1 = new Float64Array(n), C = new Ball(B.R), h = 1 / 240;
     cuts(B.r, B.R, z, V); C.s.set(B.s); C.w.set(B.w); C.to.set(B.to); C.rest.set(B.rest); C.restK = B.restK; C.amp = B.amp; C.step(h, o); cuts(C.r, B.R, z1, V1);
@@ -295,21 +297,22 @@
     constructor(R, p) {
       this.id = ++ids; this.R = R; this.p = p; this.u = [0, 0, 0]; this.ax = [1, 0, 0]; this.spin = [0, 0, 0]; this.B = new Ball(R); this.M = null; this.Q = [0, 0, 0, 0, 0, 0]; this.Qd = [0, 0, 0, 0, 0, 0];
       this.dent = { d: [0, 0, -1], a: 0, v: 0, to: 0 }; this.ph = [rand() * TAU, rand() * TAU, rand() * TAU, rand() * TAU]; this.glow = { p: p.slice(), g: 0, r: 0.1 };
-      this.hold = 0; this.trouble = 0; this.still = 0; this.born = time; this.goal = 0; this.lean = 0; this.leave = this.busy = this.cut = false; this.pull = null;      // hold 1: no breathing and no dents, because it is about to merge or divide
+      this.press = { d: [1, 0, 0], a: 0, v: 0, on: false }; this.pair = null; this.joined = -1; this.tear = this.enter = false; this.burst = null; this.loose = -1; this.wish = 0; this.S = null; this.kin = 0; this.kinT = this.want = -1; this.hold = 0; this.trouble = 0; this.still = 0; this.born = time; this.goal = 0; this.lean = 0; this.leave = this.busy = this.cut = false; this.pull = null;      // hold 1: no breathing and no dents, because it is about to merge or divide
     }
     get calm() { return !!this.B && this.B.dev < 0.004; }
     opt() {
       const R = this.R, T = beat(R), k = Math.max(0.06, S.wobble / 100);
-      return { sig: sigma(R), nu: 0.03 * (1 + 3 * smooth(0.10, 0.04, R / sc)) * Math.sqrt(sigma(R) * R), tau: 1 / (2.5 / S.wobbleTime * Math.pow(R0 / R, 0.7) + (k < 1 ? (1 / k - 1) * 0.5 / T : 0)), spin2: 0, stretch: 0, soft: k };
+      return { sig: sigma(R), nu: 0.03 * (1 + 3 * smooth(0.10, 0.04, R / sc)) * (this.M && this.loose >= 0 && !this.burst ? this.sticky ? 16 : 7 : 1) * Math.sqrt(sigma(R) * R), tau: 1 / (2.5 / S.wobbleTime * Math.pow(R0 / R, 0.7) + (k < 1 ? (1 / k - 1) * 0.5 / T : 0)), spin2: 0, stretch: 0, soft: k, quiet: (this.pair && !this.pair.ready) || this.wish ? 3 / T : this.tear && this.B ? 1 / T : 0 };
     }
-    omega() { const I = this.M ? this.M.I : this.B.I; return [this.spin[0] / I, this.spin[1] / I, this.spin[2] / I]; }
+    omega() { if (this.S) return this.spin.map(x => x / (0.6 * this.R * this.R)); const I = this.M ? this.M.I : this.B.I; return [this.spin[0] / I, this.spin[1] / I, this.spin[2] / I]; }
     shape(dt) {
       const o = this.opt(), w = this.omega(), w2 = V3.dot(w, w), f = Math.exp(-dt / 14); o.spin2 = w2; o.stretch = 0.083 * w2 * this.R ** 3 / o.sig;
       for (let i = 0; i < 3; i++) this.spin[i] *= f; if (w2 > 1e-10) this.ax = V3.norm(V3.add(this.ax, V3.cross(w, this.ax), dt));
-      if (this.M) {
+      if (this.S) { const c = Math.cos(w[2] * dt), s = Math.sin(w[2] * dt); for (const a of this.S.arms) a.n = [a.n[0] * c - a.n[1] * s, a.n[0] * s + a.n[1] * c, 0]; o.spin2 = 0; this.S.step(dt, o); if (!(this.S.tip() < 20 * this.R)) { bad++; this.S = null; this.B = new Ball(this.R); this.busy = this.tear = this.cut = false; } }
+      else if (this.M) {
         o.ext = this.pull; if (this.cut) o.breaks = () => this.breaks(); const M = this.M, z = M.z.slice(), v = M.v.slice(), V = M.V.slice(); M.step(dt, o);
         if (!(M.z[N] - M.z[0] < 40 * this.R)) { bad++; M.z.set(z); M.V.set(V); for (let i = 0; i <= N; i++) M.v[i] = v[i] * 0.3; M.balance(); M.measure(); if (++this.trouble > 3) { this.M = null; this.B = new Ball(this.R); this.trouble = 0; return; } }      // the numbers broke: better a moment of calm than a broken drop (counted in __lm.bad)
-        if (!this.pull) { this.still += dt; const B = ring(M, o, this.still > 4 * beat(this.R) ? 8 : 2.5); if (B) { this.B = B; this.M = null; this.still = 0; } }
+        if (!this.pull) { this.still += dt; const now = time - this.want < 0.1, B = ring(M, o, now || this.still > 4 * beat(this.R) ? 8 : 2.5, now); if (B) { this.B = B; this.M = null; this.still = 0; } }
       } else { const B = this.B; if (B.dev > 2e-4 || this.lean || o.stretch > 1e-5) B.step(dt, o); else if (B.dev > 0) { B.s.fill(0); B.w.fill(0); B.restK = 0; B.shape(); } }
       // the slight stretch, which also breathes; nothing of it is left when two drops meet
       const T = beat(this.R), b = 1 / o.tau, W2 = 8 / (T * T), h = 1 - this.hold, A = 0.032 * h * Math.min(1.5, S.wobble / 100) * Math.sin(time * TAU / (7 + 14 * this.R) + this.ph[0]), q = this.ph[1] + time * TAU / 83, e = 0.8 * Math.sin(time * TAU / 131 + this.ph[2]);
@@ -318,14 +321,16 @@
         for (let i = 0; i < 6; i++) { this.Qd[i] = (this.Qd[i] + g * W2 * (to[i] - this.Q[i])) / (1 + 2 * d * g); this.Q[i] += g * this.Qd[i]; }
         D.v = (D.v + g * 1.6 * W2 * (D.to * h - D.a)) / (1 + 2 * (d + 0.8 / T) * g); D.a += g * D.v;
       }
+      const P = this.press; if (!P.on) { const w = 3.5 / T, e = Math.exp(-w * dt), x = P.v + w * P.a; P.a = (P.a + x * dt) * e; P.v = (x - w * P.a / e) * e; P.v = clamp(P.v, -2, 2); if (Math.abs(P.a) < 1e-5) P.a = P.v = 0; } P.on = false;      // the flat side left by the edge of the screen or by another drop rounds out again
       let s = 0; for (const x of this.Q) s = Math.max(s, Math.abs(x)); if (s > 0.22) for (let i = 0; i < 6; i++) { this.Q[i] *= 0.22 / s; this.Qd[i] *= 0.5; }
       const G = this.glow; G.g *= Math.exp(-dt / 0.55); G.r += dt * 0.12; G.p = V3.add(G.p, this.u, dt);
     }
     breaks() {                                               // where the thread is thin enough to snap, or 0. Looked up in every small step, because at the end it collapses within milliseconds
-      const M = this.M, w = M.waist(), R = ev && ev.R || this.R; if (!w || w[2] > 0.1 || w[1] > 0.016 * R || M.z[N] - M.z[0] < 2.3 * this.R || w[0] < 4 || w[0] > N - 4) return 0;
-      let m = 0, t = 0; for (let k = 0; k < N; k++) { t += M.V[k]; if (k < w[0]) m += M.V[k]; } return Math.min(m, t - m) < 4 / 3 * (0.05 * R) ** 3 ? 0 : w[0];      // (no dust)
+      const M = this.M, w = M.waist(), X = this.burst || this.loose >= 0; if (X) return w && w[2] < 0.8 && w[1] < Math.max((this.burst ? 0.045 : 0.012) * this.R, 0.0008) && w[0] > 3 && w[0] < N - 3 ? w[0] : 0;      // pieces of a click: whatever is thin enough snaps
+      const R = ev && ev.R || this.R; if (!w || w[2] > 0.1 || w[1] > 0.016 * R || M.z[N] - M.z[0] < 2.3 * this.R || w[0] < 4 || w[0] > N - 4) return 0;
+      let m = 0, t = 0; for (let k = 0; k < N; k++) { t += M.V[k]; if (k < w[0]) m += M.V[k]; } return Math.min(m, t - m) < 4 / 3 * (0.05 * R) ** 3 && w[1] > 0.006 * R ? 0 : w[0];      // (no dust)
     }
-    resize(k) { this.R *= k; if (this.M) this.M.scale(k); if (this.B) this.B.scale(k); }
+    resize(k) { this.R *= k; if (this.M) this.M.scale(k); if (this.B) this.B.scale(k); if (this.S) { const S = this.S; S.R *= k; S.V0 *= k ** 3; S.seam *= k; for (const a of S.arms) a.M.scale(k); } }
     tip() { return this.B.r[0] - this.B.zc; }                // from the centre of mass to the end towards +ax
   }
 
@@ -341,50 +346,50 @@
   function snap(d, i) {                                      // the thread has become so thin that it breaks
     const M = d.M, out = [], w = d.omega(), side = V3.cross(w, d.ax); for (const [p, q] of [[0, i], [i, N]]) {
       const X = part(M, p, q); let m = 0, c = 0, u = 0; for (let k = p; k < q; k++) { m += M.V[k]; c += M.V[k] * (M.z[k] + M.z[k + 1]) / 2; u += M.V[k] * (M.v[k] + M.v[k + 1]) / 2; } c /= m; u /= m;
-      const D = new Drop(X.R, [0, 0, 0]); X.measure(); D.M = X; D.B = null; D.p = V3.add(d.p, lin(d.Q, d.ax), c); D.u = V3.add(V3.add(d.u, d.ax, u), side, c); D.ax = d.ax.slice(); D.spin = w.map(x => x * X.I); D.Q = d.Q.slice(); D.Qd = d.Qd.slice(); D.hold = 1; D.cut = D.busy = true; out.push(D);
+      const D = new Drop(X.R, [0, 0, 0]); X.measure(); D.M = X; D.B = null; D.p = V3.add(d.p, lin(d.Q, d.ax), c); D.u = V3.add(V3.add(d.u, d.ax, u), side, c); D.ax = d.ax.slice(); D.spin = w.map(x => x * X.I); D.Q = d.Q.slice(); D.Qd = d.Qd.slice(); D.hold = 1; D.cut = D.busy = true; D.kin = d.kin || (d.kin = ++families); D.kinT = time + 1.3; out.push(D);
     }
-    drops = drops.filter(x => x !== d); drops.push(...out); return out;
+    drops = drops.filter(x => x !== d); const j = out[0].R < out[1].R ? 0 : 1, o = out[1 - j]; drops.push(o); if (out[j].R < 0.009) o.resize(Math.cbrt(1 + (out[j].R / o.R) ** 3)); else drops.push(out[j]); return out;      // a speck too fine to see is taken in by the other part
   }
 
   // ---------------- who is there ----------------
+  // All drops together may cover a fifth of the screen at most. Beyond that they could not help touching all the time and would end as one giant.
+  const fit = () => { const q = ladder(S.count).reduce((a, r) => a + r * r, 0) / (sc * sc); return Math.min(S.size / 100, Math.sqrt(0.2 * 4 * halfW() * halfH() / (Math.PI * q))); };
   const halfW = () => W / unit, halfH = () => H / unit, here = () => drops.filter(d => !d.leave), edge = d => Math.min(halfW() - Math.abs(d.p[0]), halfH() - Math.abs(d.p[1]));
   function ladder(n) { const v = S.variety / 100, a = []; for (let i = 0; i < n; i++) a.push(sc * Math.exp(mix(Math.log(0.135), Math.log(0.235 * Math.pow(0.2, n > 1 ? i / (n - 1) : 0.4)), v))); return a; }      // radii, largest first
   function populate() {
     drops = []; for (const R of ladder(S.count)) {
-      let best = null, bd = -1e9; for (let k = 0; k < 60; k++) { const p = [(2 * rand() - 1) * Math.max(0.1, halfW() - R - 0.15), (2 * rand() - 1) * Math.max(0.1, halfH() - R - 0.15), gauss() * 0.15]; let q = 9; for (const d of drops) q = Math.min(q, Math.hypot(p[0] - d.p[0], p[1] - d.p[1]) - d.R - R); q = Math.min(q, 0.7) + 0.1 * rand(); if (q > bd) { bd = q; best = p; } }
+      let best = null, bd = -1e9; for (let k = 0; k < 60; k++) { const p = [(2 * rand() - 1) * Math.max(0.1, halfW() - R - 0.15), (2 * rand() - 1) * Math.max(0.1, halfH() - R - 0.15), 0]; let q = 9; for (const d of drops) q = Math.min(q, Math.hypot(p[0] - d.p[0], p[1] - d.p[1]) - d.R - R); q = Math.min(q, 0.7) + 0.1 * rand(); if (q > bd) { bd = q; best = p; } }
       const d = new Drop(R, best); d.u = drift(d); d.born = time - 100; drops.push(d);
     }
   }
   function refit() { const h = here().sort((a, b) => b.R - a.R), r = ladder(h.length); h.forEach((d, i) => { d.goal = d.busy ? 0 : r[i]; }); }      // all sizes ease to a fitting set
   function recount() {                                       // setting "number of drops": new ones drift in from outside, surplus ones drift out
     let h = here(); for (; h.length > S.count; h = here()) { const f = h.filter(d => !d.busy && d.B); if (!f.length) break; f.sort((a, b) => edge(a) - edge(b)); f[0].leave = true; }
-    for (; h.length < S.count; h = here()) { const back = drops.find(d => d.leave); if (back) { back.leave = false; continue; } const R = 0.1 * sc, s = rand() < 0.5 ? -1 : 1, v = rand() < halfW() / (halfW() + halfH()); drops.push(new Drop(R, v ? [(2 * rand() - 1) * halfW() * 0.7, s * (halfH() + R + 0.1), 0] : [s * (halfW() + R + 0.1), (2 * rand() - 1) * halfH() * 0.7, 0])); }
+    for (; h.length < S.count; h = here()) { const back = drops.find(d => d.leave); if (back) { back.leave = false; back.enter = true; continue; } const R = 0.1 * sc, s = rand() < 0.5 ? -1 : 1, v = rand() < halfW() / (halfW() + halfH()); const d = new Drop(R, v ? [(2 * rand() - 1) * halfW() * 0.7, s * (halfH() + R + 0.1), 0] : [s * (halfW() + R + 0.1), (2 * rand() - 1) * halfH() * 0.7, 0]); d.enter = true; drops.push(d); }
     refit();
   }
   function grow(dt) {                                        // sizes follow the settings smoothly
-    const k = Math.exp(clamp(Math.log(S.size / 100 / sc), -dt * 0.8, dt * 0.8)); if (Math.abs(k - 1) > 1e-9) { sc *= k; for (const d of drops) { d.resize(k); d.goal *= k; } }
-    for (const d of drops) if (d.goal) { const q = d.goal / d.R; if (d.busy || Math.abs(q - 1) < 1e-3) d.goal = 0; else d.resize(Math.pow(q, Math.min(1, dt / 1.5))); }
-    const h = here(), want = ladder(S.count).reduce((a, r) => a + r ** 3, 0), have = h.reduce((a, d) => a + d.R ** 3, 0); if (have && !h.some(d => d.busy || d.goal)) { const q = 1 + clamp(want / have - 1, -0.5, 0.5) * dt / 1800; for (const d of h) if (d.calm) d.resize(q); }      // keeps the sum right over weeks, far too slow to see
+    const k = Math.exp(clamp(Math.log(fit() / sc), -dt * 0.8, dt * 0.8)); if (Math.abs(k - 1) > 1e-9) { sc *= k; for (const d of drops) { d.resize(k); d.goal *= k; } }
+    for (const d of drops) if (d.goal) { const q = d.goal / d.R; if (d.busy || d.pair || Math.abs(q - 1) < 1e-3) d.goal = 0; else d.resize(Math.pow(q, Math.min(1, dt / 1.5))); }
+    const h = here(), want = ladder(S.count).reduce((a, r) => a + r ** 3, 0), have = h.reduce((a, d) => a + d.R ** 3, 0); if (have && !h.some(d => d.busy || d.pair || d.goal)) { const q = 1 + clamp(want / have - 1, -0.5, 0.5) * dt / 1800; for (const d of h) if (d.calm) d.resize(q); }      // keeps the sum right over weeks, far too slow to see
   }
 
   // ---------------- movement ----------------
-  const drift = d => { const v = 0.020 * S.speed / 100 * Math.pow(0.15 / Math.max(d.R, 0.04), 0.25), a = d.ph[0] + 1.9 * Math.sin(time * TAU / 173 + d.ph[1]) + 1.3 * Math.sin(time * TAU / 97 + d.ph[2]) + time * TAU / 1370; return [v * Math.cos(a), v * Math.sin(a), 0.5 * v * Math.sin(time * TAU / 149 + d.ph[3])]; };
+  const drift = d => { const v = 0.020 * S.speed / 100 * Math.pow(0.15 / Math.max(d.R, 0.04), 0.25), a = d.ph[0] + 1.9 * Math.sin(time * TAU / 173 + d.ph[1]) + 1.3 * Math.sin(time * TAU / 97 + d.ph[2]) + time * TAU / 1370; return [v * Math.cos(a), v * Math.sin(a), 0]; };
   function move(dt) {
-    const X = halfW(), Y = halfH(), sp = Math.max(0.3, S.speed / 100);
+    const X = halfW(), Y = halfH(), sp = Math.max(0.3, S.speed / 100), shy = clamp(1 + 0.5 * (S.count - here().length), 0.3, 4) * sp;      // the fewer drops there are, the more they keep apart
     drops = drops.filter(d => !(d.leave && (Math.abs(d.p[0]) > X + d.R + 0.15 || Math.abs(d.p[1]) > Y + d.R + 0.15)));
     for (const d of drops) {
-      const a = [0, 0, 0], to = drift(d), steer = ev && ev.kind === 'merge' && !ev.met && (d === ev.a || d === ev.b), k = 1 / (d.busy && !steer ? 11 : 7);
-      if (!steer || ev.tc - time > 1.5) for (let j = 0; j < 3; j++) a[j] += (to[j] - d.u[j]) * k * (steer ? 0.3 : 1);
-      a[2] -= d.p[2] * 0.02;
+      const a = [0, 0, 0], to = drift(d), steer = ev && ev.kind === 'merge' && !ev.met && (d === ev.a || d === ev.b), near = d.pair && d.pair.ready, k = 1 / (d.busy && !steer ? 11 : 7);
+      if (!near && (!steer || ev.tc - time > 1.5)) for (let j = 0; j < 2; j++) a[j] += (to[j] - d.u[j]) * k * (steer ? 0.3 : 1);
       if (d.cut && !d.M) { const v = V3.len(d.u), f = Math.min(3, 25 * Math.max(0, v - 0.07)); for (let j = 0; j < 3; j++) a[j] -= d.u[j] * f; }      // a recoiling bead must not shoot away
-      if (d.leave) { const s = X - Math.abs(d.p[0]) < Y - Math.abs(d.p[1]) ? 0 : 1; a[s] += 0.02 * sp * Math.sign(d.p[s] || 1); }
-      else for (const [s, L] of [[0, X], [1, Y]]) { const o = Math.abs(d.p[s]) - Math.max(0.05, L - d.R * 1.25 - 0.10), g = Math.sign(d.p[s]); if (o > 0) a[s] -= g * (Math.min(0.12 * o + 0.004, 0.08) + 0.5 * Math.max(0, d.u[s] * g) * Math.min(1, o / 0.1)); }      // turns round softly at the edge of the screen
-      for (const b of drops) if (b !== d) {                  // they slip past each other; a pair that is to meet does not avoid itself
-        if (steer && (b === ev.a || b === ev.b)) continue; const both = d.busy && b.busy; if (d.busy && !b.busy && !steer) continue;
-        const x = d.p[0] - b.p[0], y = d.p[1] - b.p[1], l = Math.hypot(x, y) || 1e-3, o = (b.M ? Math.max(b.M.z[N], -b.M.z[0]) : b.R) + d.R + (b.busy && !both ? 0.20 : 0.12) - l; if (o <= 0) continue;
-        const f = Math.min(3 * o * o + 0.02 * o, 0.05) * (steer ? 0.5 : 1) * Math.min(1, (b.R / d.R) ** 1.5 + 0.15); a[0] += x / l * f; a[1] += y / l * f; a[2] += f * 0.4 * (d.id > b.id ? 1 : -1);
+      if (d.leave || d.enter) { const s = X - Math.abs(d.p[0]) < Y - Math.abs(d.p[1]) ? 0 : 1; a[s] += 0.02 * sp * Math.sign(d.p[s] || 1) * (d.enter ? -1 : 1); }
+      for (const b of drops) if (b !== d) {                  // they keep a little away from each other, so that not everything meets at once; a pair that is to meet does not
+        if (near || (d.pair && d.pair === b.pair) || (steer && (b === ev.a || b === ev.b))) continue; const both = d.busy && b.busy; if (d.busy && !b.busy && !steer) continue;
+        const x = d.p[0] - b.p[0], y = d.p[1] - b.p[1], l = Math.hypot(x, y) || 1e-3, o = (b.M ? Math.max(b.M.z[N], -b.M.z[0]) : b.R) + d.R + (b.busy && !both ? 0.22 : 0.16) - l; if (o <= 0) continue;
+        const f = Math.min((3 * o * o + 0.03 * o) * shy, 0.06 * sp) * (steer ? 0.5 : 1) * Math.min(1, (b.R / d.R) ** 1.5 + 0.15); a[0] += x / l * f; a[1] += y / l * f;
       }
-      if (steer) {                                           // the gentlest push that brings it to the meeting point at the right time and speed
+      if (steer && !d.pair) {                                           // the gentlest push that brings it to the meeting point at the right time and speed
         const t = ev.tc - time, g = ev.go[d === ev.a ? 0 : 1]; if (t > 1.0) for (let j = 0; j < 3; j++) a[j] += clamp(6 * (g.p[j] - d.p[j] - d.u[j] * t) / (t * t) - 2 * (g.u[j] - d.u[j]) / t, -0.06, 0.06);
       }
       if (hand.on > 0.01 && S.push > 0) {                    // the cursor: a finger in water
@@ -392,25 +397,227 @@
         a[0] += x / l * f + hand.vx * q * 0.05; a[1] += y / l * f + hand.vy * q * 0.05; d.dent.to = -0.23 * Math.min(1.3, q * (0.7 + 0.6 * v));
         if (q > 0.002) { const w = Math.abs(d.dent.a) < 0.01 ? 1 : 1 - Math.exp(-dt * 5), e = d.dent.d; d.dent.d = V3.norm([mix(e[0], -x / l, w), mix(e[1], -y / l, w), mix(e[2], -0.45, w)]); }
       } else d.dent.to = 0;
-      for (let j = 0; j < 3; j++) d.u[j] += a[j] * dt; const v = V3.len(d.u), q = v > 0.5 ? 0.5 / v : 1; for (let j = 0; j < 3; j++) { d.u[j] *= q; d.p[j] += d.u[j] * dt; } d.p[2] = clamp(d.p[2], -0.6, 0.6);
+      for (let j = 0; j < 3; j++) d.u[j] += a[j] * dt; const v = V3.len(d.u), q = v > 0.5 ? 0.5 / v : 1; for (let j = 0; j < 3; j++) { d.u[j] *= q; d.p[j] += d.u[j] * dt; } d.p[2] = d.u[2] = 0;
     }
   }
 
+  // ---------------- drops that come close: two that touch always become one ----------------
+  // All drops move in one plane, so what looks like touching is touching. A pair forms as soon as two drops are about to meet, planned or not.
+  const can = d => d.B && !d.leave, pairs = [], near = (a, b) => a.kin && a.kin === b.kin && time < Math.max(a.kinT, b.kinT);      // near: they have only just parted
+  const bulk = (d, n) => 1 + n[0] * (n[0] * (1 + d.Q[0]) + 2 * n[1] * d.Q[3]) + n[1] * n[1] * (1 + d.Q[1]) - 1;      // stretch along n
+  function reach(d, n, thin = 0) {                                     // how far the drop stretches from its centre in direction n
+    if (d.S) { let m = 0; for (const a of d.S.arms) { const c = V3.dot(n, a.n), s = Math.sqrt(Math.max(0, 1 - c * c)), M = a.M; m = Math.max(m, a.r0); for (let k = N / 2; k < N; k += 3) m = Math.max(m, (M.z[k] + M.z[k + 1]) / 2 * c + Math.sqrt(M.V[k] / (M.z[k + 1] - M.z[k])) * s); } return (m - V3.dot(n, d.S.c)) * bulk(d, n); }
+    const c = clamp(V3.dot(n, d.ax), -1, 1), s = Math.sqrt(1 - c * c); let m = 0;
+    if (d.M) { const M = d.M; for (let k = 0; k < N; k++) { const r = Math.sqrt(M.V[k] / (M.z[k + 1] - M.z[k])); if (r >= thin) m = Math.max(m, (M.z[k] + M.z[k + 1]) / 2 * c + r * s); } if (!thin) m = Math.max(m, M.z[0] * c, M.z[N] * c); return m * bulk(d, n) + (d.press.a ? d.R * d.press.a * (Math.exp(6 * (V3.dot(n, d.press.d) - 1)) - 1 / 12) : 0); }
+    const B = d.B; if (B.dev > 1e-3) { for (let k = 0; k < NT; k++) m = Math.max(m, B.r[k] * (CT[k] * c + ST[k] * s)); m -= B.zc * c; } else m = d.R;
+    return m * bulk(d, n) + (d.dent.a ? d.R * d.dent.a * (Math.exp(6 * (V3.dot(n, d.dent.d) - 1)) - 1 / 12) : 0);
+  }
+  const ST = new Float64Array(NT); for (let k = 0; k < NT; k++) ST[k] = Math.sin(Math.PI * (k + 0.5) / NT);
+  function aim(d, n, dt) {                                   // the shape must be round about the line to the other drop. The long-round wobble can go into Q, finer ripples have to fade first
+    const B = d.B, R3 = B.R ** 3; let x = B.restK; for (let l = 3; l <= NL; l++) x += Math.abs(B.s[l]) + 0.1 * Math.abs(B.w[l]); x /= R3; if (x > 0.008 || Math.abs(B.s[2]) > 0.13 * R3 || Math.abs(d.dent.a) > 0.02 || Math.abs(d.press.a) > 0.02) return false;
+    const a = d.ax; for (const [Q, s] of [[d.Q, B.s[2] + B.s[1] * 0], [d.Qd, B.w[2]]]) { const k = 1.5 * s / R3; Q[0] += k * (a[0] * a[0] - 1 / 3); Q[1] += k * (a[1] * a[1] - 1 / 3); Q[2] += k * (a[2] * a[2] - 1 / 3); Q[3] += k * a[0] * a[1]; Q[4] += k * a[0] * a[2]; Q[5] += k * a[1] * a[2]; }
+    B.s.fill(0); B.w.fill(0); B.restK = 0; B.shape(); d.ax = n.slice(); d.spin = [0, 0, 0]; return true;
+  }
+  function settle(d, dt, left) {                             // about to meet: whatever is in the way (fine ripples, dents) fades in the time that is left, so that they can join at the first touch
+    const B = d.B, R3 = B.R ** 3, c = clamp(5 / Math.max(left, 0.01), 2, 40), k = Math.exp(-c * dt), big = Math.abs(B.s[2]) > 0.12 * R3 ? k : 1; for (let l = 3; l <= NL; l++) { B.s[l] *= k; B.w[l] *= k; } B.s[2] *= big; B.w[2] *= big; B.restK *= k; if (B.restK < 1e-4) B.restK = 0; B.shape();
+  }
+  const smoothe = (d, dt, left) => { const k = Math.exp(-clamp(4 / Math.max(left, 0.01), 0, 40) * dt); d.dent.a *= k; d.dent.v *= k; d.press.a *= k; d.press.v *= k; };
+  const round = d => Math.abs(d.press.a) < 0.008 && Math.abs(d.dent.a) < 0.01;      // no dents left that would vanish as they join
+  function part2(p) { for (const d of [p.a, p.b]) { d.pair = null; d.lean = 0; d.glow.g = 0; if (d.B) d.B.to.fill(0); } pairs.splice(pairs.indexOf(p), 1); }
+  function meet(dt) {
+    for (const p of pairs.slice()) if (!drops.includes(p.a) || !drops.includes(p.b) || !can(p.a) || !can(p.b)) part2(p);
+    const L = []; for (let i = 0; i < drops.length; i++) for (let j = 0; j < i; j++) {
+      const a = drops[i], b = drops[j]; if (a.pair || b.pair || !can(a) || !can(b) || near(a, b)) continue; const x = b.p[0] - a.p[0], y = b.p[1] - a.p[1], l = Math.hypot(x, y) || 1e-6, r = a.R + b.R; if (l - r > 0.35) continue;
+      const ux = b.u[0] - a.u[0], uy = b.u[1] - a.u[1], c = -(x * ux + y * uy) / l, g = l - reach(a, [x / l, y / l, 0]) - reach(b, [-x / l, -y / l, 0]), miss = Math.abs(x * uy - y * ux) / (Math.hypot(ux, uy) || 1e-6), t = g / Math.max(c, 1e-4);
+      if ((a.tear || b.tear) && g > 0.006) continue;
+      if (g < 0.035 || (t < 3.2 && miss < r * 0.9)) L.push({ a, b, t: Math.max(0, g) / Math.max(c, 0.03) });
+    }
+    L.sort((p, q) => p.t - q.t); for (const p of L) if (!p.a.pair && !p.b.pair) { p.ready = p.oa = p.ob = false; p.vc = (0.045 + 0.03 * rand()) * Math.sqrt(Math.max(0.3, S.speed / 100)); p.a.pair = p.b.pair = p; pairs.push(p); for (const d of [p.a, p.b]) { d.wish = 0; if (d.tear) { d.tear = d.busy = d.cut = false; d.lean = 0; d.B.to.fill(0); ev = null; nextAt = time + 0.5 * gap(); } } }
+    for (const p of pairs.slice()) {
+      const { a, b } = p; let dir = V3.add(b.p, a.p, -1); const l = V3.len(dir); dir = V3.norm(dir); const back = dir.map(x => -x), c = -V3.dot(V3.add(b.u, a.u, -1), dir);
+      const g0 = Math.max(0, l - reach(a, dir) - reach(b, back)) / Math.max(c, 0.6 * p.vc); if (g0 < 1.5) { if (!p.oa) settle(a, dt, g0); if (!p.ob) settle(b, dt, g0); smoothe(a, dt, g0); smoothe(b, dt, g0); }
+      if (!p.oa) p.oa = aim(a, dir, dt); if (!p.ob) p.ob = aim(b, back, dt); p.ready = p.oa && p.ob; if (p.oa) a.ax = dir; if (p.ob) b.ax = back;
+      const g = l - reach(a, dir) - reach(b, back), left = Math.max(g, 0) / Math.max(c, 0.6 * p.vc); if (g > 0.16 && c < 0.005) { part2(p); continue; }
+      a.hold = Math.max(a.hold, smooth(5, 1.2, left)); b.hold = Math.max(b.hold, smooth(5, 1.2, left)); if (!p.ready) continue;
+      const f = clamp((p.vc - c) * 1.5, 0, 0.12) * dt, wa = a.R ** 3 / (a.R ** 3 + b.R ** 3); if (g < 0.12) for (let i = 0; i < 2; i++) { a.u[i] += dir[i] * f * (1 - wa); b.u[i] -= dir[i] * f * wa; }      // the last bit they draw each other in, so a near miss becomes a meeting
+      { const k = (1 - Math.exp(-7 * dt)) * smooth(1.2, 0.2, left); for (const K of ['Q', 'Qd']) for (let i = 0; i < 6; i++) { const m = a[K][i] * wa + b[K][i] * (1 - wa); a[K][i] += (m - a[K][i]) * k; b[K][i] += (m - b[K][i]) * k; } }      // both stretched alike, so that nothing jumps as they join
+      for (const [d, o] of [[a, b], [b, a]]) {               // the facing sides rise towards each other
+        const e = smooth(1.7, 0, left) * 0.13 * Math.min(1, 0.3 + 0.7 * o.R / d.R); d.lean = e; for (let k = 2; k <= NL; k++) d.B.to[k] = e * BULGE[k];
+        d.glow.p = V3.add(a.p, dir, reach(a, dir) + g / 2); d.glow.g = smooth(1.5, 0.1, left); d.glow.r = 0.5 * Math.min(a.R, b.R);
+      }
+      if (g > 0 || !round(a) || !round(b)) continue;
+      pairs.splice(pairs.indexOf(p), 1); const D = touch(a, b); D.busy = true; D.enter = a.enter || b.enter; D.joined = time; clock.contact = time;
+      if (ev && ev.kind === 'merge' && !ev.met && (a === ev.a || a === ev.b || b === ev.a || b === ev.b)) { for (const d of [ev.a, ev.b]) d.busy = false; ev.met = true; ev.d = D; ev.at = time; nextAt = time + gap(); }
+      else if (!ev) nextAt = Math.max(nextAt, time + 0.8 * gap());
+    }
+  }
+
+  // ---------------- hard limits: the edge of the screen, and drops that cannot merge right now ----------------
+  // A ball that runs into something is pressed flat there (press), so its outline stops exactly at the limit, and springs back. Anything else is stopped at once.
+  const PRESS = 0.15, outer = (x, r) => CAM * Math.tan(Math.atan(x / CAM) + Math.asin(Math.min(0.9, r / Math.hypot(x, CAM))));      // where the outline of a ball at x is seen (the camera is near enough to matter at the sides)
+  function flat(d, n, pen, dt) {                             // press the side n of a ball in by pen; returns what is left over
+    const P = d.press; if (!d.B || (d.pair && d.pair.ready)) return pen; if (P.a > -0.004 && !P.on) P.d = n.slice(); else if (V3.dot(P.d, n) < 0.97) { if (P.a < -0.004) return pen; P.d = n.slice(); } else P.d = V3.norm(V3.add(P.d, n, 0.2));
+    const x = Math.min(pen / (d.R * 0.917), PRESS), a = Math.min(P.a, -x); P.v = clamp((a - P.a) / dt, -1, 1); P.a = a; P.on = true; return Math.max(0, pen - PRESS * 0.917 * d.R);
+  }
+  const stiff = d => Math.min(30, 2.83 / beat(d.R));
+  function shake(d, n, k) { d.Qd[0] -= k * (n[0] * n[0] - 1 / 3); d.Qd[1] -= k * (n[1] * n[1] - 1 / 3); d.Qd[2] += k / 3; d.Qd[3] -= k * n[0] * n[1]; }      // what the bounce leaves behind as a wobble
+  function dots(d) {                                         // a body as balls along its axis
+    if (d.B) return null; if (d.S) { const L = [], C = V3.add(d.p, lin(d.Q, d.S.c), -1); for (const a of d.S.arms) for (let i = 0; i < 9; i++) { const M = a.M, k = Math.round(mix(N / 2, N - 1, i / 8)), z = (M.z[k] + M.z[k + 1]) / 2; L.push([V3.add(C, lin(d.Q, a.n), z), Math.min(Math.sqrt(M.V[k] / (M.z[k + 1] - M.z[k])), M.z[N] - z)]); } return L; } const M = d.M, L = []; for (let i = 0; i < 18; i++) { const k = Math.round(i * (N - 1) / 17), z = (M.z[k] + M.z[k + 1]) / 2, r = Math.min(Math.sqrt(M.V[k] / (M.z[k + 1] - M.z[k])), M.z[N] - z, z - M.z[0]); L.push([V3.add(d.p, lin(d.Q, d.ax), z), r]); } return L;
+  }
+  const late = new Map();
+  function bounce(dt) {
+    const E = [[0, 1, (W - view.x) / view.R], [0, -1, view.x / view.R], [1, 1, (H - view.y) / view.R], [1, -1, view.y / view.R]], body = new Map();
+    for (let i = 0; i < drops.length; i++) for (let j = 0; j < i; j++) {
+      const a = drops[i], b = drops[j]; if (a.leave || b.leave || (can(a) && can(b) && !near(a, b))) continue; const l = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]);
+      if (l > (a.M ? Math.max(a.M.z[N], -a.M.z[0]) * 1.2 : a.R * (a.S ? 2.4 : 1.6)) + (b.M ? Math.max(b.M.z[N], -b.M.z[0]) * 1.2 : b.R * (b.S ? 2.4 : 1.6)) + 0.12) continue; for (const d of [a, b]) if (!body.has(d)) body.set(d, dots(d));
+      const n0 = V3.norm(V3.add(b.p, a.p, -1)), A = body.get(a) || [[a.p, 0]], C = body.get(b) || [[b.p, 0]]; let g = 1e9, n = n0; for (const p of A) for (const q of C) { const v = V3.add(q[0], p[0], -1), m = V3.norm(v), x = V3.len(v) - (p[1] || reach(a, m)) - (q[1] || reach(b, [-m[0], -m[1], 0])); if (x < g) { g = x; n = m; } }
+      if (!near(a, b) && g < 0.12 && g > -0.02) {            // one of them cannot join yet: the other slows down, so that they touch when both can
+        const K = a.id + '-' + b.id, q = late.get(K), h = q && time - q[1] < 0.1 ? clamp((q[0] - g) / dt, -0.4, 0.4) : 0, v = Math.max(V3.dot(V3.add(a.u, b.u, -1), n), h), to = Math.max(-0.12, 3 * (g - 0.03)), ma = a.R ** 3, mb = b.R ** 3; late.set(K, [g, time]); if (late.size > 60) late.clear();
+        if (v > to) { const f = (v - to) * (1 - Math.exp(-14 * dt)); a.u = V3.add(a.u, n, -f * mb / (ma + mb)); b.u = V3.add(b.u, n, f * ma / (ma + mb)); }
+      }
+      if (g >= 0.004) continue; const back = [-n[0], -n[1], 0], ma = a.R ** 3, mb = b.R ** 3, wa = mb / (ma + mb), wb = 1 - wa, c = V3.dot(V3.add(a.u, b.u, -1), n), sa = a.B ? a.R : 0, sb = b.B ? b.R : 0;
+      if (!near(a, b)) {                                     // one of them is still a thread or a peanut: they stick together and join as soon as that is over, within a moment
+        a.want = b.want = time; clock.held.set(a.id + '-' + b.id, time); if (clock.held.size > 200) clock.held.clear(); const m = Math.max(0, -g) * (1 - Math.exp(-22 * dt)), f = (c - 0.02) * (1 - Math.exp(-14 * dt)); a.p = V3.add(a.p, n, -Math.min(m, 0.01) * wa); b.p = V3.add(b.p, n, Math.min(m, 0.01) * wb); a.u = V3.add(a.u, n, -f * wa); b.u = V3.add(b.u, n, f * wb);
+        if (ev && ev.stage === 'pull' && (ev.d === a || ev.d === b) && ev.d.M && ev.d.M.z[N] - ev.d.M.z[0] < 3 * ev.d.R) { const d = ev.d; d.pull = null; d.busy = d.tear = d.cut = false; d.joined = time; d.busy = true; ev = null; nextAt = time + 0.5 * gap(); } continue;
+      }
+      if (g >= 0) continue; let over = 0; if (sa + sb) over = flat(a, n, -g * sa / (sa + sb), dt) + flat(b, back, -g * sb / (sa + sb), dt); else over = -g;
+      const w = Math.max(sa ? stiff(a) : 0, sb ? stiff(b) : 0); let f = (w * w * -g + 0.16 * w * c) * dt; if (over > 0) { const m = Math.min(over * (1 - Math.exp(-22 * dt)), 0.01); a.p = V3.add(a.p, n, -m * wa); b.p = V3.add(b.p, n, m * wb); if (c > 0) f = Math.max(f, (a.M || b.M ? 1 : 1.5) * c); }
+      f = Math.max(0, f); a.u = V3.add(a.u, n, -f * wa); b.u = V3.add(b.u, n, f * wb); if (a.B) shake(a, n, 0.5 * f * wa / a.R * S.wobble / 100); if (b.B) shake(b, n, 0.5 * f * wb / b.R * S.wobble / 100);
+    }
+    for (const d of drops) {
+      if (d.leave) continue; let free = true; const big = d.M ? Math.max(d.M.z[N], -d.M.z[0]) * 1.2 : d.R * (d.S ? 2.4 : 1.6), pen = E.map(([s, g, L]) => { if (g * d.p[s] + big * 1.15 < L) return 0; const n = [0, 0, 0]; n[s] = g; const e = outer(g * d.p[s], reach(d, n, 0.12 * d.R)) - L; if (e > 0) free = false; return e; });
+      if (d.enter) { if (free) d.enter = false; continue; }
+      for (const s of [0, 2]) { if (pen[s] > 0 && pen[s + 1] > 0) { d.p[E[s][0]] -= clamp((pen[s] - pen[s + 1]) / 2, -0.5 * dt, 0.5 * dt); d.u[E[s][0]] *= 0.9; pen[s] = pen[s + 1] = 0; } }      // longer than the screen: stays in the middle
+      E.forEach(([s, g], i) => {
+        if (pen[i] <= 0) return; const n = [0, 0, 0]; n[s] = g; const over = flat(d, n, pen[i], dt), w = stiff(d), v = d.u[s] * g; let f = d.B && over < pen[i] ? (w * w * pen[i] + 0.04 * w * v) * dt : 0;
+        if (over > 0) { d.p[s] -= g * Math.min(over, (d.cut ? 0.6 : 1.2) * dt); if (v > 0) f = Math.max(f, (d.M ? 1 : 1.7) * v); } f = Math.max(0, f); d.u[s] -= g * f; if (d.B) shake(d, n, 0.15 * f / d.R * S.wobble / 100);
+        const t = drift(d); if (t[s] * g > 0) { const a = Math.atan2(t[1], t[0]), b = s ? -a : Math.PI - a; d.ph[0] += b - a; }      // from now on it is on its way back
+      });
+    }
+  }
+
+  // ---------------- a drop that parts in three or more directions at once ----------------
+  // Every arm is a surface-tension body of its own, round about its direction: the outer half of a drop that is pulled in two. Drawn together
+  // with soft seams they are one body. At first all arms are the whole drop, so nothing changes when it starts; as the necks get thin the seams
+  // fade, so an arm can go its own way without a visible change. The volume of the united body is measured in every step and kept.
+  const ARMS = 30;
+  class Star {
+    constructor(R, w, dirs, reach) {
+      this.R = R; this.t = 0; this.T = beat(R); this.V0 = 4 / 3 * R ** 3; this.lam = 1; this.seam = 0; this.arms = w.map((w, i) => ({ w, n: dirs[i], L: reach[i], M: new Metal(R), r0: R, com: 0, uc: 0, phi: 0.5 }));
+      this.all = 1; this.look(); this.ref = this.volume(); this.c = this.mean('com'); this.cu = [0, 0, 0];
+    }
+    look() {                                                 // of every arm: radius of its neck, centre of mass and speed of its outer half
+      for (const a of this.arms) { const M = a.M; let m = 0, c = 0, u = 0, r = 0; for (let i = 0; i < N; i++) { const z = (M.z[i] + M.z[i + 1]) / 2; if (M.z[i] <= 0 && M.z[i + 1] > 0) r = M.V[i] / (M.z[i + 1] - M.z[i]); if (z > 0) { m += M.V[i]; c += M.V[i] * z; u += M.V[i] * (M.v[i] + M.v[i + 1]) / 2; } } a.r0 = Math.sqrt(r); a.com = c / m; a.uc = u / m; }
+    }
+    mean(k) { let t = 0; const c = [0, 0, 0]; for (const a of this.arms) { t += a.phi; for (let i = 0; i < 3; i++) c[i] += a.phi * a[k] * a.n[i]; } return c.map(x => x / t); }
+    tip() { return Math.max(...this.arms.map(a => a.M.z[N])); }
+    volume() {                                               // of the united body, on a grid; one half, as it is the same in front and behind
+      const L = this.tip() * 1.04 + this.seam, n = 34, h = 2 * L / n, K = 48, A = this.arms.map(a => { const M = a.M, z1 = M.z[N], q = new Float64Array(K + 2); let i = 0; for (let k = 0; k <= K; k++) { const z = z1 * k / K; while (i < N - 1 && (M.z[i] + M.z[i + 1]) / 2 < z) i++; const c1 = (M.z[i] + M.z[i + 1]) / 2, c0 = i ? (M.z[i - 1] + M.z[i]) / 2 : c1 - 1, a1 = M.V[i] / (M.z[i + 1] - M.z[i]), a0 = i ? M.V[i - 1] / (M.z[i] - M.z[i - 1]) : a1; q[k] = k === K ? 0 : mix(a0, a1, clamp((z - c0) / (c1 - c0), 0, 1)); } return { q, z1, x: a.n[0], y: a.n[1], r2: a.r0 * a.r0 }; });
+      let t = 0; for (let iz = 0; iz < n / 2; iz++) { const z = (iz + 0.5) * h; for (let iy = 0; iy < n; iy++) { const y = (iy + 0.5) * h - L; for (let ix = 0; ix < n; ix++) {
+        const x = (ix + 0.5) * h - L, l2 = x * x + y * y + z * z; let d = 1e9; if (l2 > L * L) continue;
+        for (const a of A) {
+          const s = x * a.x + y * a.y, p2 = l2 - s * s; let e; if (s <= 0) e = (l2 - a.r2) / (2 * Math.sqrt(Math.max(l2, 1e-9))); else { const f = s / a.z1 * K, k = Math.floor(f); if (k >= K) e = s - a.z1 + p2 / this.R; else { const g = (a.q[k + 1] - a.q[k]) * K / a.z1, F = p2 - (a.q[k] + (a.q[k + 1] - a.q[k]) * (f - k)); e = F / Math.max(1e-4, Math.sqrt(4 * p2 + g * g)); } }
+          if (d > 1e8) d = e; else if (this.seam > 1e-5) { const q = clamp(0.5 + 0.5 * (e - d) / this.seam, 0, 1); d = mix(e, d, q) - this.seam * q * (1 - q); } else d = Math.min(d, e);
+        }
+        t += clamp(0.5 - d / h, 0, 1);
+      } } } return t * h * h * h * 2 / Math.PI;
+    }
+    step(dt, o) {
+      this.t += dt; const R = this.R, T = this.T, x = this.t / T, e = smooth(0, 1.1, x), q = o.sig / (R * R); let sum = 0;
+      for (const a of this.arms) sum += a.w; for (const a of this.arms) {
+        const M = a.M; a.phi = mix(0.5, a.w, e); let m = 0; for (let i = 0; i < N; i++) m += M.V[i]; const k = 2 * a.phi * this.lam * this.V0 / m; for (let i = 0; i < N; i++) M.V[i] *= k; M.balance();
+        const L = M.z[N] - M.z[0], rate = (M.v[N] - M.v[0]) / R, goal = clamp((2 * a.L * R - L) / R * 3, 0, 5) / T, P = q * clamp(6 * T * (goal - rate) + 1.2, 0, 16) * 2 * R / L, K = q * 5 * smooth(0.15, 0.9, x) * (1 + 2 * smooth(2, 5, x)), h = L / 4;
+        o.ext = z => { const s = z < 0 ? -1 : 1, y = clamp((Math.abs(z) - h) / h, -1, 0); return P * z / R - K * s * y * (1 - y ** 8); }; o.breaks = () => { for (let i = N / 4; i < N * 3 / 4; i++) if (M.V[i] < (0.04 * R) ** 2 * (M.z[i + 1] - M.z[i])) return a.thin = true; return false; }; M.step(dt, o);
+      }
+      this.look(); const thin = Math.min(...this.arms.map(a => a.r0)), to = 0.55 * thin * smooth(0, 0.35, x); this.seam = Math.min(to, this.seam + dt * R / T * 1.2);
+      const v = this.volume() / this.ref, want = sum * this.all; this.lam *= clamp(want / v, 0.92, 1.08);
+      const c = this.mean('com'); this.cu = this.mean('uc'); this.c = c;
+    }
+  }
+  let families = 0;
+  function starDirs(d, k) {                                  // sizes and directions: spread evenly, but not exactly
+    const w = []; let t = 0; for (let i = 0; i < k; i++) { w.push(0.6 + 0.8 * rand()); t += w[i]; } for (let i = 0; i < k; i++) w[i] /= t;
+    let best = -1e9, dirs = null; for (let j = 0; j < 10; j++) {
+      const a0 = rand() * TAU, D = w.map((_, i) => { const a = a0 + (i + 0.36 * (rand() - 0.5)) * TAU / k; return [Math.cos(a), Math.sin(a), 0]; }); let q = 0;
+      for (const n of D) { for (const o of drops) if (o !== d) { const x = o.p[0] - d.p[0], y = o.p[1] - d.p[1], z = x * n[0] + y * n[1]; if (z > 0 && Math.abs(x * n[1] - y * n[0]) < o.R + d.R * 0.6 && z < 2.4 * d.R + o.R) q--; } if (Math.abs(d.p[0] + n[0] * 1.8 * d.R) > halfW()) q--; if (Math.abs(d.p[1] + n[1] * 1.8 * d.R) > halfH()) q--; }
+      if (q > best) { best = q; dirs = D; }
+    }
+    const r = w.map(x => Math.cbrt(x)), L = r.map((r0, i) => { let m = 2.25 * r0; for (const j of [(i + 1) % k, (i + k - 1) % k]) m = Math.max(m, r0 + 0.55 * 1.12 * (r0 + r[j]) / Math.sqrt(Math.max(0.05, (1 - V3.dot(dirs[i], dirs[j])) / 2))); return Math.min(m, 2.3); });
+    return new Star(d.R, w, dirs, L);
+  }
+  function release(d) {                                      // arms whose neck is as thin as a thread go their own way
+    const S = d.S; for (const a of S.arms.slice()) {
+      if (!d.S || (!a.thin && a.r0 > 0.085 * S.R && S.t < 7 * S.T + 1)) continue;
+      const C = V3.add(d.p, lin(d.Q, S.c), -1), cu = V3.add(d.u, S.cu, -1), M = a.M; let i = 0; while (i < N - 1 && M.z[i + 1] <= 0) i++; if (-M.z[i] > M.z[i + 1]) i++;
+      const X = part(M, i, N), D = new Drop(1, [0, 0, 0]), R = S.R * Math.cbrt(a.w); D.M = X; D.B = null; D.ax = a.n.slice(); X.measure(); X.scale(R / X.R); D.R = R;
+      D.p = V3.add(C, lin(d.Q, a.n), a.com); D.u = V3.add(cu, a.n, a.uc); const out = V3.dot(D.u, a.n) - V3.dot(d.u, a.n); if (out < 0.09) D.u = V3.add(D.u, a.n, 0.09 - out); D.p[2] = D.u[2] = 0; D.Q = d.Q.slice(); D.Qd = d.Qd.slice(); D.hold = 1; D.cut = D.busy = D.sticky = true; D.kin = d.kin; D.kinT = time + 1.3; D.loose = time + 1.5 + rand(); D.ph[0] = rand() * TAU; drops.push(D); clock.snap = time;
+      S.arms.splice(S.arms.indexOf(a), 1); if (!S.arms.length) { drops = drops.filter(o => o !== d); d.S = null; return; }
+      S.c = S.mean('com'); S.cu = S.mean('uc'); d.p = V3.add(C, lin(d.Q, S.c)); d.u = V3.add(cu, S.cu); d.R = S.R * Math.cbrt(S.arms.reduce((t, b) => t + b.w, 0));
+    }
+  }
+
+  // ---------------- a click on a drop: it bursts into 2 to 5 ----------------
+  // Two: it is pulled apart along a line. Three to five: it parts in as many directions (Star). Either way surface tension pinches the necks off.
+  const SMALL = 0.02;                                        // no piece gets smaller than this
+  function burst(d, x, y) {
+    if (d.leave || d.enter || d.burst || d.S || d.cut && d.M) return false; const full = 22 - drops.length; let k = Math.min(d.wish && d.parts || 2 + Math.floor(4 * rand()), full + 1, Math.floor((d.R / SMALL) ** 3)); if (k < 2) return false;
+    if (d.pair) part2(d.pair); if (ev && (ev.d === d || ev.a === d || ev.b === d)) { for (const o of [ev.a, ev.b]) if (o) o.busy = false; if (ev.stage === 'apart') d.cut = false; else { ev = null; nextAt = time + gap(); } }
+    d.lean = 0; d.goal = 0; d.joined = -1; d.still = 0; let best = -1e9, ax = null;
+    if (d.B) {
+      d.B.to.fill(0); for (let i = 0; i < 12; i++) {         // along a way with room for it
+        const a = Math.PI * (i + rand()) / 12, n = [Math.cos(a), Math.sin(a), 0]; let room = Math.min(2 * halfW() / Math.max(1e-3, Math.abs(n[0])), 2 * halfH() / Math.max(1e-3, Math.abs(n[1]))) / d.R, q = Math.min(room, 9); for (const o of drops) if (o !== d) { const vx = o.p[0] - d.p[0], vy = o.p[1] - d.p[1], z = Math.abs(vx * n[0] + vy * n[1]), s = Math.abs(vx * n[1] - vy * n[0]); if (s < o.R + d.R * 0.7 && z < 3.5 * d.R + o.R) q -= 1.5; }
+        q += 1.5 * rand(); if (q > best) { best = q; ax = n; }
+      }
+      const s = d.spin; let ok = aim(d, ax, 0); if (k > 2) {
+        const used = drops.reduce((t, o) => t + (o.S ? o.S.arms.length : 0), 0); if (used + k > ARMS) k = 2;
+        else if (ok) { d.wish = 0; d.spin = s; d.S = starDirs(d, k); d.B = null; d.kin = ++families; d.busy = d.tear = d.cut = true; d.loose = -1; return true; }
+        else { if (!d.wish) { d.wish = time + 2.5; d.parts = k; } d.busy = true; return true; }      // a drop that still wobbles settles first, in a fraction of a second
+      }
+      if (!ok) { ax = d.ax; if (!sound(d.B) || d.press.a < -0.03) { if (!d.wish) d.wish = time + 2.5; d.busy = true; return true; } } d.spin = s; d.wish = 0; const M = melt(d.B, d.opt()); d.M = M; d.B = null;
+    } else { ax = d.ax; k = 2; }
+    const room = 0.92 * Math.min(2 * halfW() / Math.max(1e-3, Math.abs(ax[0])), 2 * halfH() / Math.max(1e-3, Math.abs(ax[1]))) / d.R; while (k > 2 && 2.6 * k ** (2 / 3) > room) k--;
+    const w = []; let t = 0; for (let i = 0; i < k; i++) { w.push(0.55 + 0.9 * rand()); t += w[i]; } let c = 0; const at = w.slice(0, -1).map(q => (c += q / t));      // where the necks are, as parts of the volume
+    d.busy = d.tear = d.cut = true; d.loose = -1; d.kin = ++families; d.burst = { at, R: d.R, L: 2.6 * k ** (2 / 3) * d.R, t: 0, T: beat(d.R) }; d.pull = () => 0; return true;
+  }
+  function tearing(dt) {
+    for (const d of drops.slice()) {
+      if (d.S) { release(d); continue; }
+      if (d.wish && d.B) { settle(d, dt, 0.5); smoothe(d, dt, 0.3); }
+      if (d.wish) { if (time > d.wish || !d.B) { d.wish = 0; d.busy = d.joined >= 0; } else burst(d); }      // clicked while one end was flat: it bursts as soon as it can
+      if (d.loose >= 0 && time > d.loose && d.B && (d.B.dev < 0.06 || time > d.loose + 8)) { d.cut = d.busy = false; d.loose = -1; }
+      const X = d.burst; if (!X) { if (d.loose >= 0 && d.M) tear(d, d.breaks(), null); continue; } X.t += dt; const M = d.M; if (!M || X.t > 8 * X.T + 1) { d.burst = d.pull = null; d.tear = false; d.loose = time + 1; continue; }      // (did not work: it becomes a ball again)
+      const A = X.at, n = A.length, R = X.R, T = X.T, q = sigma(R) / (R * R), cut = [M.z[0]]; let m = 0, j = 0; for (let i = 0; i < N && j < n; i++) { const e = (m + M.V[i]) / M.m; while (j < n && A[j] <= e) { cut.push(mix(M.z[i], M.z[i + 1], (A[j] * M.m - m) / M.V[i])); j++; } m += M.V[i]; } cut.push(M.z[N]);
+      const L = M.z[N] - M.z[0], rate = (M.v[N] - M.v[0]) / R, goal = clamp((X.L - L) / R * 3, 0, 5) / T, P = q * clamp(6 * T * (goal - rate) + 1.2, 0, 16) * 2 * R / L, K = q * 5 * smooth(0.15, 0.9, X.t / T) * (1 + 2 * smooth(2.5, 8, X.t / T));
+      d.pull = z => { let i = 0; while (i < n && z > cut[i + 1]) i++; const c = (cut[i] + cut[i + 1]) / 2, h = (cut[i + 1] - cut[i]) / 2 || 1, x = clamp((z - c) / h, -1, 1), end = (i === 0 && x < 0) || (i === n && x > 0); return P * z / R - (end ? 0 : K * x * (1 - x ** 8)); };
+      tear(d, d.breaks(), A);
+    }
+  }
+  function tear(d, w, A) {                                   // a thread snaps; each part goes on with the necks that it still has (A)
+    if (!w) return; const M = d.M; let v = 0; for (let i = 0; i < w; i++) v += M.V[i]; const f = v / M.m, t = d.burst ? d.burst.t : 0, out = snap(d, w); clock.snap = time;
+    const E = [0, ...(A || []), 1]; let u = -1; (A || []).forEach((a, i) => { if (Math.abs(a - f) < 0.45 * Math.min(E[i + 1] - E[i], E[i + 2] - E[i + 1]) && (u < 0 || Math.abs(a - f) < Math.abs(A[u] - f))) u = i; });      // the planned neck that this was
+    out.forEach((D, s) => {
+      const T = beat(D.R), at = (A || []).filter((a, i) => i !== u).map(a => s ? (a - f) / (1 - f) : a / f).filter(a => D.R * Math.cbrt(Math.min(a, 1 - a)) > 0.8 * SMALL); D.burst = at.length ? { at, R: D.R, L: 2.6 * (at.length + 1) ** (2 / 3) * D.R, t: clamp(t, 1.2 * T, 3 * T), T } : null; D.pull = D.burst ? d.pull : null; D.tear = !!D.burst; D.loose = time + 2.5 + 1.5 * rand();
+      D.u = V3.add(D.u, [-d.ax[1], d.ax[0], 0], A ? (rand() - 0.5) * 0.10 : 0); D.ph[0] = rand() * TAU;
+    });
+  }
+  const under = (x, y) => drops.find(d => !d.leave && Math.hypot(x - d.p[0], y - d.p[1]) < (d.M ? Math.max(d.M.z[N], -d.M.z[0]) : d.R * 1.3) && !d.S && (() => { const v = [x - d.p[0], y - d.p[1], 0], l = V3.len(v); if (d.B) return l < reach(d, V3.norm(v)) + 0.015; const z = V3.dot(v, d.ax), h = Math.sqrt(Math.max(0, l * l - z * z)); return dots(d).length && d.M.z.some((a, i) => i < N && z >= a - 0.015 && z <= d.M.z[i + 1] + 0.015 && h < Math.sqrt(d.M.V[i] / (d.M.z[i + 1] - a)) + 0.015); })());
+
   // ---------------- the director: who meets whom, when and where; who divides ----------------
   // ev: what is going on, one thing at a time. merge: a, b, tc (time of contact), go (where each has to be then, and how fast). split: d.
-  let ev = null, nextAt = 0, next = ''; const spots = [], clock = { contact: -1, snap: -1 };
-  const gap = () => S.every * (0.78 + 0.44 * rand()), free = () => here().filter(d => !d.busy && d.calm && !d.goal && edge(d) > 0);
+  let ev = null, nextAt = 0, next = ''; const spots = [], clock = { contact: -1, snap: -1, held: new Map() };
+  const gap = () => S.every * (0.78 + 0.44 * rand()) * clamp(1 - 0.25 * (S.count - 1 - here().length), 0.15, 1), free = () => here().filter(d => !d.busy && !d.pair && !d.enter && d.calm && !d.goal && edge(d) > 0);
   // how far a set of sizes is from the wanted spread (one or two large, a few medium, some small); merges and splits are chosen to keep that up
   const misfit = r => { r.sort((a, b) => b - a); const l = ladder(r.length); return r.reduce((a, x, i) => a + Math.abs(Math.log(x / l[i])), 0); };
   function choosePair() {
     const f = free(), L = [], all = here(); for (const a of f) for (const b of f) {
       if (a === b || a.R < b.R || (a.R === b.R && a.id > b.id)) continue; const q = b.R / a.R, R = Math.cbrt(a.R ** 3 + b.R ** 3) / sc, k = q > 0.68 && b.R > 0.07 * sc ? 'equal' : q > 0.4 ? 'middle' : 'small', l = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]);
-      L.push({ a, b, k, s: l * 0.8 + 0.6 * rand() + Math.max(0, R - 0.285) * 60 + (b.R < 0.05 * sc && time - b.born < 70 ? 1.5 : 0) + 0.45 * misfit([...all.filter(d => d !== a && d !== b).map(d => d.R), R * sc]) });
+      let way = 0; for (const c of all) if (c !== a && c !== b) { const x = b.p[0] - a.p[0], y = b.p[1] - a.p[1], t = clamp(((c.p[0] - a.p[0]) * x + (c.p[1] - a.p[1]) * y) / (l * l || 1), 0, 1); if (Math.hypot(a.p[0] + x * t - c.p[0], a.p[1] + y * t - c.p[1]) < c.R + b.R + 0.05) way++; }      // others in the way
+      L.push({ a, b, k, s: way * 0.9 + l * 0.8 + 0.6 * rand() + Math.max(0, R - 0.285) * 60 + (b.R < 0.05 * sc && time - b.born < 70 ? 1.5 : 0) + 0.45 * misfit([...all.filter(d => d !== a && d !== b).map(d => d.R), R * sc]) });
     }
     if (!L.length) return null; const x = rand(), want = x < 0.42 ? 'equal' : x < 0.66 ? 'middle' : 'small', m = L.filter(p => p.k === want && p.s < 4); return (m.length ? m : L).reduce((p, q) => q.s < p.s ? q : p);
   }
   function planMerge({ a, b }, T) {
-    const wa = a.R ** 3 / (a.R ** 3 + b.R ** 3), wb = 1 - wa, sp = Math.sqrt(Math.max(0.3, S.speed / 100)), dir = V3.norm([b.p[0] - a.p[0], b.p[1] - a.p[1], 0]), tw = (rand() - 0.5) * 1.5, c = Math.cos(tw), s = Math.sin(tw), n = V3.norm([c * dir[0] - s * dir[1], s * dir[0] + c * dir[1], (rand() - 0.5) * 0.5]);
+    const wa = a.R ** 3 / (a.R ** 3 + b.R ** 3), wb = 1 - wa, sp = Math.sqrt(Math.max(0.3, S.speed / 100)), dir = V3.norm([b.p[0] - a.p[0], b.p[1] - a.p[1], 0]), tw = (rand() - 0.5) * 1.5, c = Math.cos(tw), s = Math.sin(tw), n = V3.norm([c * dir[0] - s * dir[1], s * dir[0] + c * dir[1], 0]);
     const cx = a.p[0] * wa + b.p[0] * wb, cy = a.p[1] * wa + b.p[1] * wb, r = a.R + b.R, lx = Math.max(0, halfW() - r * 1.5 - 0.12), ly = Math.max(0, halfH() - r * 1.5 - 0.12); let m = null, best = -1e9;      // where: near the two, but far from the last few meetings (burn-in)
     for (let k = 0; k < 10; k++) { const A = rand() * TAU, l = 0.4 * Math.sqrt(rand()), p = [clamp(cx + l * Math.cos(A), -lx, lx), clamp(cy + l * Math.sin(A), -ly, ly), 0]; let q = 1; for (const o of spots) q = Math.min(q, Math.hypot(p[0] - o[0], p[1] - o[1])); if (q > best) { best = q; m = p; } }
     spots.push(m); if (spots.length > 6) spots.shift();
@@ -419,39 +626,34 @@
     ev = { kind: 'merge', a, b, vc, tc: time + T, t: 0, met: false, go: [{ p: V3.add(m, n, -r * wb * k), u: V3.add(V3.add(u0, n, vc * wb), t, vt * wb) }, { p: V3.add(m, n, r * wa * k), u: V3.add(V3.add(u0, n, -vc * wa), t, -vt * wa) }] };
   }
   function planSplit(d, dir) {
-    d.busy = true; d.goal = 0; let best = -1e9, zs = 0; if (dir) d.ax = dir; else for (let k = 0; k < 8; k++) { const a = rand() * TAU, c = Math.cos(a), s = Math.sin(a), q = Math.min(0.1, halfW() - Math.abs(d.p[0]) - 3.4 * d.R * Math.abs(c), halfH() - Math.abs(d.p[1]) - 3.4 * d.R * Math.abs(s)) + 0.05 * rand(); if (q > best) { best = q; d.ax = V3.norm([c, s, (rand() - 0.5) * 0.4]); } }      // along a way that has room for it
+    d.busy = d.tear = true; d.goal = 0; let best = -1e9, zs = 0; if (dir) d.ax = dir; else for (let k = 0; k < 8; k++) { const a = rand() * TAU, c = Math.cos(a), s = Math.sin(a), q = Math.min(0.1, halfW() - Math.abs(d.p[0]) - 3.4 * d.R * Math.abs(c), halfH() - Math.abs(d.p[1]) - 3.4 * d.R * Math.abs(s)) + 0.05 * rand() - 5 * Math.max(0, 5.6 * d.R - Math.min(2 * halfW() / Math.max(1e-3, Math.abs(c)), 2 * halfH() / Math.max(1e-3, Math.abs(s)))); if (q > best) { best = q; d.ax = [c, s, 0]; } }      // along a way that has room for it
     best = 1e9; for (let k = 0; k < 6; k++) { const x = 0.85 * rand(), f = 0.5 - 0.31 * x, q = misfit([...here().filter(o => o !== d).map(o => o.R), d.R * Math.cbrt(f), d.R * Math.cbrt(1 - f)]) + rand(); if (q < best) { best = q; zs = x; } }
     const w = (rand() < 0.5 ? -1 : 1) * (0.03 + 0.07 * rand()) * 0.4 * d.R * d.R; d.spin = V3.norm(V3.cross(d.ax, V3.cross([0, 0, 1], d.ax))).map(x => x * w);      // it turns a little meanwhile
     ev = { kind: 'split', d, t: 0, zs: (rand() < 0.5 ? -1 : 1) * zs, P: 0, stage: 'sway', sway: (4.2 + 1.6 * rand()) * beat(d.R), met: false };
   }
   function direct(dt) {
     if (!ev) {
-      const left = nextAt - time; if (left > 26) return; const n = here().length, t = S.count, f = free(), big = f.filter(d => d.R > 0.13 * sc && edge(d) > Math.min(d.R * 1.9, 0.5)).sort((a, b) => b.R - a.R);
+      const odd = here().length - S.count; if (odd < -3) nextAt = Math.min(nextAt, time + 12); if (odd > 3) nextAt = Math.min(nextAt, time + 11); const left = nextAt - time; if (left > 26) return; const n = here().length, t = S.count, f = free(), big = f.filter(d => d.R > 0.13 * sc && edge(d) > Math.min(d.R * 1.9, 0.5)).sort((a, b) => b.R - a.R);
       if (!next) next = n < t ? 'split' : n > t ? 'merge' : rand() < 0.5 ? 'split' : 'merge'; if (n >= t + 3 || n > D_MAX - 4) next = 'merge'; if (n < 2) next = 'split';
-      if (next === 'split') { if (left > 14) return; if (big.length) { planSplit(big[rand() < 0.65 || big.length < 2 ? 0 : 1]); next = ''; } else if (left < -20 && n > Math.max(1, t * 0.6)) next = 'merge'; return; }
+      if (next === 'split') { if (left > 14) return; if (big.length) { planSplit(big[rand() < 0.65 || big.length < 2 ? 0 : 1]); next = ''; } else if (left < -20) { const g = here().filter(d => d.B && !d.pair && !d.tear && !d.enter && !d.cut && d.R > 0.13 * sc && d.B.dev < 0.15 && d.goal === 0).sort((a, b) => b.R - a.R)[0]; if (n > Math.max(1, t * 0.6)) next = 'merge'; else if (g) { if (g.joined >= 0) { g.joined = -1; planSplit(g, g.ax); } else planSplit(g, g.calm ? null : g.ax); next = ''; } } return; }
       if (f.length < 2) return; const P = choosePair(), T = clamp(Math.hypot(P.a.p[0] - P.b.p[0], P.a.p[1] - P.b.p[1]) / (0.05 * Math.max(0.3, S.speed / 100)), 10, 26); if (left <= T) { planMerge(P, T); next = ''; } return;
     }
     ev.t += dt;
-    if (ev.kind === 'merge' && !ev.met) {
-      const { a, b } = ev; let dir = V3.add(b.p, a.p, -1); const l = V3.len(dir); dir = V3.norm(dir); const g = l - a.tip() - b.tip(), left = Math.max(g, 0) / ev.vc;
-      for (const [d, s, o] of [[a, 1, b], [b, -1, a]]) {     // the facing sides rise towards each other
-        d.ax = dir.map(x => x * s); d.hold = Math.max(d.hold, smooth(5, 1.2, left)); const e = smooth(1.7, 0, left) * 0.13 * Math.min(1, 0.3 + 0.7 * o.R / d.R); d.lean = e; for (let k = 2; k <= NL; k++) d.B.to[k] = e * BULGE[k];
-        d.glow.p = V3.add(a.p, dir, a.tip() + g / 2); d.glow.g = smooth(1.5, 0.1, left); d.glow.r = 0.5 * Math.min(a.R, b.R);
+    if (ev.kind === 'merge' && !ev.met) {                    // steering is done in move, the meeting itself in meet
+      const { a, b } = ev; if (time > ev.tc + 1.5 && !a.pair && !b.pair) {      // missed (pushed away by the cursor): try again, or give up
+        let dir = V3.add(b.p, a.p, -1); const l = V3.len(dir), r = a.R + b.R; dir = V3.norm(dir); if (l > r + 0.5 || ev.t > 90) { a.busy = b.busy = false; ev = null; nextAt = time + 20; return; }
+        const m = V3.add(a.p, b.p).map(x => x / 2), wa = a.R ** 3 / (a.R ** 3 + b.R ** 3); ev.tc = time + 3.5; ev.go = [{ p: V3.add(m, dir, -r * (1 - wa)), u: dir.map(x => x * ev.vc * (1 - wa)) }, { p: V3.add(m, dir, r * wa), u: dir.map(x => -x * ev.vc * wa) }];
       }
-      if (g <= 0) { const D = touch(a, b); D.busy = true; ev.d = D; ev.met = true; ev.at = time; nextAt = time + gap(); clock.contact = time; }
-      else if (time > ev.tc + 1.5) {                         // missed (pushed away by the cursor): try again, or give up
-        if (l > a.R + b.R + 0.5 || ev.t > 90) { for (const d of [a, b]) { d.busy = false; d.lean = 0; d.B.to.fill(0); d.glow.g = 0; } ev = null; nextAt = time + 20; return; }
-        const m = V3.add(a.p, b.p).map(x => x / 2), r = a.R + b.R, wa = a.R ** 3 / (a.R ** 3 + b.R ** 3); ev.tc = time + 3.5; ev.go = [{ p: V3.add(m, dir, -r * (1 - wa)), u: dir.map(x => x * ev.vc * (1 - wa)) }, { p: V3.add(m, dir, r * wa), u: dir.map(x => -x * ev.vc * wa) }];
-      }
-    } else if (ev.kind === 'merge') { const d = ev.d, t = time - ev.at; d.hold = smooth(5, 2, t); if (t > 3 && d.B && (d.B.dev < 0.04 || t > 16)) { d.busy = false; ev = null; } }
+    } else if (ev.kind === 'merge') { if (!ev.d.busy || !drops.includes(ev.d)) ev = null; }
     else if (ev.stage === 'sway') {                          // it starts to sway, more and more ...
       const d = ev.d, s = ev.t / beat(d.R), k = 0.16 * smooth(0, 4, s); d.hold = Math.min(1, d.hold + dt / 3); d.lean = 1; d.B.to.fill(0); d.B.to[2] = k * Math.sin(s * 2.7); d.B.to[3] = -k * 0.35 * Math.sign(ev.zs) * Math.sin(s * 2.7);
-      if (ev.t >= ev.sway && d.B.s[2] > 0 && d.B.w[2] > 0) { d.M = melt(d.B, d.opt()); d.B = null; d.lean = 0; d.still = 0; d.cut = true; d.pull = () => 0; ev.stage = 'pull'; }
+      if (ev.t >= ev.sway && d.B.s[2] > 0 && d.B.w[2] > 0 && sound(d.B) && d.press.a > -0.03) { d.M = melt(d.B, d.opt()); d.B = null; d.lean = 0; d.still = 0; d.cut = true; d.pull = () => 0; ev.stage = 'pull'; }
+    } else if (ev.stage === 'pull' && !ev.d.M) { const d = ev.d; d.pull = null; d.busy = d.tear = d.cut = false; ev = null; nextAt = time + 5;
     } else if (ev.stage === 'pull') {                        // ... is stretched, until surface tension itself pinches off the waist
       const d = ev.d, R = d.R, T = beat(R), M = d.M, w = M.waist(), thin = w && w[2] < 0.05 && M.z[N] - M.z[0] > 2.6 * R, rate = (M.v[N] - M.v[0]) * T / R; ev.P = thin ? ev.P * Math.exp(-2.5 * dt / T) : Math.max(0, ev.P + (rate < 0.46 ? 1 : -1) * 0.5 * dt / T);
       const f = ev.P * sigma(R) / (R * R), z0 = ev.zs * R; d.pull = z => f * Math.tanh((z - z0) / (0.5 * R));
-    } else { const L = drops.filter(d => d.cut); for (const d of L) d.hold = Math.max(0, d.hold - dt / 5); if (time - ev.at > 3 && (L.every(d => d.B && d.B.dev < 0.05) || time - ev.at > 14)) { for (const d of L) d.cut = d.busy = false; ev = null; } }
-    for (const d of drops.slice()) if (d.cut && d.M) {
+    } else { const L = drops.filter(d => d.cut && d.loose < 0); for (const d of L) d.hold = Math.max(0, d.hold - dt / 5); if (time - ev.at > 3 && (L.every(d => d.B && d.B.dev < 0.05) || time - ev.at > 14)) { for (const d of L) d.cut = d.busy = false; ev = null; } }
+    for (const d of drops.slice()) if (d.cut && d.M && !d.burst && d.loose < 0) {
       const w = d.breaks(), R = d.R; if (!w) continue; snap(d, w);
       if (ev && ev.stage === 'pull') { ev.stage = 'apart'; ev.R = R; ev.at = time; ev.met = true; nextAt = time + gap(); clock.snap = time; }
     }
@@ -461,8 +663,9 @@
   function step(dt) {
     dt = clamp(dt, 0, 1); for (let n = Math.max(1, Math.ceil(dt * 60 - 0.01)), h = dt / n, i = 0; i < n; i++) {
       time += h; hand.on = Math.max(0, hand.on - (hand.idle > 3 ? h / 1.5 : 0)); hand.idle += h; hand.vx *= Math.exp(-h * 8); hand.vy *= Math.exp(-h * 8);
-      grow(h); direct(h); move(h);
-      for (const d of drops) { if (!d.busy) { d.hold = Math.max(0, d.hold - h / 4); if (d.lean) { d.lean = 0; if (d.B) d.B.to.fill(0); } } d.shape(h); }
+      grow(h); direct(h); move(h); tearing(h); meet(h); bounce(h);
+      for (const d of drops) { if (d.joined >= 0) { const t = time - d.joined; if (!d.pair) d.hold = smooth(5, 2, t); if (t > 3 && d.B && (d.B.dev < 0.04 || t > 16)) { d.busy = false; d.joined = -1; } }
+        else if (!d.busy && !d.pair) { d.hold = Math.max(0, d.hold - h / 4); if (d.lean) { d.lean = 0; if (d.B) d.B.to.fill(0); } } d.shape(h); }
       knock(h); tint(h);
     }
     frame();
@@ -471,7 +674,7 @@
   // =====================================================================================================
   // WebGL2 renderer. The drops are ray-marched one by one, each only inside its own square; HDR target, bloom, tone mapping.
   // =====================================================================================================
-  const CAM = 7, D_MAX = 24, NP = 512, L_MAX = 6;            // camera distance; most drops at a time; samples of an outline; lights
+  const CAM = 7, D_MAX = 40, NP = 512, L_MAX = 6;            // camera distance; most drops at a time; samples of an outline; lights
   function createGL(cv) {
     const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
     if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
@@ -490,10 +693,10 @@
     const AK = (256 / Math.PI).toFixed(6);
     const MFS = `${HEAD}
       flat in int vI; out vec4 o; uniform sampler2D uLine; uniform int uN, uL; uniform vec4 uLc[${L_MAX}], uLt[${L_MAX}], uLb[${L_MAX}]; uniform vec3 uCol[${L_MAX}]; uniform float uBr, uEdge;
-      struct Drop { vec3 c; float rb; mat3 m; float kind, z0, z1; vec4 dent; float R, hollow; int i; };
+      struct Drop { vec3 c; float rb; mat3 m; float kind, z0, z1; vec4 dent, press; float R, hollow, seam; int i; };
       Drop get(int i) {
         vec4 a = texelFetch(uBody, ivec2(0, i), 0), b = texelFetch(uBody, ivec2(1, i), 0), c = texelFetch(uBody, ivec2(2, i), 0), d = texelFetch(uBody, ivec2(3, i), 0), f = texelFetch(uBody, ivec2(5, i), 0);
-        return Drop(a.xyz, a.w, transpose(mat3(b.xyz, c.xyz, d.xyz)), b.w, c.w, d.w, texelFetch(uBody, ivec2(4, i), 0), f.x, f.y, i);      // m: world -> the drop's own axes, undoing its slight stretch
+        return Drop(a.xyz, a.w, transpose(mat3(b.xyz, c.xyz, d.xyz)), b.w, c.w, d.w, texelFetch(uBody, ivec2(4, i), 0), texelFetch(uBody, ivec2(7, i), 0), f.x, f.y, f.w, i);      // m: world -> the drop's own axes, undoing its slight stretch
       }
       // the outline, smooth enough (cubic B-spline) that reflections show no steps: value, slope per sample
       vec2 line(int i, float x, int n) {
@@ -502,8 +705,20 @@
         return vec2(dot(v, vec4(u * u * u, 3.0 * t * t * t - 6.0 * t * t + 4.0, 3.0 * u * u * u - 6.0 * u * u + 4.0, t * t * t)), dot(v, vec4(-3.0 * u * u, 9.0 * t * t - 12.0 * t, 12.0 * u - 9.0 * u * u, 3.0 * t * t))) / 6.0;
       }
       // negative inside; g: its gradient. field / length(g) is about the distance
+      float arms(Drop D, vec3 p, out vec3 g) {               // a star: the outer halves of several bodies, with soft seams. The distance, and its gradient
+        float d = 1e9, l2 = max(dot(p, p), 1e-9); g = vec3(0.0);
+        for (int i = int(D.z0 + 0.5); i < int(D.z1 + 0.5); i++) {
+          vec4 a = texelFetch(uBody, ivec2(1, i), 0), b = texelFetch(uBody, ivec2(2, i), 0), c = texelFetch(uBody, ivec2(3, i), 0); float z = dot(p, c.xyz), e; vec3 h;
+          if (z <= 0.0) { h = 2.0 * p; e = l2 - a.w; }
+          else { float w = z - b.w, v = c.w - z, L = c.w - b.w, u = w / L; vec2 q = line(i, clamp(u, 0.0, 1.0) * ${NP}.0 - 0.5, ${NP}); if (u > 1.0) q.y = 0.0; e = l2 - z * z - q.x * w * v; h = 2.0 * (p - z * c.xyz) - (q.x * (v - w) + q.y * ${NP}.0 / L * w * v) * c.xyz; }
+          float m = max(length(h), 1e-5); e /= m; h /= m;
+          if (d > 1e8) { d = e; g = h; } else if (D.seam > 1e-5) { float k = clamp(0.5 + 0.5 * (e - d) / D.seam, 0.0, 1.0); d = mix(e, d, k) - D.seam * k * (1.0 - k); g = mix(h, g, k); } else if (e < d) { d = e; g = h; }
+        }
+        return d;
+      }
       float field(Drop D, vec3 p, out vec3 g) {
         float l2 = max(dot(p, p), 1e-9), l = sqrt(l2), F; vec3 e = p / l;
+        if (D.kind > 1.5) return arms(D, p, g);
         if (D.kind < 0.5) {                                  // merging or dividing: radius^2 along the axis
           float w = p.z - D.z0, v = D.z1 - p.z, L = D.z1 - D.z0, u = w / L; vec2 q = line(D.i, clamp(u, 0.0, 1.0) * ${NP}.0 - 0.5, ${NP}); if (u < 0.0 || u > 1.0) q.y = 0.0;
           F = dot(p.xy, p.xy) - q.x * w * v; g = vec3(2.0 * p.xy, -(q.x * (v - w) + q.y * ${NP}.0 / L * w * v));
@@ -512,6 +727,7 @@
           F = l2 - q.x; g = 2.0 * p - q.y * ${AK} * (e * e.z - vec3(0.0, 0.0, 1.0)) / (l * s);
         }
         if (D.dent.w != 0.0) { float c = dot(e, D.dent.xyz), x = exp(6.0 * (c - 1.0)) * D.dent.w * -2.0 * D.R * D.R; F += x + D.dent.w * D.R * D.R / 6.0; g += 6.0 * x / l * (D.dent.xyz - c * e); }
+        if (D.press.w != 0.0) { float c = dot(e, D.press.xyz), x = exp(6.0 * (c - 1.0)) * D.press.w * -2.0 * D.R * D.R; F += x + D.press.w * D.R * D.R / 6.0; g += 6.0 * x / l * (D.press.xyz - c * e); }      // the side pressed flat by the edge of the screen
         return F;
       }
       // light of the room from the direction r, as seen from p; w: how much of the room one pixel sees (keeps thin reflections clean)
@@ -556,7 +772,7 @@
         float cov = 1.0; if (!hit) { cov = clamp(1.0 - near / px, 0.0, 1.0); if (cov <= 0.0) discard; t = tn; }
         vec3 P = eye + d * t; field(D, O + V * t, g); vec3 n = world(D, g); float nv = -dot(n, d); if (nv < 0.0) n = normalize(n + d * nv); nv = max(nv, 0.02);
         // how strongly the surface is curved decides how much of the room one pixel sees
-        float cr = D.kind < 0.5 ? clamp(0.5 * length(g), 0.02 * D.R, D.R) : 0.8 * D.R, th = 1.2 * px / cr, w = 2.0 * th / max(nv, sqrt(2.0 * th));
+        float cr = D.kind > 1.5 ? 0.4 * D.R : D.kind < 0.5 ? clamp(0.5 * length(g), 0.02 * D.R, D.R) : 0.8 * D.R, th = 1.2 * px / cr, w = 2.0 * th / max(nv, sqrt(2.0 * th));
         vec3 r = reflect(d, n), c, nb, n2; float tb = 1e9, t2; int best = -1;
         for (int i = 0; i < uN; i++) { if (i == vI && D.hollow < 0.5) continue; if (bounce(get(i), i == vI ? P + (r + n) * 0.05 * D.R : P, r, n2, t2) && t2 < tb) { tb = t2; best = i; nb = n2; } }
         c = room(P, r, n, w, 1.0);
@@ -618,7 +834,7 @@
       gl.getExtension('EXT_color_buffer_float');
       PR = { metal: compile(MVS, MFS), down: compile(QVS, DOWNFS), up: compile(QVS, UPFS), end: compile(QVS, ENDFS) };
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); empty = gl.createVertexArray(); gl.bindVertexArray(empty);
-      body = tex(8, D_MAX, gl.RGBA32F, gl.NEAREST); line = tex(NP, D_MAX, gl.R32F, gl.NEAREST); scene = null; mips = [];
+      body = tex(8, D_MAX + ARMS, gl.RGBA32F, gl.NEAREST); line = tex(NP, D_MAX + ARMS, gl.R32F, gl.NEAREST); scene = null; mips = [];
     }
     init();
     function size() {                                        // (re)makes the targets that depend on the canvas
@@ -631,6 +847,7 @@
       draw(f) {
         size(); let u;
         bind(0, body); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 8, f.n, gl.RGBA, gl.FLOAT, f.body); bind(1, line); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NP, f.n, gl.RED, gl.FLOAT, f.line);
+        if (f.arms) { bind(0, body); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, D_MAX, 8, f.arms, gl.RGBA, gl.FLOAT, f.body, D_MAX * 32); bind(1, line); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, D_MAX, NP, f.arms, gl.RED, gl.FLOAT, f.line, D_MAX * NP); }
         into(scene); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         if (f.n && (u = use(PR.metal))) {
           gl.uniform2f(u.uC, f.cx, f.cy); gl.uniform2f(u.uRes, cv.width, cv.height); gl.uniform1f(u.uR, f.R); gl.uniform1i(u.uBody, 0); gl.uniform1i(u.uLine, 1); gl.uniform1i(u.uN, f.n); gl.uniform1i(u.uL, f.lights);
@@ -696,17 +913,16 @@
     hand.x = x; hand.y = y; hand.t = now; hand.idle = 0; hand.on = onUi(e) ? 0 : Math.min(1, hand.on + 0.15);
   });
   document.addEventListener('mouseleave', () => { hand.idle = 9; });
-  function pulse(x, y) { if (pulses.length > 5) pulses.shift(); pulses.push({ x, y, r: 0, done: false }); }
+  function pulse(x, y) { const d = under(x, y); if (d) burst(d, x, y); if (pulses.length > 5) pulses.shift(); pulses.push({ x, y, r: 0, done: false }); }
   window.addEventListener('mousedown', e => { if (S.click && e.button === 0 && !onUi(e)) pulse(...toWorld(e)); });
-  function knock(dt) {                                       // a click: a pulse runs outward through the dark and makes the drops it passes wobble
+  function knock(dt) {                                       // a click also sends a pulse outward through the dark, which makes the drops it passes wobble
     for (const q of pulses) {
       const r0 = q.r; q.r += dt * 1.5;
       for (const d of drops) {
-        const x = d.p[0] - q.x, y = d.p[1] - q.y, l = Math.hypot(x, y), at = Math.max(0, l - d.R); if (at < r0 || at >= q.r) continue;
-        const s = Math.exp(-at / 0.8) * (ev && !ev.met && (d === ev.a || d === ev.b) ? 0.4 : 1), n = l > 1e-3 ? [x / l, y / l] : [1, 0], T = beat(d.R), k = s * 0.57 / T;
+        if (d.tear) continue; const x = d.p[0] - q.x, y = d.p[1] - q.y, l = Math.hypot(x, y), at = Math.max(0, l - d.R); if (at < r0 || at >= q.r) continue;
+        const s = Math.exp(-at / 0.8) * (d.pair ? 0.4 : 1), n = l > 1e-3 ? [x / l, y / l] : [1, 0], T = beat(d.R), k = s * 0.57 / T;
         for (let i = 0; i < 2; i++) d.u[i] += n[i] * 0.07 * s * Math.min(1.5, 0.12 / d.R);
         d.Qd[0] -= k * (n[0] * n[0] - 1 / 3); d.Qd[1] -= k * (n[1] * n[1] - 1 / 3); d.Qd[2] += k / 3; d.Qd[3] -= k * n[0] * n[1]; if (Math.abs(d.dent.a) < 0.02) d.dent.d = V3.norm([-n[0], -n[1], -0.3]); d.dent.v -= 0.5 * s / T * (1 - d.hold);
-        if (!ev && d.calm && !d.leave && d.R > 0.15 * sc && at < 0.3 && !q.done && here().length < Math.min(D_MAX - 4, S.count + 3) && rand() < 0.5) { q.done = true; planSplit(d, [-n[1], n[0], 0]); }
       }
     }
     while (pulses.length && pulses[0].r > 5) pulses.shift();
@@ -720,20 +936,24 @@
   }
 
   // ---------------- drawing ----------------
-  const bodyT = new Float32Array(D_MAX * 32), lineT = new Float32Array(D_MAX * NP); let frameNo = 0;
+  const bodyT = new Float32Array((D_MAX + ARMS) * 32), lineT = new Float32Array((D_MAX + ARMS) * NP); let armN = 0; let frameNo = 0;
   function pack(d, i) {                                      // one drop as the shader needs it: place and reach, axes, outline, dent, glow
     const L = i * NP, B = d.B, M = d.M, z = d.ax, x = V3.norm(Math.abs(z[2]) < 0.9 ? V3.cross(z, [0, 0, 1]) : V3.cross(z, [1, 0, 0])), y = V3.cross(z, x), Q = d.Q; let zc = 0, rb = 0;
-    if (M) { M.row(lineT, L, NP); for (let k = 0; k < N; k++) rb = Math.max(rb, Math.hypot(Math.max(Math.abs(M.z[k]), Math.abs(M.z[k + 1])), Math.sqrt(M.V[k] / (M.z[k + 1] - M.z[k])))); }
+    if (d.S) rb = d.S.tip() + V3.len(d.S.c); else if (M) { M.row(lineT, L, NP); for (let k = 0; k < N; k++) rb = Math.max(rb, Math.hypot(Math.max(Math.abs(M.z[k]), Math.abs(M.z[k + 1])), Math.sqrt(M.V[k] / (M.z[k + 1] - M.z[k])))); }
     else { zc = B.zc; for (let k = 0; k < NT; k++) { const r = B.r[k]; lineT[L + k] = r * r; if (r > rb) rb = r; } }
     const a = 1 + Q[0], b = 1 + Q[1], c = 1 + Q[2], p = Q[3], q = Q[4], s = Q[5], A = b * c - s * s, E = q * s - p * c, F = p * s - q * b, det = a * A + p * E + q * F, g = Math.cbrt(det), f = g / det;      // I = (1 + Q)^-1, keeping the volume
-    const I = [A * f, E * f, F * f, E * f, (a * c - q * q) * f, (p * q - a * s) * f, F * f, (p * q - a * s) * f, (a * b - p * p) * f], row = e => [e[0] * I[0] + e[1] * I[3] + e[2] * I[6], e[0] * I[1] + e[1] * I[4] + e[2] * I[7], e[0] * I[2] + e[1] * I[5] + e[2] * I[8]];
-    const C = V3.add(d.p, lin(Q, z), -zc / g), qm = Math.max(...Q.map(Math.abs)), D = d.dent, e = D.d, G = d.glow;
-    bodyT.set([...C, rb * (1 + 2 * qm + Math.abs(D.a)) * 1.004, ...row(x), M ? 0 : 1, ...row(y), M ? M.z[0] : 0, ...row(z), M ? M.z[N] : 0, V3.dot(e, x), V3.dot(e, y), V3.dot(e, z), Math.abs(D.a) < 1e-4 ? 0 : D.a, d.R, M || B.dev > 0.03 || Math.abs(D.a) > 0.04 ? 1 : 0, G.r, 0, ...G.p, Math.max(0, G.g - 0.004), 0, 0, 0, 0], i * 32);
+    const I = [A * f, E * f, F * f, E * f, (a * c - q * q) * f, (p * q - a * s) * f, F * f, (p * q - a * s) * f, (a * b - p * p) * f], st = d.S, row = e => [e[0] * I[0] + e[1] * I[3] + e[2] * I[6], e[0] * I[1] + e[1] * I[4] + e[2] * I[7], e[0] * I[2] + e[1] * I[5] + e[2] * I[8]];
+    const C = st ? V3.add(d.p, lin(Q, st.c), -1 / g) : V3.add(d.p, lin(Q, z), -zc / g), qm = Math.max(...Q.map(Math.abs)), D = d.dent, e = D.d, G = d.glow, P = d.press;
+    if (st) {                                                // a star: its arms follow in rows of their own
+      const s0 = D_MAX + armN; for (const A of st.arms) { if (armN >= ARMS) break; const j = D_MAX + armN++, X = [-A.n[1], A.n[0], 0]; A.M.row(lineT, j * NP, NP); bodyT.set([0, 0, 0, 0, ...X, A.r0 * A.r0, 0, 0, 1, A.M.z[0], ...A.n, A.M.z[N]], j * 32); }
+      const E = [1, 0, 0], F = [0, 1, 0], K = [0, 0, 1]; bodyT.set([...C, rb * (1 + 2 * qm + Math.abs(D.a)) * 1.004, ...row(E), 2, ...row(F), s0, ...row(K), D_MAX + armN, ...e, D.a, d.R, 1, G.r, st.seam, ...G.p, 0, ...P.d, P.a], i * 32); return;
+    }
+    bodyT.set([...C, rb * (1 + 2 * qm + Math.abs(D.a) + Math.abs(P.a)) * 1.004, ...row(x), M ? 0 : 1, ...row(y), M ? M.z[0] : 0, ...row(z), M ? M.z[N] : 0, V3.dot(e, x), V3.dot(e, y), V3.dot(e, z), Math.abs(D.a) < 1e-4 ? 0 : D.a, d.R, M || B.dev > 0.03 || Math.abs(D.a) > 0.04 ? 1 : 0, G.r, 0, ...G.p, Math.max(0, G.g - 0.004), V3.dot(P.d, x), V3.dot(P.d, y), V3.dot(P.d, z), P.a], i * 32);
   }
   function render() {
     if (!GL || !GL.ok) return;
-    const L = drops.slice().sort((a, b) => b.p[2] - a.p[2]).slice(0, D_MAX); L.forEach(pack); lamps();      // far ones first
-    GL.draw({ cx: view.x, cy: view.y, R: view.R, n: L.length, body: bodyT, line: lineT, lights: L_MAX, lc, lt, lb, col, shine: 1.25 * S.shine / 100, edge: 0.07 * Math.max(0.02, S.edge / 100) ** 2, glow: 0.22 * S.glow / 100, br: S.brightness / 100, frame: frameNo++ });
+    const L = drops.slice().sort((a, b) => b.p[2] - a.p[2]).slice(0, D_MAX); armN = 0; L.forEach(pack); lamps();      // far ones first
+    GL.draw({ arms: armN, cx: view.x, cy: view.y, R: view.R, n: L.length, body: bodyT, line: lineT, lights: L_MAX, lc, lt, lb, col, shine: 1.25 * S.shine / 100, edge: 0.07 * Math.max(0.02, S.edge / 100) ** 2, glow: 0.22 * S.glow / 100, br: S.brightness / 100, frame: frameNo++ });
   }
 
   // ---------------- for development: jump to a moment (buttons in the settings panel, keys 1 to 9) ----------------
@@ -745,7 +965,8 @@
     if (i === 0) nextAt = time + 40;
     else if (i < 7) {
       const a = i === 6 ? L[0] : L[Math.min(1, last - 1)], b = i === 6 ? L[Math.max(1, Math.min(last, Math.floor(L.length / 2) + 1))] : L[Math.min(2, last)]; for (const d of L) if (d.B) d.B = new Ball(d.R);
-      const far = V3.add(b.p, a.p, -1), g = Math.max(V3.len(far), 1e-3), k = Math.min(0.9, g) / g; b.p = V3.add(a.p, far, k); planMerge({ a, b }, 14);
+      const far = V3.add(b.p, a.p, -1), g = Math.max(V3.len(far), 1e-3), k = Math.min(0.9, g) / g; b.p = V3.add(a.p, far, k); for (const d of L) if (d !== a && d !== b) for (let k = 0; k < 300 && L.some(o => o !== d && Math.hypot(o.p[0] - d.p[0], o.p[1] - d.p[1]) < o.R + d.R + (o === a || o === b ? 0.45 : 0.1)); k++) d.p = [(2 * rand() - 1) * (halfW() - d.R), (2 * rand() - 1) * (halfH() - d.R), 0];      // room for the two
+      planMerge({ a, b }, 14);
       const met = () => !ev || ev.met, left = () => ev && !ev.met ? V3.len(V3.add(ev.a.p, ev.b.p, -1)) - ev.a.tip() - ev.b.tip() : 0;
       if (i === 1) run(6); else if (i === 2) run(40, () => met() || left() < 0.022); else { run(40, () => met() || (i === 6 && left() < 0.04)); if (i === 4) run(0.55); if (i === 5) run(2.6); }
     } else {
@@ -886,7 +1107,7 @@
   const warm = parseFloat(params.get('warmup') || '8'); for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
   render();
   window.__lm = { step, render, S, applySetting, skipTo, pulse, hand, view, gl: GL, planMerge, planSplit, populate, clock, get drops() { return drops; }, get ev() { return ev; }, get time() { return time; }, get bad() { return bad; }, get tone() { return tone; }, set nextAt(v) { nextAt = v; },
-    volume: () => drops.reduce((a, d) => a + (d.M ? d.M.m * 0.75 : d.B.vol), 0) };
+    volume: () => drops.reduce((a, d) => a + (d.S ? d.R ** 3 : d.M ? d.M.m * 0.75 : d.B.vol), 0) };
   setStats(true);
   start();
 })();
