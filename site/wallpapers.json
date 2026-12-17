@@ -2,31 +2,114 @@
   {
     "id": "aquarium",
     "title": "Night Aquarium",
-    "tagline": "Jellyfish and clownfish in a dark tank",
-    "description": "A side view into a dark aquarium. Sea nettles and moon jellies pulse through pure black, and every pulse rolls the drifting particles into glowing vortex rings. Clownfish dart between them in bursts, leaving zigzag trails of orange light.",
-    "interact": ["Move the cursor to stir the water", "Touch a jellyfish to make it pulse", "Clownfish dart away from the cursor"],
+    "tagline": "Jellyfish, clownfish and cleaner fish in a dark tank",
+    "description": "A side view into a dark aquarium. Sea nettles and moon jellies pulse through pure black, and every pulse rolls the drifting particles into glowing vortex rings. Clownfish dart between them in bursts, leaving zigzag trails of orange light, while spotted cleaner fish creep along the edges and whirl up sand.",
+    "interact": [
+      "Move the cursor to stir the water",
+      "Touch a jellyfish to make it pulse",
+      "Clownfish dart away from the cursor"
+    ],
     "accent": "#ff8a3d",
     "added": "2026-12-15",
-    "capture": { "hook": "__aq", "seed": 21, "warmup": 10, "posterAt": 3 }
+    "capture": {
+      "hook": "__aq",
+      "seed": 21,
+      "warmup": 10,
+      "posterAt": 3
+    }
+  },
+  {
+    "id": "liquid-metal",
+    "title": "Liquid Metal",
+    "tagline": "Weightless drops, drawn only by their reflections",
+    "description": "Drops of liquid metal float through pure black, seen only by thin neon reflections sliding along their edges. Now and then two touch, snap together and wobble until they rest as one; large drops stretch to a thread and divide. The metal is simulated with real surface tension.",
+    "interact": [
+      "The cursor pushes and dents the drops",
+      "Click a drop to burst it"
+    ],
+    "accent": "#e05cff",
+    "added": "2026-12-17",
+    "capture": {
+      "hook": "__lm",
+      "seed": 3,
+      "warmup": 4,
+      "posterAt": 5,
+      "setup": "A.skipTo(1); for (let i = 0; i < 360; i++) A.step(1 / 60)"
+    }
+  },
+  {
+    "id": "star-collision",
+    "title": "Star Collision",
+    "tagline": "Two neon stars, a collision, a nebula",
+    "description": "Two neon stars circle each other and tear glowing gas off one another, then collide: a flash, two jets, gravitational waves and a shock wave. A nebula is left with the merged star inside, until a new star races in and it all begins again in new colours.",
+    "interact": [
+      "Click to stir up stardust"
+    ],
+    "accent": "#ff6fb5",
+    "added": "2026-12-16",
+    "capture": {
+      "hook": "__sc",
+      "seed": 4,
+      "warmup": 2,
+      "posterAt": 3,
+      "setup": "A.skipTo(6)"
+    }
+  },
+  {
+    "id": "black-hole",
+    "title": "Black Hole",
+    "tagline": "A glowing disk bent around the dark",
+    "description": "A huge black hole made of switched-off pixels, wrapped in a glowing accretion disk that its gravity bends over and under it. Stars bend into arcs, light trails spiral in, and neon planets circle in on glowing orbit lines, shed sparks and sink into the dark.",
+    "interact": [
+      "Click to drop a puff of sparks"
+    ],
+    "accent": "#ff5a3c",
+    "added": "2026-12-15",
+    "capture": {
+      "hook": "__bh",
+      "seed": 7,
+      "warmup": 8,
+      "posterAt": 3
+    }
   },
   {
     "id": "jellyfish",
     "title": "Night Jellyfish",
     "tagline": "Only the jellyfish, pulsing in the dark",
     "description": "Translucent sea nettles and moon jellies drift up through pure black and sink back down. Every pulse sheds a pair of vortices that roll the floating particles into glowing spirals, and a slow current carries everything around the tank.",
-    "interact": ["Move the cursor to stir the water", "Touch a jellyfish to make it pulse"],
+    "interact": [
+      "Move the cursor to stir the water",
+      "Touch a jellyfish to make it pulse"
+    ],
     "accent": "#5ec8ff",
     "added": "2026-12-15",
-    "capture": { "hook": "__aq", "seed": 7, "warmup": 10, "posterAt": 3 }
+    "capture": {
+      "hook": "__aq",
+      "seed": 7,
+      "warmup": 10,
+      "posterAt": 3
+    }
   },
   {
     "id": "rainbow-kois",
     "title": "Chroma Koi",
     "tagline": "Colour-shifting koi seen from above",
     "description": "Koi that slowly cycle through every colour glide through black water, parting it with soft V-shaped wakes. Floating particles light up in a fish's colour as it passes and drift back into its path.",
-    "interact": ["Click to drop food", "Koi dart away from the cursor", "Move the cursor to stir the water"],
+    "interact": [
+      "Click to drop food",
+      "Koi dart away from the cursor",
+      "Move the cursor to stir the water"
+    ],
     "accent": "#c78bff",
     "added": "2026-12-13",
-    "capture": { "hook": "__ck", "seed": 5, "warmup": 8, "posterAt": 4, "events": { "45": "A.dropFood(innerWidth * 0.5, innerHeight * 0.5)" } }
+    "capture": {
+      "hook": "__ck",
+      "seed": 5,
+      "warmup": 8,
+      "posterAt": 4,
+      "events": {
+        "45": "A.dropFood(innerWidth * 0.5, innerHeight * 0.5)"
+      }
+    }
   }
 ]

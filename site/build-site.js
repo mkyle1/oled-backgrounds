@@ -208,7 +208,7 @@ const html = `<!DOCTYPE html>
           <ol>
             <li>Download the wallpaper and unzip it into <code>steamapps\\common\\wallpaper_engine\\projects\\myprojects</code>.</li>
             <li>Restart Wallpaper Engine. The wallpaper appears in the Installed tab, with all its settings in the properties panel.</li>
-            <li>Turn on mouse input in Wallpaper Engine's settings to stir the water and feed the fish.</li>
+            <li>Turn on mouse input in Wallpaper Engine's settings, so the wallpapers react to the cursor and to clicks.</li>
           </ol>
         </div>
         <div class="step">
