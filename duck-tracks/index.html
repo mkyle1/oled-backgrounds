@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duck Tracks</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8ef; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #2bd; margin: 0; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Duck' },
+    { key: 'ducks',      we: 'ducks',      label: 'Ducks on screen (at least 4 while they write the time)', min: 1, max: 16, step: 1, def: 8 },
+    { key: 'size',       we: 'size',       label: 'Footprint size',     min: 50, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'speed',      we: 'speed',      label: 'Walking speed',      min: 30, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'roam',       we: 'roam',       label: 'Even out screen use', type: 'bool', def: true },
+    { key: 'click',      we: 'click',      label: 'Click scatters food', type: 'bool', def: true },
+    { g: 'Clock' },
+    { key: 'clock',      we: 'clock',      label: 'Ducks write the time', type: 'bool', def: true },
+    { key: 'clockEvery', we: 'clockevery', label: 'Write the time every', min: 1, max: 60, step: 1, def: 1, unit: ' min' },
+    { key: 'clockHold',  we: 'clockhold',  label: 'Time stays readable for', min: 5, max: 50, step: 1, def: 15, unit: ' s' },
+    { key: 'clockSize',  we: 'clocksize',  label: 'Clock size (digit height, % of screen height)', min: 15, max: 45, step: 1, def: 28, unit: '%' },
+    { key: 'clock24',    we: 'clock24',    label: '24-hour clock', type: 'bool', def: true },
+    { g: 'Footprints' },
+    { key: 'life',       we: 'life',       label: 'Footprints fade over', min: 2, max: 40,  step: 1, def: 15, unit: ' s' },
+    { key: 'printBright', we: 'printbright', label: 'Footprint brightness', min: 20, max: 150, step: 1, def: 100, unit: '%' },
+    { key: 'glow',       we: 'glow',       label: 'Neon glow',          min: 0,  max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'drift',      we: 'drift',      label: 'Colour drift',       min: 0,  max: 100, step: 1, def: 25, unit: '%' },
+    { g: 'Display' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'ducktracks.settings.v2';
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const wrapAngle = a => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
+
+  let W = 1, H = 1, U = 1, time = 0;                         // U: the shorter side of the screen, device px
+  // Sizes in device px. L: a foot's length; every other size is in foot lengths or follows from it.
+  const Lb = () => 0.013 * U * S.size / 100;                 // half the first version's feet (user: "half as big")
+  const vB = () => 5.2 * Lb() * S.speed / 100;               // walking pace, px per second (same as before over the screen: quicker little steps)
+
+  // ---------------- footprints: a ring buffer, one entry per print ----------------
+  // x, y (px, the middle of the foot), angle (toes point this way), L (foot length, px), birth time, hue, side
+  // (+1 left foot, -1 right), brightness, the time it starts to fade (prints of the written time wait until all of
+  // it is written), and the clock it belongs to (-1: none)
+  const MAXP = 8192, PS = 10, prints = new Float64Array(MAXP * PS), HELD = 1e12;
+  let pA = 0, pN = 0;
+  function addPrint(x, y, ang, L, hue, side, br, hold = false, group = -1) {
+    if (pN === MAXP) { pA = (pA + 1) % MAXP; pN--; }
+    const o = (pA + pN++) % MAXP * PS;
+    prints[o] = x; prints[o + 1] = y; prints[o + 2] = ang; prints[o + 3] = L;
+    prints[o + 4] = time; prints[o + 5] = hue; prints[o + 6] = side; prints[o + 7] = br; prints[o + 8] = hold ? HELD : time; prints[o + 9] = group;
+  }
+  function expirePrints() { while (pN && time - prints[pA * PS + 8] > S.life) { pA = (pA + 1) % MAXP; pN--; } }   // (held prints block this briefly; that only delays freeing slots)
+
+  // ---------------- ducks ----------------
+  // Nobody sees the duck, only where its feet land. A duck is a point with a heading that walks; every stride
+  // it puts down the next foot, left and right in turn, a little to the side of its path and toed in slightly.
+  // Turning on the spot also takes steps, so a duck that stops to look around or peck still leaves prints.
+  class Duck {
+    constructor(x, y, hd, hue) {
+      this.x = x; this.y = y; this.hd = hd; this.sp = 0; this.h0 = hue;
+      this.side = rand() < 0.5 ? 1 : -1; this.dist = rand(); this.idle = 0; this.shuffle = 0.5 + rand();
+      this.food = null; this.peck = 0;
+      this.p1 = rand() * TAU; this.p2 = rand() * TAU; this.p3 = rand() * TAU;   // its wandering
+      this.pause = 15 + 20 * rand(); this.pauseLeft = 0; this.pace = 1;
+      this.roam = null; this.roamT = 0;
+      this.bright = 1; this.hold = false; this.group = -1; this.writeStep = 0; this.mode = 'roam';   // changed while writing the time
+      this.hc = 0; this.mix = 0;                             // the clock colour it takes on when chosen, and how far it has
+    }
+    get L() { return Lb(); }
+    get hue() {
+      const own = this.h0 + time * S.drift * 0.06, dh = ((this.hc - own) % 360 + 540) % 360 - 180;   // the short way round
+      return ((own + dh * this.mix) % 360 + 360) % 360;
+    }
+    step(turned) {                                           // puts the next foot down
+      const L = this.L; this.side = -this.side;
+      const s = this.side, c = Math.cos(this.hd), n = Math.sin(this.hd), tr = 0.36 * L, f = (rand() - 0.5) * 0.12 * L;
+      addPrint(this.x - n * s * tr + c * f, this.y + c * s * tr + n * f, this.hd - s * 0.13 + (rand() - 0.5) * 0.14 + turned * 0.4,
+        L * (0.96 + 0.08 * rand()), this.hue, s, this.bright, this.hold, this.hold ? this.group : -1);
+    }
+  }
+  const ducks = [];
+
+  // The ducks: the best of 20 random spots for each, the one farthest from the ducks already there.
+  function buildDucks() {
+    ducks.length = 0;
+    const m = 0.18 * U, n = S.clock ? Math.max(CLOCK_DUCKS, S.ducks) : S.ducks;
+    clock = null;
+    for (let i = 0; i < n; i++) {
+      let best = null, bd = -1;
+      for (let k = 0; k < 20; k++) {
+        const x = m + rand() * Math.max(1, W - 2 * m), y = m + rand() * Math.max(1, H - 2 * m);
+        let d = 1e9; for (const q of ducks) d = Math.min(d, Math.hypot(q.x - x, q.y - y));
+        if (d > bd) { bd = d; best = [x, y]; }
+      }
+      ducks.push(new Duck(best[0], best[1], Math.atan2(H / 2 - best[1], W / 2 - best[0]) + (rand() - 0.5) * 2.4, (i / n * 360 + rand() * 20) % 360));   // spread round the colour wheel
+    }
+  }
+
+  // ---------------- food: a click scatters crumbs; a duck that notices them comes to peck ----------------
+  // The crumbs land (large and faint, then small and bright), skid a little and lie there. A duck notices them
+  // within senseR, which grows over ~1.5 s from the drop. It walks to the nearest crumb (with more ducks: rather
+  // one nobody else is after), pecks it up and looks for the next; then it walks on. Uneaten crumbs fade after 45 s.
+  const foods = [], FALL = 0.3, FOOD_LIFE = 45, FOOD_MAX = 90;
+  const senseR = f => 0.42 * U * clamp(0.25 + 0.5 * (f.t - f.delay), 0, 1);
+  function dropFood(x, y) {
+    const n = 7 + (rand() * 6 | 0), lb = Lb();
+    for (let i = 0; i < n; i++) {
+      const a = rand() * TAU, v = lb * (2 + rand() * 10);
+      foods.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, delay: rand() * 0.15, eaten: -1, eatT: 0, by: null, claims: 0,
+        r: lb * (0.1 + 0.05 * rand()), hue: 28 + rand() * 22, ph: rand() * TAU, gone: false });
+    }
+    while (foods.length > FOOD_MAX) foods.shift().gone = true;
+    rings.push({ x, y, t: 0 }); while (rings.length > 8) rings.shift();
+  }
+  const rings = [], RING_LIFE = 1.1;
+  function updateFood(dt) {
+    for (const f of foods) {
+      f.t += dt;
+      if (f.eaten >= 0) {                                    // being picked up: pulled to the bill, shrinking
+        f.eaten += dt;
+        const b = f.by, L = b.L, k = Math.min(1, dt * 14);
+        f.x += (b.x + Math.cos(b.hd) * 0.8 * L - f.x) * k; f.y += (b.y + Math.sin(b.hd) * 0.8 * L - f.y) * k;
+        continue;
+      }
+      if (f.t < f.delay) continue;
+      const k = Math.exp(-4 * dt); f.vx *= k; f.vy *= k; f.x += f.vx * dt; f.y += f.vy * dt;
+    }
+    for (let i = foods.length - 1; i >= 0; i--) { const f = foods[i]; if ((f.eaten >= 0 && f.eaten >= f.eatT) || f.t >= FOOD_LIFE) { f.gone = true; foods.splice(i, 1); } }
+    for (let i = rings.length - 1; i >= 0; i--) if ((rings[i].t += dt) > RING_LIFE) rings.splice(i, 1);
+  }
+  function foodLook(f) {                                     // size factor and opacity right now
+    const u = f.t - f.delay; if (u <= 0) return null;
+    let s = 1 + 0.06 * Math.sin(f.t * 2.1 + f.ph), a = 0.85 + 0.15 * Math.sin(f.t * 1.3 + f.ph * 2);   // a gentle shimmer: nothing stands still
+    if (u < FALL) { const k = 1 - u / FALL; s += 1.8 * k * k; a *= 1 - k * k; }
+    const left = FOOD_LIFE - f.t; if (left < 4) { a *= left / 4; s *= 0.6 + 0.1 * left; }
+    if (f.eaten >= 0) { const e = Math.min(1, f.eaten / f.eatT); s *= 1 - 0.8 * e; a *= 1 - e * e; }
+    return a > 0.004 ? { s, a } : null;
+  }
+  // the crumb this duck goes for, or null. A duck that is already after one keeps looking within 1.3 × the
+  // sensing range, so it doesn't give up on crumbs right at the edge of it.
+  function pickFood(d) {
+    let best = null, bs = Infinity; const lb = Lb();
+    for (const f of foods) {
+      if (f.eaten >= 0 || f.t < f.delay + 0.2) continue;
+      const dist = Math.hypot(f.x - d.x, f.y - d.y);
+      if (dist > senseR(f) * (d.food ? 1.3 : 1)) continue;
+      const sc = dist + (f.claims - (d.food === f ? 1 : 0)) * 3 * lb;
+      if (sc < bs) { bs = sc; best = f; }
+    }
+    if (d.food !== best) { if (d.food) d.food.claims--; if (best) best.claims++; d.food = best; }
+    return best;
+  }
+
+  // ---- "Even out screen use" (as in Chroma Koi): a coarse grid of where the ducks have been lately, fading over
+  // ROAM_TAU. Every 12-24 s, or on arrival, each duck picks a quiet cell within reach and steers weakly toward it. ----
+  const ROAM = { gx: 0, gy: 0, cw: 1, ch: 1, occ: null, W: 0, H: 0 }, ROAM_TAU = 90, ROAM_K = 0.35;
+  function updateRoam(dt) {
+    if (ROAM.W !== W || ROAM.H !== H) {
+      ROAM.gx = 8; ROAM.gy = Math.max(3, Math.round(8 * H / W)); ROAM.cw = W / ROAM.gx; ROAM.ch = H / ROAM.gy;
+      ROAM.occ = new Float32Array(ROAM.gx * ROAM.gy); ROAM.W = W; ROAM.H = H;
+      for (const d of ducks) d.roam = null;
+    }
+    const o = ROAM.occ, k = Math.exp(-dt / ROAM_TAU);
+    for (let i = 0; i < o.length; i++) o[i] *= k;
+    for (const d of ducks) {
+      const cx = clamp(Math.floor(d.x / ROAM.cw), 0, ROAM.gx - 1), cy = clamp(Math.floor(d.y / ROAM.ch), 0, ROAM.gy - 1);
+      o[cx + cy * ROAM.gx] += dt;
+    }
+  }
+  function pickRoam(m) {
+    const o = ROAM.occ, n = o.length, reach = Math.hypot(W, H) * 0.45, len = 4 * Lb();
+    let avg = 0; for (let i = 0; i < n; i++) avg += o[i]; avg = avg / n + 1e-6;
+    let best = 0, bs = Infinity;
+    for (let i = 0; i < n; i++) {
+      const x = (i % ROAM.gx + 0.5) * ROAM.cw, y = ((i / ROAM.gx | 0) + 0.5) * ROAM.ch, d = Math.hypot(x - m.x, y - m.y);
+      if (d > reach || d < len * 3) continue;
+      let sc = o[i] / avg + 0.6 * d / reach + 0.4 * rand();
+      for (const g of ducks) {
+        if (g === m) continue;
+        if (g.roam && Math.abs(g.roam.x - x) < ROAM.cw && Math.abs(g.roam.y - y) < ROAM.ch) sc += 1;
+        if (Math.abs(g.x - x) < ROAM.cw && Math.abs(g.y - y) < ROAM.ch) sc += 0.5;
+      }
+      if (sc < bs) { bs = sc; best = i; }
+    }
+    const e = 0.06 * U, ix = best % ROAM.gx, iy = best / ROAM.gx | 0, near = () => e + rand() * len;
+    let x = (ix + rand()) * ROAM.cw, y = (iy + rand()) * ROAM.ch;
+    if (ix === 0) x = near(); else if (ix === ROAM.gx - 1) x = W - near();
+    if (iy === 0) y = near(); else if (iy === ROAM.gy - 1) y = H - near();
+    m.roam = { x, y }; m.roamT = 12 + 12 * rand();
+  }
+
+  // ---------------- walking ----------------
+  // A duck works out a velocity it wants; it turns toward that direction and walks forward along its heading,
+  // slower the more it still has to turn (ducks don't walk sideways). Steps follow from the distance walked and
+  // from turning on the spot.
+  function moveDuck(d, vx, vy, dt, turnRate) {
+    const want = Math.hypot(vx, vy), vb = vB();
+    let turned = 0;
+    if (want > 0.05 * vb) {
+      const diff = wrapAngle(Math.atan2(vy, vx) - d.hd), t = clamp(diff, -turnRate * dt, turnRate * dt);
+      d.hd += t; turned = t;
+      d.sp += (want * Math.max(0, Math.cos(diff)) ** 2 - d.sp) * Math.min(1, dt * 5);
+    } else d.sp += (0 - d.sp) * Math.min(1, dt * 6);
+    d.x += Math.cos(d.hd) * d.sp * dt; d.y += Math.sin(d.hd) * d.sp * dt;
+    stepFeet(d, dt, turned);
+  }
+  function stepFeet(d, dt, turned) {
+    const L = d.L, vb = vB();
+    d.dist += d.sp * dt + Math.abs(turned) * L * (d.writeStep ? 0.3 : 0.9);   // writing: fewer steps when turning, so corners don't blot
+    const len = d.writeStep || L * 1.25 * clamp(0.5 + 0.5 * d.sp / vb, 0.5, 1.45);   // writers take short, even steps
+    if (d.dist >= len) { d.dist -= len; if (d.dist > len) d.dist = 0; d.step(turned); d.idle = 0; }
+    if (d.sp < 0.1 * vb) {                                   // standing: now and then a little shuffle
+      d.idle += dt;
+      if (d.idle > d.shuffle) { d.idle = 0; d.shuffle = 0.6 + 1.4 * rand(); d.hd += (rand() - 0.5) * 0.5; d.step(0); }
+    }
+  }
+  function goFor(d, f, dt) {                                 // walks to a crumb and pecks it up
+    const L = d.L, vb = vB(), bx = d.x + Math.cos(d.hd) * 0.8 * L, by = d.y + Math.sin(d.hd) * 0.8 * L;
+    if (d.peck > 0) { d.peck -= dt; moveDuck(d, 0, 0, dt, 4); if (d.peck <= 0) d.food = null; return; }
+    if (Math.hypot(f.x - bx, f.y - by) < 0.4 * L + f.r) {
+      d.peck = 0.35 + 0.4 * rand(); f.eaten = 0; f.eatT = d.peck; f.by = d; d.hd += (rand() - 0.5) * 0.3; d.step(0); return;
+    }
+    const dx = f.x - d.x, dy = f.y - d.y, dist = Math.hypot(dx, dy) || 1, sp = Math.min(1.8 * vb, 0.25 * vb + 2.5 * Math.max(0, dist - 0.6 * L));
+    moveDuck(d, dx / dist * sp, dy / dist * sp, dt, 4);
+  }
+  function updateDuck(m, dt) {
+    if (m.mode !== 'roam' && clockDuck(m, dt)) return;
+    const lb = Lb(), vb = vB();
+    // food: keeps its crumb until it is gone (or someone else took it), then looks for the next
+    if (!m.food || m.food.gone || (m.food.eaten >= 0 && m.food.by !== m)) {
+      if (m.food && m.food.gone) { m.food = null; m.peck = 0; }   // crumb removal and the peck timer run separately: clear a leftover peck
+      if (m.peck <= 0 && foods.length) pickFood(m);
+    }
+    if (m.food) { goFor(m, m.food, dt); return; }
+    let turn = 0.28 * Math.sin(time * 0.21 + m.p1) + 0.18 * Math.sin(time * 0.53 + m.p2) + 0.1 * Math.sin(time * 1.3 + m.p3);
+    if (S.roam) {
+      m.roamT -= dt;
+      if (!m.roam || m.roamT <= 0 || Math.hypot(m.roam.x - m.x, m.roam.y - m.y) < 4 * lb) pickRoam(m);
+      turn += clamp(wrapAngle(Math.atan2(m.roam.y - m.y, m.roam.x - m.x) - m.hd) * ROAM_K, -0.5, 0.5);
+    }
+    const M = 0.09 * U; let px = 0, py = 0;                 // edges: turn away in good time
+    if (m.x < M) px += (M - m.x) / M; if (m.x > W - M) px -= (m.x - W + M) / M;
+    if (m.y < M) py += (M - m.y) / M; if (m.y > H - M) py -= (m.y - H + M) / M;
+    let e = Math.hypot(px, py); if (e > 0) turn += wrapAngle(Math.atan2(py, px) - m.hd) * 3 * Math.min(e, 1);
+    if (clock) {                                            // the written time: keep clear of it like of an edge
+      const mg = 0.1 * U, qx = clamp(m.x, clock.x0, clock.x1), qy = clamp(m.y, clock.y0, clock.y1);
+      let ax = m.x - qx, ay = m.y - qy, l = Math.hypot(ax, ay);
+      if (l < 1e-6) { ax = m.x - (clock.x0 + clock.x1) / 2; ay = m.y - (clock.y0 + clock.y1) / 2; l = -1; }
+      if (l < mg) { const k = l < 0 ? 1 : 1 - l / mg; turn += wrapAngle(Math.atan2(ay, ax) - m.hd) * 3 * k; }
+    }
+    px = py = 0; const R = 0.28 * U;                        // other ducks: keep apart
+    for (const g of ducks) if (g !== m) {
+      const dx = m.x - g.x, dy = m.y - g.y, l = Math.hypot(dx, dy);
+      if (l < R && l > 1e-6) { const k = (1 - l / R) ** 2 / l; px += dx * k; py += dy * k; }
+    }
+    e = Math.hypot(px, py); if (e > 0) turn += wrapAngle(Math.atan2(py, px) - m.hd) * 1.2 * Math.min(e, 1);
+    // now and then it stops for a moment and looks around
+    m.pause -= dt; if (m.pause <= 0) { m.pauseLeft = 1.2 + 2 * rand(); m.pause = 18 + 22 * rand(); }
+    let pace = 0.92 + 0.1 * Math.sin(time * 0.37 + m.p2);
+    if (m.pauseLeft > 0) { m.pauseLeft -= dt; pace = 0; turn *= 0.3; }
+    m.pace += (pace - m.pace) * Math.min(1, dt * 2);
+    // it sets its turn rate directly (rad/s), less while standing. Aiming at a point and letting moveDuck turn
+    // toward it made it turn ~15x too sharply and walk in loops.
+    const tr = clamp(turn, -1.3, 1.3) * dt * (0.3 + 0.7 * m.pace), v = vb * m.pace;
+    m.hd += tr;
+    moveDuck(m, Math.cos(m.hd) * v, Math.sin(m.hd) * v, dt, 1.6);
+    if (Math.abs(tr) > 0) stepFeet(m, 0, tr);
+  }
+
+  // ---------------- the time, written in footprints ----------------
+  // Once per interval (on the interval's minute) the ducks that are walking around anyway leave what they are doing,
+  // walk to a random free spot and write the current time: every digit is one stroke, so one duck per digit. The
+  // ducks come in two colour families (even / odd in `ducks`); one family writes the hours, the other the minutes, so
+  // with a wider gap between them the time reads without a colon (the user didn't want one). Their prints on the way
+  // there are dim; the digits' prints are bright and don't fade until every digit is finished. Then the ducks break
+  // formation and walk off (dim prints for a few seconds), back to roaming; the time stays for "Time stays readable
+  // for" and fades like any print. Nothing is spawned or removed: there are always at least 4 ducks while the clock is on.
+  // Glyphs: one stroke each, as control points in a box 0.6 wide and 1 high (y down). A third value 1 marks a sharp
+  // corner; between corners the stroke is a smooth Catmull-Rom curve, sampled every 0.03 (`smoothGlyph`). 0 is an
+  // ellipse; 0, 6 (from the loop on), 8 and 9 are closed loops a duck may start anywhere on. 9 is 6 turned round.
+  const GCP = {
+    1: [[0.12, 0.2], [0.36, 0, 1], [0.36, 1]],
+    2: [[0.03, 0.24], [0.14, 0.06], [0.32, 0], [0.5, 0.06], [0.58, 0.24], [0.52, 0.43], [0.27, 0.7], [0, 1, 1], [0.6, 1]],
+    3: [[0.03, 0.12], [0.18, 0.02], [0.38, 0.01], [0.54, 0.11], [0.56, 0.29], [0.43, 0.43], [0.22, 0.48, 1], [0.46, 0.54], [0.6, 0.72], [0.53, 0.91], [0.32, 1], [0.12, 0.98], [0, 0.88]],
+    4: [[0.45, 1], [0.45, 0, 1], [0, 0.66, 1], [0.6, 0.66]],
+    5: [[0.57, 0], [0.09, 0, 1], [0.05, 0.44, 1], [0.27, 0.37], [0.49, 0.43], [0.6, 0.64], [0.56, 0.87], [0.36, 1], [0.13, 0.98], [0, 0.88]],
+    6: [[0.56, 0.05], [0.36, 0], [0.16, 0.09], [0.04, 0.32], [0.01, 0.6], [0.08, 0.86], [0.29, 1], [0.5, 0.94], [0.6, 0.76], [0.54, 0.56], [0.33, 0.47], [0.13, 0.51], [0.02, 0.64]],
+    7: [[0, 0], [0.6, 0, 1], [0.41, 0.38], [0.26, 1]],
+    8: [[0.3, 0.47], [0.49, 0.39], [0.56, 0.22], [0.48, 0.06], [0.3, 0], [0.12, 0.06], [0.04, 0.22], [0.11, 0.39], [0.3, 0.47], [0.51, 0.56], [0.6, 0.75], [0.52, 0.93], [0.3, 1], [0.08, 0.93], [0, 0.75], [0.09, 0.56], [0.3, 0.47]]
+  };
+  function smoothGlyph(cp) {
+    const out = [cp[0].slice(0, 2)], closed = Math.hypot(cp[0][0] - cp[cp.length - 1][0], cp[0][1] - cp[cp.length - 1][1]) < 1e-6;
+    let a = 0;
+    for (let b = 1; b < cp.length; b++) {
+      if (!cp[b][2] && b < cp.length - 1) continue;          // a run of smooth points ends at a corner or the end
+      const run = cp.slice(a, b + 1), n = run.length;
+      const P = i => i < 0 ? (closed && a === 0 && b === cp.length - 1 ? run[n - 2] : [2 * run[0][0] - run[1][0], 2 * run[0][1] - run[1][1]])
+                    : i >= n ? (closed && a === 0 && b === cp.length - 1 ? run[1] : [2 * run[n - 1][0] - run[n - 2][0], 2 * run[n - 1][1] - run[n - 2][1]]) : run[i];
+      for (let i = 0; i < n - 1; i++) {
+        const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2), k = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 0.03));
+        for (let j = 1; j <= k; j++) {
+          const t = j / k, t2 = t * t, t3 = t2 * t;
+          out.push([0, 1].map(c => 0.5 * (2 * p1[c] + (p2[c] - p0[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2 + (3 * p1[c] - p0[c] - 3 * p2[c] + p3[c]) * t3)));
+        }
+      }
+      a = b;
+    }
+    return out;
+  }
+  const GLYPHS = {};
+  GLYPHS[0] = Array.from({ length: 41 }, (_, i) => [0.3 + 0.3 * Math.sin(i / 40 * TAU), 0.5 - 0.5 * Math.cos(i / 40 * TAU)]);
+  for (const k in GCP) GLYPHS[k] = smoothGlyph(GCP[k]);
+  GLYPHS[9] = GLYPHS[6].map(([u, v]) => [0.6 - u, 1 - v]);
+  const DIGIT_W = 0.6, GAP = 0.3, GAP_HM = 0.8;              // gap between digits, and between hours and minutes
+  const CLOCK_DUCKS = 4;
+  let clock = null, clockN = 0, nextClockAt = 0;
+  function scheduleClock(first) {
+    const now = Date.now(), tz = new Date(now).getTimezoneOffset() * 60000, every = Math.max(1, S.clockEvery) * 60000;
+    nextClockAt = Math.floor((now - tz) / every) * every + every + tz + 300;                    // just after the local boundary
+    // the first time soon after start, unless the minute is about to change (it would show the old minute)
+    if (first && nextClockAt - now > 30000) nextClockAt = now + 4000;
+  }
+  scheduleClock(true);
+  function writeTime(h, m) {
+    if (clock) return false;
+    const hs = S.clock24 ? String(h).padStart(2, '0') : String(h % 12 || 12), ms = String(m).padStart(2, '0');
+    const units = (hs.length + 2) * DIGIT_W + (hs.length - 1 + 1) * GAP + GAP_HM;
+    const hd = Math.min(S.clockSize / 100 * H, 0.86 * W / units), tw = units * hd, mg = 0.07 * U;
+    const x0 = mg + rand() * Math.max(0, W - 2 * mg - tw), y0 = mg + rand() * Math.max(0, H - 2 * mg - hd);
+    const g = clockN++;
+    // colours: hours and minutes each anywhere on the wheel, a new pair every time, never closer than 100°
+    const hh = rand() * 360, hm = (hh + 100 + rand() * 160) % 360;
+    clock = { g, text: hs + ' ' + ms, x0, y0, x1: x0 + tw, y1: y0 + hd, t0: time, released: -1, ducks: [], hues: [hh, hm] };
+    // the strokes, with the family that writes them
+    const strokes = []; let cx = x0;
+    [...hs].forEach((ch, i) => { strokes.push({ fam: 0, path: GLYPHS[ch].map(([u, v]) => [cx + u * hd, y0 + v * hd]) }); cx += (DIGIT_W + (i === hs.length - 1 ? GAP_HM : GAP)) * hd; });
+    [...ms].forEach(ch => { strokes.push({ fam: 1, path: GLYPHS[ch].map(([u, v]) => [cx + u * hd, y0 + v * hd]) }); cx += (DIGIT_W + GAP) * hd; });
+    // who writes what: of all ducks, the pairing of ducks and digits with the least total squared walk, so the
+    // nearest ducks are chosen and no one has a long way to go (to the nearer end; a loop from its nearest point)
+    const near = (d, p) => {
+      if (isLoop(p)) { let m = Infinity; for (const q of p) m = Math.min(m, (q[0] - d.x) ** 2 + (q[1] - d.y) ** 2); return m; }
+      const a = p[0], b = p[p.length - 1]; return Math.min((a[0] - d.x) ** 2 + (a[1] - d.y) ** 2, (b[0] - d.x) ** 2 + (b[1] - d.y) ** 2);
+    };
+    let best = null, bs = Infinity;
+    const tryAll = (k, used, pick, cost) => {
+      if (cost >= bs) return;
+      if (k === strokes.length) { bs = cost; best = pick.slice(); return; }
+      for (const d of ducks) if (!used.has(d)) { used.add(d); pick.push(d); tryAll(k + 1, used, pick, cost + near(d, strokes[k].path)); pick.pop(); used.delete(d); }
+    };
+    tryAll(0, new Set(), [], 0);
+    if (best) best.forEach((d, k) => assign(d, strokes[k].path, g, clock.hues[strokes[k].fam]));
+    return true;
+  }
+  const isLoop = p => Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 1;
+  function assign(d, path, g, hue) {
+    const a = path[0], b = path[path.length - 1];
+    if (isLoop(path)) {                                     // start the loop at its point nearest the duck
+      let bi = 0, bd = Infinity; path.forEach((q, i) => { const e = Math.hypot(q[0] - d.x, q[1] - d.y); if (e < bd) { bd = e; bi = i; } });
+      path = path.slice(bi, -1).concat(path.slice(0, bi + 1));
+    } else if (Math.hypot(b[0] - d.x, b[1] - d.y) < Math.hypot(a[0] - d.x, a[1] - d.y)) path = path.slice().reverse();
+    d.hc = hue;                                             // it takes on the colour of its part of the time
+    if (d.food) { d.food.claims--; d.food = null; d.peck = 0; }
+    const L = Lb(), [p, q] = path, l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    d.path = path; d.wi = 0; d.mode = 'come'; d.atLead = false; d.group = g; d.bright = 0.45; d.pauseLeft = 0;
+    d.lead = [p[0] - (q[0] - p[0]) / l * 1.5 * L, p[1] - (q[1] - p[1]) / l * 1.5 * L];   // just before the start, so it enters the stroke aligned
+    clock.ducks.push(d);
+  }
+  // a duck busy with the clock: walk there, write, then walk off; returns false once it is roaming again
+  function clockDuck(d, dt) {
+    const L = Lb(), vb = vB();
+    if (d.mode === 'come') {
+      const t = d.atLead ? d.path[0] : d.lead, dx = t[0] - d.x, dy = t[1] - d.y, l = Math.hypot(dx, dy) || 1, sp = Math.min(2.2 * vb, Math.max(0.7 * vb, 2 * l));
+      moveDuck(d, dx / l * sp, dy / l * sp, dt, 5);
+      if (!d.atLead && l < 0.5 * L) d.atLead = true;        // then on to the start itself, still with dim prints
+      else if (d.atLead && l < 0.4 * L) { d.mode = 'write'; d.wi = 1; d.bright = 1; d.mix = 1; d.hold = true; d.writeStep = 0.55 * L; }
+    } else if (d.mode === 'write') {                        // follows a point a little ahead on the (densely sampled) stroke
+      const last = d.path.length - 1;
+      let t = d.path[d.wi]; while (d.wi < last && Math.hypot(t[0] - d.x, t[1] - d.y) < 0.9 * L) t = d.path[++d.wi];
+      const dx = t[0] - d.x, dy = t[1] - d.y, l = Math.hypot(dx, dy) || 1;
+      if (d.wi === last && l < 0.4 * L) { d.mode = 'go'; d.goT = 4; d.bright = 0.45; d.hold = false; d.writeStep = 0; }
+      else moveDuck(d, dx / l * 1.6 * vb, dy / l * 1.6 * vb, dt, 7);
+    } else {                                                // break formation: walk away from the digits, then roam again
+      const c = clock || { x0: d.x, x1: d.x, y0: d.y, y1: d.y }, cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+      let ax = d.x - cx, ay = d.y - cy; const l = Math.hypot(ax, ay) || 1;
+      ax = ax / l + Math.cos(d.hd) * 0.5; ay = ay / l + Math.sin(d.hd) * 0.5;      // outward, without turning sharply
+      const M = 0.12 * U;                                   // but not off the screen
+      if (d.x < M) ax += 3 * (M - d.x) / M; if (d.x > W - M) ax -= 3 * (d.x - W + M) / M;
+      if (d.y < M) ay += 3 * (M - d.y) / M; if (d.y > H - M) ay -= 3 * (d.y - H + M) / M;
+      const a = Math.hypot(ax, ay) || 1;
+      moveDuck(d, ax / a * 1.3 * vb, ay / a * 1.3 * vb, dt, 3);
+      if ((d.goT -= dt) <= 0) { d.mode = 'roam'; d.bright = 1; d.roam = null; return false; }
+    }
+    return true;
+  }
+  function updateClock() {
+    if (!clock) return;
+    if (clock.released < 0 && (!clock.ducks.some(d => d.mode === 'come' || d.mode === 'write') || time - clock.t0 > 50)) {
+      clock.released = time; const until = time + S.clockHold;   // every digit done: start the countdown on all of them
+      for (let i = 0; i < pN; i++) { const o = (pA + i) % MAXP * PS; if (prints[o + 9] === clock.g) prints[o + 8] = until; }
+      for (const d of clock.ducks) if (d.mode !== 'roam' && d.mode !== 'go') { d.mode = 'go'; d.goT = 4; d.bright = 0.45; d.hold = false; d.writeStep = 0; }
+    }
+    if (clock.released >= 0 && time > clock.released + S.clockHold + 0.5 * S.life) clock = null;
+  }
+
+  // ---------------- simulation ----------------
+  function step(dt) {
+    dt = Math.max(0, dt); time += dt;
+    for (const f of foods) f.claims = 0;
+    for (const d of ducks) if (d.food && !d.food.gone) d.food.claims++;
+    updateRoam(dt);
+    for (const d of ducks) {
+      updateDuck(d, dt);
+      const chosen = d.mode === 'come' || d.mode === 'write';   // takes on its clock colour quickly, back to its own slowly
+      d.mix = chosen ? Math.min(1, d.mix + dt / 0.5) : Math.max(0, d.mix - dt / 3);
+    }
+    updateFood(dt);
+    if (S.clock && Date.now() >= nextClockAt && !clock) { const n = new Date(); writeTime(n.getHours(), n.getMinutes()); scheduleClock(); }   // due while the last one still shows: wait for it
+    updateClock();
+    expirePrints();
+  }
+
+  // ---------------- WebGL2 renderer ----------------
+  // Footprints: one instanced quad each, the foot shape computed per pixel as a distance field (three toes, the web
+  // between them with scalloped edges, a rounded heel). Neon look: a bright tube along the outline, the toes as
+  // fainter lines, a faint fill and a glow. MAX blending, so overlapping prints never add up and faded ones reach
+  // true black. Food and the click rings: a second, tiny instanced program.
+  const cv = document.getElementById('gl');
+  let G = null;
+  const inst = new Float32Array(MAXP * 8), finst = new Float32Array((FOOD_MAX + 8) * 8);
+  function createGL() {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    if (!gl) return null;
+    const HEAD = `#version 300 es
+      precision highp float; uniform vec2 uRes; uniform float uGlow, uBr;
+      float dither() { return fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); }
+      vec4 show(vec3 c) { return vec4(floor(max(c * uBr, 0.0) * 255.0 + dither() * step(0.15 / 255.0, max(c.r, max(c.g, c.b)))) / 255.0, 1.0); }
+      vec3 hue(float h) { return clamp(abs(mod(h / 60.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); }`;
+    const PV = `#version 300 es
+      precision highp float; layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;   // x, y, angle, L | age, hue, side, brightness
+      uniform vec2 uRes; uniform float uExt; out vec2 vQ; flat out vec4 vB; flat out float vL;
+      void main() {
+        vec2 q = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * uExt + vec2(0.03, 0.0);
+        float c = cos(aA.z), s = sin(aA.z);
+        vec2 p = aA.xy + (vec2(c * q.x - s * q.y, s * q.x + c * q.y)) * aA.w;
+        vQ = vec2(q.x, q.y * aB.z); vB = aB; vL = aA.w;
+        gl_Position = vec4(p / uRes * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+        if (aB.w <= 0.0) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+      }`;
+    const PF = `${HEAD}
+      uniform float uExt; in vec2 vQ; flat in vec4 vB; flat in float vL; out vec4 o;
+      float smin(float a, float b, float k) { float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
+      float sdTrap(vec2 p, float r1, float r2, float he) {   // trapezoid along y: half width r1 at y = -he, r2 at y = +he (Inigo Quilez)
+        vec2 k1 = vec2(r2, he), k2 = vec2(r2 - r1, 2.0 * he); p.x = abs(p.x);
+        vec2 ca = vec2(p.x - min(p.x, p.y < 0.0 ? r1 : r2), abs(p.y) - he), cb = p - k1 + k2 * clamp(dot(k1 - p, k2) / dot(k2, k2), 0.0, 1.0);
+        float s = (cb.x < 0.0 && ca.y < 0.0) ? -1.0 : 1.0; return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
+      }
+      float smax(float a, float b, float k) { return -smin(-a, -b, k); }
+      float cap(float y, float cx, float cy, float r) { float t = r * r - (y - cy) * (y - cy); return t > 0.0 ? cx + sqrt(t) : -1.0; }
+      float toeEdge(float y) { return max(cap(y, 0.2, 0.0, 0.2), max(cap(y, 0.1, 0.23, 0.16), cap(y, 0.1, -0.23, 0.16))); }
+      void main() {
+        vec2 p = vQ;                                          // foot space: x toward the toes, y toward the outer side, units of L
+        // a cartoon duck foot, outlined like a plush duck slipper: a rounded body that widens from the heel to the
+        // front, and along the front edge three round bumps, the middle one standing out furthest, with soft dips between
+        // body: tapered, rounded, heel at x = -0.42; it reaches past the front, where the toe edge cuts it off
+        float body = sdTrap(vec2(p.y, p.x - 0.015), 0.26 - 0.22, 0.41 - 0.22, 0.435 - 0.22) - 0.22;
+        // toe edge: x = toeEdge(y), three round caps (the two shoulders and the taller middle) meeting in small dips
+        float e = 0.03, f = toeEdge(p.y), g = clamp((toeEdge(p.y + e) - toeEdge(p.y - e)) / (2.0 * e), -1.5, 1.5);   // limited: steep cap sides near the dips made glowing streaks inside
+        // outside the toe edge: the exact distance to the three caps' circles (the slope estimate streaks there)
+        float od = min(length(p - vec2(0.2, 0.0)) - 0.2, min(length(p - vec2(0.1, 0.23)) - 0.16, length(p - vec2(0.1, -0.23)) - 0.16));
+        float fr = f < -0.5 ? (p.x > 0.1 ? od : -1.0) : (p.x > f ? max(od, 0.0) : (p.x - f) / sqrt(1.0 + g * g));   // beside the caps only the body counts
+        float d = smax(body, fr, 0.03);
+        float age = vB.x, L = vL;
+        float k = vB.w * smoothstep(0.0, 0.06, age) * (1.0 + 0.9 * exp(-age * 7.0));   // (the fade comes in vB.w)
+        float dp = d * L, w = max(0.9, 0.042 * L);
+        float fill = smoothstep(0.6, -0.6, dp);
+        float rim = exp(-dp * dp / (w * w));
+        float halo = uGlow * (0.32 * exp(-max(dp, 0.0) / (0.09 * L)) + 0.1 * exp(-max(dp, 0.0) / (0.28 * L))) * (1.0 - 0.75 * fill);
+        float edge = smoothstep(uExt, uExt - 0.25, max(abs(p.x - 0.03), abs(p.y)));
+        vec3 col = hue(vB.y);
+        vec3 c = col * (rim + 0.2 * fill + halo) + vec3(0.32) * rim * rim * rim;
+        o = show(c * k * edge);
+      }`;
+    const FV = `#version 300 es
+      precision highp float; layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;   // x, y, radius, opacity | kind, hue, ring width, -
+      uniform vec2 uRes; out vec2 vQ; flat out vec4 vA, vB;
+      void main() {
+        float ext = aB.x > 0.5 ? 1.15 : 6.0;
+        vQ = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * ext; vA = aA; vB = aB;
+        gl_Position = vec4((aA.xy + vQ * aA.z) / uRes * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+      }`;
+    const FF = `${HEAD}
+      in vec2 vQ; flat in vec4 vA, vB; out vec4 o;
+      void main() {
+        float r = length(vQ); vec3 col = hue(vB.y);
+        vec3 c;
+        if (vB.x < 0.5) {                                     // a crumb: warm, white-hot middle, soft glow
+          float ball = smoothstep(1.0 + 1.0 / vA.z, 1.0 - 1.0 / vA.z, r), e = max(1.0 - r / 6.0, 0.0);
+          c = mix(col, vec3(1.0, 0.95, 0.85), 0.55 * smoothstep(1.0, 0.0, r)) * ball + col * uGlow * e * e * 0.35 * exp(-max(r - 1.0, 0.0) * 0.8);
+        } else {                                              // the ring where the food lands
+          float x = (r - 1.0) * vA.z / max(vB.z, 0.8);
+          c = col * exp(-x * x) * smoothstep(1.15, 1.0, r);
+        }
+        o = show(c * vA.w);
+      }`;
+    const prog = (v, f) => {
+      const p = gl.createProgram();
+      for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) console.error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
+      gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) console.error(gl.getProgramInfoLog(p));
+      const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+      return { p, u };
+    };
+    const mk = bytes => {
+      const vao = gl.createVertexArray(), buf = gl.createBuffer();
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
+      for (let i = 0; i < 2; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16); gl.vertexAttribDivisor(i, 1); }
+      return { vao, buf };
+    };
+    return { gl, P: prog(PV, PF), F: prog(FV, FF), pv: mk(inst.byteLength), fv: mk(finst.byteLength) };
+  }
+  function render() {
+    if (!G || G.gl.isContextLost()) return;
+    const { gl, P, F } = G;
+    gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+    // footprints, oldest first
+    let n = 0; const br = S.printBright / 100;
+    for (let i = 0; i < pN; i++) {
+      const o = (pA + i) % MAXP * PS, j = n * 8, f = 1 - Math.max(0, time - prints[o + 8]) / S.life;
+      if (f <= 0) continue;
+      inst[j] = prints[o]; inst[j + 1] = prints[o + 1]; inst[j + 2] = prints[o + 2]; inst[j + 3] = prints[o + 3];
+      inst[j + 4] = time - prints[o + 4]; inst[j + 5] = prints[o + 5]; inst[j + 6] = prints[o + 6]; inst[j + 7] = prints[o + 7] * br * f ** 1.5; n++;
+    }
+    const ext = 0.62 + 0.38 * Math.min(1.6, S.glow / 100);
+    if (n) {
+      gl.useProgram(P.p); gl.uniform2f(P.u.uRes, W, H); gl.uniform1f(P.u.uGlow, S.glow / 100); gl.uniform1f(P.u.uBr, S.brightness / 100);
+      gl.uniform1f(P.u.uExt, ext);
+      gl.bindVertexArray(G.pv.vao); gl.bindBuffer(gl.ARRAY_BUFFER, G.pv.buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, n * 8);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    }
+    // food and landing rings
+    let m = 0;
+    for (const r of rings) {
+      const u = r.t / RING_LIFE, j = m * 8;
+      finst.set([r.x, r.y, (0.02 + 0.07 * Math.sqrt(u)) * U, 0.5 * (1 - u) ** 2, 1, 38, Math.max(1, 0.003 * U * (1 + 2 * u)), 0], j); m++;
+    }
+    for (const f of foods) {
+      const l = foodLook(f); if (!l) continue;
+      finst.set([f.x, f.y, f.r * l.s, l.a, 0, f.hue, 0, 0], m * 8); m++;
+    }
+    if (m) {
+      gl.useProgram(F.p); gl.uniform2f(F.u.uRes, W, H); gl.uniform1f(F.u.uGlow, S.glow / 100); gl.uniform1f(F.u.uBr, S.brightness / 100);
+      gl.bindVertexArray(G.fv.vao); gl.bindBuffer(gl.ARRAY_BUFFER, G.fv.buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, finst, 0, m * 8);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m);
+    }
+  }
+  cv.addEventListener('webglcontextlost', e => e.preventDefault());
+  cv.addEventListener('webglcontextrestored', () => { G = createGL(); render(); });
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1, w = Math.max(1, Math.round(window.innerWidth * dpr)), h = Math.max(1, Math.round(window.innerHeight * dpr));
+    if (w === W && h === H) return;
+    const sx = w / W, sy = h / H, first = W === 1 && H === 1;
+    W = cv.width = w; H = cv.height = h; U = Math.min(W, H);
+    if (!first) {                                            // keep everything where it was on the screen
+      for (const d of ducks) { d.x *= sx; d.y *= sy; }
+      for (const d of ducks) if (d.path) for (const q of [d.lead, ...d.path]) { q[0] *= sx; q[1] *= sy; }
+      if (clock) { clock.x0 *= sx; clock.x1 *= sx; clock.y0 *= sy; clock.y1 *= sy; }
+      for (let i = 0; i < pN; i++) { const o = (pA + i) % MAXP * PS; prints[o] *= sx; prints[o + 1] *= sy; }
+      for (const f of foods) { f.x *= sx; f.y *= sy; }
+    }
+    render();
+  }
+
+  function applySetting(key) {
+    if (key === 'ducks' || key === 'clock') buildDucks();
+    else if (key === 'showPanel') updateGear();
+    else if (key === 'clockEvery') scheduleClock();
+  }
+
+  // ---------------- mouse: a click scatters food ----------------
+  window.addEventListener('mousedown', e => {
+    if (!S.click || e.button !== 0 || e.target.closest('#panel, #gear')) return;
+    const dpr = window.devicePixelRatio || 1; dropFood(e.clientX * dpr, e.clientY * dpr);
+  });
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Duck Tracks <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_new">New ducks</button><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    document.getElementById('b_new').onclick = () => buildDucks();
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly) S[d.key] = d.def; });
+      buildDucks(); syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      let rebuild = false;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        const v = d.type === 'bool' ? !!p[d.we].value : p[d.we].value;
+        if ((d.key === 'ducks' || d.key === 'clock') && v !== S[d.key]) rebuild = true;
+        S[d.key] = v;
+        if (d.key !== 'ducks' && d.key !== 'clock') applySetting(d.key);
+      }
+      if (rebuild) buildDucks();
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, ${pN} footprints, ${foods.length} crumbs`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  G = createGL();
+  resize();
+  buildDucks();
+  buildPanel(); updateGear();
+  // warmup: simulate a few seconds first, so there are tracks when the first frame appears
+  for (let t = 0, warm = parseFloat(params.get('warmup') || '10'); t < warm; t += 1 / 60) step(1 / 60);
+  render();
+  window.__dk = { step, render, S, applySetting, ducks, foods, dropFood, buildDucks, writeTime, get clock() { return clock; }, addPrint, clearPrints: () => { pA = pN = 0; }, prints: () => pN, get W() { return W; }, get H() { return H; } };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>

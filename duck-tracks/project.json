@@ -1,0 +1,193 @@
+{
+	"contentrating": "Everyone",
+	"description": "Invisible neon ducks waddle across pure black, seen only by the glowing cartoon footprints they leave behind, which fade as they go. Once a minute (adjustable) they break off from roaming, gather at a random spot and write the time in footprints: hours in one colour, minutes in the other. Then they wander off again. Click to scatter crumbs: the ducks hurry over and peck them up. Real-time WebGL, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Animal",
+		"Relaxing"
+	],
+	"title": "Duck Tracks (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": false,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"ducks": {
+				"order": 1,
+				"text": "Ducks on screen (at least 4 while they write the time)",
+				"type": "slider",
+				"min": 1,
+				"max": 16,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 8
+			},
+			"size": {
+				"order": 2,
+				"text": "Footprint size (%)",
+				"type": "slider",
+				"min": 50,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"speed": {
+				"order": 3,
+				"text": "Walking speed (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"roam": {
+				"order": 4,
+				"text": "Even out screen use",
+				"type": "bool",
+				"value": true
+			},
+			"click": {
+				"order": 5,
+				"text": "Click scatters food",
+				"type": "bool",
+				"value": true
+			},
+			"clock": {
+				"order": 6,
+				"text": "Ducks write the time",
+				"type": "bool",
+				"value": true
+			},
+			"clockevery": {
+				"order": 7,
+				"text": "Write the time every (min)",
+				"type": "slider",
+				"min": 1,
+				"max": 60,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 1
+			},
+			"clockhold": {
+				"order": 8,
+				"text": "Time stays readable for (s)",
+				"type": "slider",
+				"min": 5,
+				"max": 50,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 15
+			},
+			"clocksize": {
+				"order": 9,
+				"text": "Clock size (digit height, % of screen height) (%)",
+				"type": "slider",
+				"min": 15,
+				"max": 45,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 28
+			},
+			"clock24": {
+				"order": 10,
+				"text": "24-hour clock",
+				"type": "bool",
+				"value": true
+			},
+			"life": {
+				"order": 11,
+				"text": "Footprints fade over (s)",
+				"type": "slider",
+				"min": 2,
+				"max": 40,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 15
+			},
+			"printbright": {
+				"order": 12,
+				"text": "Footprint brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 150,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"glow": {
+				"order": 13,
+				"text": "Neon glow (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"drift": {
+				"order": 14,
+				"text": "Colour drift (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 25
+			},
+			"brightness": {
+				"order": 15,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 16,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 17,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 18,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}
