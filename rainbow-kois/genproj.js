@@ -13,9 +13,9 @@ for (const d of DEFS) {
 }
 const pj = {
   contentrating: 'Everyone',
-  description: 'A colour-shifting koi seen from above, gliding through pure black and parting the water with a soft V-shaped wake. Real-time canvas rendering, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.',
+  description: 'A colour-shifting koi seen from above, gliding through pure black and parting the water with a soft V-shaped wake. Reacts to music: the koi change colour with it, and sounds that stand out (a piano note, a big drop) send raindrops into the pond. Real-time canvas rendering, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.',
   file: 'index.html', preview: 'preview.jpg', tags: ['Abstract', 'Animal', 'Relaxing'], title: 'Chroma Koi (OLED)',
-  type: 'web', visibility: 'private', general: { supportsaudioprocessing: false, properties: props }
+  type: 'web', visibility: 'private', general: { supportsaudioprocessing: true, properties: props }
 };
 fs.writeFileSync(__dirname + '/project.json', JSON.stringify(pj, null, '\t'));
 console.log(Object.keys(props).join(', '));

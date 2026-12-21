@@ -1,6 +1,6 @@
 {
 	"contentrating": "Everyone",
-	"description": "A colour-shifting koi seen from above, gliding through pure black and parting the water with a soft V-shaped wake. Real-time canvas rendering, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.",
+	"description": "A colour-shifting koi seen from above, gliding through pure black and parting the water with a soft V-shaped wake. Reacts to music: the koi change colour with it, and sounds that stand out (a piano note, a big drop) send raindrops into the pond. Real-time canvas rendering, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.",
 	"file": "index.html",
 	"preview": "preview.jpg",
 	"tags": [
@@ -12,7 +12,7 @@
 	"type": "web",
 	"visibility": "private",
 	"general": {
-		"supportsaudioprocessing": false,
+		"supportsaudioprocessing": true,
 		"properties": {
 			"schemecolor": {
 				"order": 0,
@@ -114,8 +114,30 @@
 				"precision": 0,
 				"value": 100
 			},
-			"wakebright": {
+			"musiccolor": {
 				"order": 10,
+				"text": "Colour reacts to music (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"rain": {
+				"order": 11,
+				"text": "Raindrops on stand-out sounds (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"wakebright": {
+				"order": 12,
 				"text": "Wake brightness (%)",
 				"type": "slider",
 				"min": 0,
@@ -126,7 +148,7 @@
 				"value": 55
 			},
 			"wakeangle": {
-				"order": 11,
+				"order": 13,
 				"text": "Wake spread angle (°)",
 				"type": "slider",
 				"min": 2,
@@ -137,7 +159,7 @@
 				"value": 10
 			},
 			"wakelife": {
-				"order": 12,
+				"order": 14,
 				"text": "Wake length (s)",
 				"type": "slider",
 				"min": 2,
@@ -148,7 +170,7 @@
 				"value": 12
 			},
 			"wakelines": {
-				"order": 13,
+				"order": 15,
 				"text": "Wave lines per side",
 				"type": "slider",
 				"min": 1,
@@ -159,7 +181,7 @@
 				"value": 3
 			},
 			"wakesep": {
-				"order": 14,
+				"order": 16,
 				"text": "Wave lines drift apart (%)",
 				"type": "slider",
 				"min": 0,
@@ -170,7 +192,7 @@
 				"value": 100
 			},
 			"wakewidth": {
-				"order": 15,
+				"order": 17,
 				"text": "Wave line width (%)",
 				"type": "slider",
 				"min": 30,
@@ -181,7 +203,7 @@
 				"value": 100
 			},
 			"wakecolor": {
-				"order": 16,
+				"order": 18,
 				"text": "Wake colour (%)",
 				"type": "slider",
 				"min": 0,
@@ -192,7 +214,7 @@
 				"value": 100
 			},
 			"wake": {
-				"order": 17,
+				"order": 19,
 				"text": "Soft colour trail (%)",
 				"type": "slider",
 				"min": 0,
@@ -203,13 +225,13 @@
 				"value": 50
 			},
 			"particles": {
-				"order": 18,
+				"order": 20,
 				"text": "Floating particles",
 				"type": "bool",
 				"value": true
 			},
 			"particledensity": {
-				"order": 19,
+				"order": 21,
 				"text": "Particle density (%)",
 				"type": "slider",
 				"min": 5,
@@ -220,7 +242,7 @@
 				"value": 30
 			},
 			"particlebright": {
-				"order": 20,
+				"order": 22,
 				"text": "Particle brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -231,13 +253,13 @@
 				"value": 150
 			},
 			"stir": {
-				"order": 21,
+				"order": 23,
 				"text": "Cursor stirs the water",
 				"type": "bool",
 				"value": true
 			},
 			"particlemix": {
-				"order": 22,
+				"order": 24,
 				"text": "Paths fill back in (%)",
 				"type": "slider",
 				"min": 0,
@@ -248,7 +270,7 @@
 				"value": 12.5
 			},
 			"brightness": {
-				"order": 23,
+				"order": 25,
 				"text": "Overall brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -259,7 +281,7 @@
 				"value": 90
 			},
 			"fpscap": {
-				"order": 24,
+				"order": 26,
 				"text": "Frame rate limit (fps)",
 				"type": "slider",
 				"min": 15,
@@ -270,13 +292,13 @@
 				"value": 60
 			},
 			"ownfps": {
-				"order": 25,
+				"order": 27,
 				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
 				"type": "bool",
 				"value": false
 			},
 			"showpanel": {
-				"order": 26,
+				"order": 28,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false
