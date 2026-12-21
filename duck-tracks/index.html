@@ -426,7 +426,7 @@
       const t = d.atLead ? d.path[0] : d.lead, dx = t[0] - d.x, dy = t[1] - d.y, l = Math.hypot(dx, dy) || 1, sp = Math.min(2.2 * vb, Math.max(0.7 * vb, 2 * l));
       moveDuck(d, dx / l * sp, dy / l * sp, dt, 5);
       if (!d.atLead && l < 0.5 * L) d.atLead = true;        // then on to the start itself, still with dim prints
-      else if (d.atLead && l < 0.4 * L) { d.mode = 'write'; d.wi = 1; d.bright = 1; d.mix = 1; d.hold = true; d.writeStep = 0.55 * L; }
+      else if (d.atLead && l < 0.4 * L) { d.mode = 'write'; d.wi = 1; d.bright = 1; d.mix = 1; d.hold = true; d.writeStep = 0.9 * L; }
     } else if (d.mode === 'write') {                        // follows a point a little ahead on the (densely sampled) stroke
       const last = d.path.length - 1;
       let t = d.path[d.wi]; while (d.wi < last && Math.hypot(t[0] - d.x, t[1] - d.y) < 0.9 * L) t = d.path[++d.wi];
