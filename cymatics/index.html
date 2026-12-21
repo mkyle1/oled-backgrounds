@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cymatics</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8df; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #39c; margin: 0; }
+  .row select { width: 100%; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 4px; font: inherit; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .skips { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .skips button { background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 5px 4px; cursor: pointer; font: inherit; font-size: 12px; }
+  .skips button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Sand' },
+    { key: 'amount',     we: 'amount',     label: 'Amount of sand',             min: 50, max: 3000, step: 10, def: 300, unit: ' thousand grains' },
+    { key: 'grain',      we: 'grain',      label: 'Grain size',                 min: 50, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'sandBright', we: 'sandbright', label: 'Brightness of the sand',     min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'restDim',    we: 'restdim',    label: 'Resting sand dims to',       min: 10, max: 100, step: 1, def: 30, unit: '%' },
+    { key: 'glow',       we: 'glow',       label: 'Glow',                       min: 0,  max: 300, step: 1, def: 100, unit: '%' },
+    { g: 'Music' },
+    { key: 'react',      we: 'react',      label: 'How strongly the figure reacts', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'change',     we: 'change',     label: 'How quickly figures change', min: 25, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'beat',       we: 'beat',       label: 'Beat shakes the sand',       min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'taps',       we: 'taps',       label: 'Taps on stand-out sounds (0 = off)', min: 0, max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'pitches',    we: 'pitches',    label: 'Notes drawn at once',        min: 1,  max: 3, step: 1, def: 2, unit: '' },
+    { g: 'Plate' },
+    { key: 'shape',      we: 'shape',      label: 'Shape of the plate', type: 'combo', def: 0, options: ['Square', 'Round'] },
+    { key: 'size',       we: 'size',       label: 'Size of the figure (share of the screen height)', min: 30, max: 95, step: 1, def: 60, unit: '%' },
+    { key: 'turn',       we: 'turn',       label: 'Turning speed',              min: 0,  max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'hum',        we: 'hum',        label: 'Movement in silence',        min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Colour' },
+    { key: 'palette',    we: 'palette',    label: 'Colours', type: 'combo', def: 0, options: ['Change by themselves', 'Cyan', 'Ice blue', 'Blue', 'Violet', 'Purple', 'Magenta', 'Orange'] },
+    { key: 'colorDrift', we: 'colordrift', label: 'How fast the colours change', min: 0, max: 400, step: 1, def: 100, unit: '%' },
+    { key: 'colorMusic', we: 'colormusic', label: 'Colour follows the music (dark or bright sound)', type: 'bool', def: true },
+    { g: 'Mouse' },
+    { key: 'push',       we: 'push',       label: 'The cursor pushes the sand', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'click',      we: 'click',      label: 'Click flicks the sand', type: 'bool', def: true },
+    { g: 'Display' },
+    { key: 'wander',     we: 'wander',     label: 'Slow drift of the scene (burn-in protection)', min: 0, max: 100, step: 1, def: 70, unit: '%' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'cymatics.settings.v1';
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+  const gpuSeed = (rand() * 4294967296) >>> 0;
+  const TAU = Math.PI * 2;
+  const clamp = (x, a, b) => x < a ? a : x > b ? b : x, mix = (a, b, t) => a + (b - a) * t;
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  // ---------------- the plate's modes, ordered by their own pitch ----------------
+  // Square, free plate (classic approximation): cos(n pi X) cos(m pi Y) and the same with n, m swapped, mixed by an angle psi
+  // (psi = +-45 degrees gives the classic +- figures). X, Y run 0..1 across the plate, so the edges move (a free edge).
+  const SQ = []; for (let m = 2; m <= 16; m++) for (let n = 0; n < m; n++) SQ.push([n, m, n * n + m * m + 0.01 * n]);
+  SQ.sort((a, b) => a[2] - b[2]);
+  // Round plate: J_n(k r) cos(n phi), with k a zero of J_n' (the rim moves freely). First zeros, then about pi apart.
+  const JP1 = [3.8317, 1.8412, 3.0542, 4.2012, 5.3176, 6.4156, 7.5013, 8.5778, 9.6474, 10.711, 11.771, 12.826, 13.879];
+  const RD = []; for (let n = 0; n <= 12; n++) for (let s = 1; s <= 6; s++) { const k = JP1[n] + (s - 1) * Math.PI + (n && s > 1 ? 0.35 / (1 + 0.3 * n) : 0); if (k <= 20 && !(n === 1 && s === 1)) RD.push([n, k, n ? 1 / (0.6748 * Math.pow(n, -1 / 3)) : 1]); }
+  RD.sort((a, b) => a[1] - b[1]);
+  const modeOf = (b, L) => L[Math.round(Math.pow(clamp(b, 0, 63) / 63, 1.1) * (L.length - 1))];      // band (low -> high) -> mode (low -> high)
+
+  /*MUSIC*/
+  // Everything that listens to the music, in one block that also runs in Node for the tests (makeMusic(S, hooks)).
+  // hooks: jolt(strength 0..1, big), tap(strength), rand().
+  function makeMusic(S, hooks) {
+    const clamp = (x, a, b) => x < a ? a : x > b ? b : x, smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+    const NB = 64;
+    // Onsets: the koi's detector (rainbow-kois, `ONSET`), unchanged. Five ranges, each tracked in log terms on its loudest level:
+    //   env:   its recent peak, falling 4 per second: a rise of 0.3 above it is an onset;
+    //   floor: its background (drops at once, creeps up over ~1.5 s).
+    // Score = level - floor at an onset, bass x 0.6, plus 0.3 x a second range rising at the same moment.
+    // Here an onset whose strongest range is the bass is a beat (the plate jolts); any other one is a tap.
+    const ONSET = [[0, 3], [3, 8], [8, 16], [16, 32], [32, 64]], ONSET_W = [0.6, 1, 1, 1, 1];
+    const m = { t: 0, n: 0, score: 0, lastTap: -9, lastJolt: -9, joltRate: 0, quiet: 0, loudFor: 0, qLevel: 0, loud: 0, longLoud: 0, brightT: 0, bright: 0,
+      on: ONSET.map(() => ({ env: -9, floor: -9 })), lv: new Float32Array(NB), mean: new Float32Array(NB), w: new Float32Array(NB), ev: new Float32Array(NB),
+      ls: new Float32Array(NB), prev: new Float32Array(NB), bass: 0, bassAvg: 0, bassLong: 0, conc: 0, lastSet: -9,
+      act: [], cand: -1, candT: 0, changes: 0, taps: 0, jolts: 0, drops: 0, drive: 0, silentT: 99, silent: true, humB: -1, humT: 0, holdT: 0, vary: 0, peaks: [], kick: 0 };
+    const voices = [];                                       // what the plate does: {band, hum, amp, tgt, psi, phi, dir}
+    const change = () => { m.changes++; m.holdT = 0; m.lastSet = m.t; };
+
+    // Pitches: the 1-3 strongest peaks of the spectrum, measured against the spectrum's own long-term shape (each band against the
+    // mean of its neighbourhood over ~20 s), so bass doesn't win every time and a held note doesn't wear itself out. Peaks feed an
+    // evidence level per band (~0.7 s); the bands with the most evidence are the voices. A newcomer must beat the weakest voice
+    // by 30% for 0.3 s before it takes over (hysteresis), and a band right next to a voice counts as the same pitch. After a change
+    // the figure is kept at least ~1.8 s, so a migration can be watched to its end (a melody doesn't flip it on every note).
+    function choose(dt) {
+      const K = Math.round(clamp(S.pitches, 1, 3)), A = m.act, ev = m.ev;
+      let top = 0; for (const b of A) top = Math.max(top, ev[b]);
+      if (A.length > K) { A.sort((x, y) => ev[y] - ev[x]); A.length = K; change(); }
+      for (let i = A.length - 1; i >= 0 && A.length > 1; i--) if (ev[A[i]] < 0.04 * top) { A.splice(i, 1); change(); }      // long gone: drop it (a fading one is normally replaced)
+      let c = -1; for (let b = 0; b < NB; b++) if (ev[b] > 0.25 && !A.some(x => Math.abs(x - b) <= 1) && (c < 0 || ev[b] > ev[c])) c = b;
+      if (c < 0) { m.candT = 0; return; }
+      let weak = -1; for (const b of A) if (weak < 0 || ev[b] < ev[weak]) weak = b;
+      const room = A.length < K, beats = room ? ev[c] > 0.4 : ev[c] > 1.3 * ev[weak] + 0.1;
+      if (!beats) { m.candT = 0; return; }
+      if (c !== m.cand) { m.cand = c; m.candT = 0; }
+      m.candT += dt; if (m.candT < (room ? 0.15 : 0.3)) return;
+      const since = m.t - m.lastSet; if (A.length && since > 0.9 && since < 1.8 / (S.change / 100)) return;      // the voices of one chord change go together, then the figure rests
+      if (!room) A.splice(A.indexOf(weak), 1);
+      A.push(c); m.candT = 0; change();
+    }
+
+    function onAudio(a, now) {
+      const dt = clamp(m.n ? now - m.t : 1 / 30, 1 / 120, 0.25); m.t = now; m.n++;
+      let tot = 0, cen = 0, mx = 0, fl = 0, f6 = [0, 0, 0, 0, 0, 0];
+      for (let b = 0; b < NB; b++) {
+        const v = (Math.min(a[b] || 0, 1.5) + Math.min(a[b + NB] || 0, 1.5)) / 2, l = m.lv[b], q = m.ls[b];
+        m.lv[b] = l + (v - l) * Math.min(1, dt / (v > l ? 0.05 : 0.22)); tot += m.lv[b]; cen += m.lv[b] * b;
+        m.ls[b] = q + (v - q) * Math.min(1, dt / (v > q ? 0.25 : 0.3)); if (m.ls[b] > mx) mx = m.ls[b];      // slow to rise: held tones count, drum hits hardly
+        const f = Math.max(0, v - m.prev[b]); m.prev[b] = v;                                          // how concentrated the rise is: a note in a few bands, a drum all over
+        if (b < 5) continue; fl += f; if (f > f6[5]) { f6[5] = f; f6.sort((x, y) => y - x); }
+      }
+      m.conc = fl > 1e-4 ? (f6[0] + f6[1] + f6[2] + f6[3] + f6[4] + f6[5]) / fl : 0;
+      const bv = Math.max(a[0] || 0, a[1] || 0, a[2] || 0, a[64] || 0, a[65] || 0, a[66] || 0);
+      m.loud = tot / NB;
+      const kl = m.n === 1 ? 1 : Math.min(1, dt / (m.n < 90 ? 3 : 20));
+      m.longLoud += (m.loud - m.longLoud) * kl; for (let b = 0; b < NB; b++) m.mean[b] += (m.lv[b] - m.mean[b]) * kl;
+      if (tot > 0.05) m.brightT = clamp((cen / tot - 16) / 9, -1, 1);
+      // pitches
+      for (let b = 0; b < NB; b++) { let s = 0, k = 0; for (let j = Math.max(0, b - 5); j <= Math.min(NB - 1, b + 5); j++) { s += m.mean[j]; k++; } m.w[b] = m.ls[b] / (s / k + 0.012); }
+      const pk = [], here = b => { let s = 0, k = 0; for (let j = Math.max(0, b - 4); j <= Math.min(NB - 1, b + 4); j++) if (Math.abs(j - b) > 1) { s += m.ls[j]; k++; } return s / k; };
+      for (let b = 1; b < NB - 1; b++) { const w = m.w[b]; if (w > 1.35 && w >= m.w[b - 1] && w > m.w[b + 1] && m.ls[b] > Math.max(0.025, 0.2 * mx) && m.ls[b] > 1.4 * here(b)) pk.push(b); }      // stands out from its neighbours now, too: noise has no pitch
+      pk.sort((x, y) => m.w[y] - m.w[x]); m.peaks = pk.slice(0, 4);
+      const dec = Math.exp(-dt / 0.9); for (let b = 0; b < NB; b++) m.ev[b] *= dec;
+      for (const b of m.peaks) m.ev[b] += (1 - dec) * Math.min(m.w[b], 5) * (b < 4 ? 0.5 : 1);
+      choose(dt);
+      // a big drop: the bass comes back hard after it had been gone for a while (a breakdown)
+      const wasAvg = m.bassAvg, wasLong = m.bassLong;
+      m.bassAvg += (bv - m.bassAvg) * Math.min(1, dt / 6); m.bassLong += (bv - m.bassLong) * Math.min(1, dt / 60);
+      // onsets (the koi's detector)
+      let s1 = 0, s2 = 0, best = -1; m.kick = 0;
+      for (let b = 0; b < ONSET.length; b++) {
+        const o = m.on[b], [i0, i1] = ONSET[b]; let v = 0;
+        for (let i = i0; i < i1; i++) v = Math.max(v, Math.min(a[i] || 0, 1.5) + Math.min(a[i + 64] || 0, 1.5));
+        const l = Math.log(v / 2 + 0.01);
+        const rise = l - o.env;
+        o.env = m.n === 1 ? l : Math.max(l, o.env - 4 * dt);
+        o.floor = l < o.floor || m.n === 1 ? l : o.floor + (l - o.floor) * Math.min(1, dt / 1.5);
+        if (rise > 0.3) {
+          const sc = (l - o.floor) * ONSET_W[b];
+          if (sc > s1) { s2 = s1; s1 = sc; best = b; } else if (sc > s2) s2 = sc;
+          if (b === 0) m.kick = l - o.floor;
+        }
+      }
+      const score = m.score = s1 + 0.3 * s2, need = 1 + 1.2 * (1 - S.taps / 100);
+      if (m.n > 45 && m.kick > 0.7 && now - m.lastJolt > 0.15) {                // beat: the whole plate jolts
+        m.lastJolt = now; m.jolts++;
+        if (bv > 0.5 && wasLong > 0.04 && wasAvg < 0.35 * wasLong && bv > 4 * wasAvg) { m.drops++; hooks.jolt(1, true); }
+        else { hooks.jolt(clamp((m.kick - 0.5) / 1.8, 0.08, 1) / (1 + 0.06 * m.joltRate), false); m.joltRate++; }
+      }
+      if (S.taps > 0 && best > 0 && m.kick < 0.7 && m.conc > 0.5 && m.n > 45 && score > need && now - m.lastTap > 0.3) { m.lastTap = now; m.taps++; hooks.tap(score / need); }
+    }
+
+    // Called every frame: audio comes ~30 times a second, so everything that drives the picture is eased here.
+    function update(dt, now) {
+      const silent = now - m.t > 0.5 || m.loud < 0.004 || !m.n;
+      if (silent && !m.silent) { m.act.length = 0; m.ev.fill(0); m.cand = -1; }
+      m.silent = silent; m.silentT = silent ? m.silentT + dt : 0;
+      m.joltRate *= Math.exp(-dt / 4); m.holdT += dt;
+      const dT = silent ? S.hum / 100 * (m.silentT > 60 ? 0.42 : 0.55) : Math.max(0.3, S.react / 100 * clamp(0.5 + 0.5 * m.loud / (m.longLoud + 0.01), 0.55, 1.4));      // never so weak that the sand stops drawing
+      m.drive += (dT - m.drive) * Math.min(1, dt / (dT > m.drive ? 0.4 : 1.5));
+      m.bright += ((silent ? 0 : m.brightT) - m.bright) * Math.min(1, dt / 5);
+      // the room hum: one low mode, slowly changing, when nothing else drives the plate
+      const humming = silent || !m.act.length;
+      if (humming && (m.humB < 0 || (m.humT -= dt) <= 0)) { let b; do b = 4 + Math.floor(hooks.rand() * 10); while (b === m.humB); m.humB = b; m.humT = m.silentT > 60 ? 60 + 20 * hooks.rand() : 35 + 15 * hooks.rand(); m.holdT = 0; }
+      for (const v of voices) v.tgt = 0;
+      const want = (band, hum, tgt) => { let v = voices.find(o => o.band === band && o.hum === hum); if (!v) voices.push(v = { band, hum, amp: 0, tgt: 0, psi: (hooks.rand() < 0.5 ? -1 : 1) * (Math.PI / 4 + 0.12 * (hooks.rand() - 0.5)), phi: hooks.rand() * 6.2832, dir: hooks.rand() < 0.5 ? -1 : 1 }); v.tgt = tgt; };
+      let top = 0; for (const b of m.act) top = Math.max(top, m.ev[b]);
+      if (!silent) for (const b of m.act) want(b, false, 0.5 + 0.5 * clamp(m.ev[b] / (top || 1), 0, 1));
+      if (humming && m.humB >= 0) want(m.humB, true, 1);
+      // a figure held too long creeps: the mix between the paired modes shifts
+      m.vary = smooth(20, 35, m.holdT);
+      const tau = 0.6 / (S.change / 100);
+      for (let i = voices.length - 1; i >= 0; i--) {
+        const v = voices[i]; v.amp += (v.tgt - v.amp) * Math.min(1, dt / (v.hum ? 2.5 : tau)); v.psi = (v.psi + dt * 0.025 * m.vary * v.dir) % 6.2832; v.phi = (v.phi + dt * 0.02 * m.vary * v.dir) % 6.2832;
+        if (v.tgt === 0 && v.amp < 0.003) voices.splice(i, 1);
+      }
+    }
+    // A synthetic track for testing (?audio=demo, skip buttons, Node tests). kind 'demo' (150 s loop) or 'hold' (one chord, forever).
+    const hsh = i => { let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; };
+    const CH = [[10, 13, 16], [8, 12, 15], [11, 14, 18], [9, 13, 17], [12, 15, 19], [7, 11, 14]], LACE = [31, 35, 39];
+    function trackFrame(t, o, kind) {
+      o.fill(0);
+      const fi = Math.floor(t * 30);
+      const add = (b, v) => { if (b >= 0 && b < 64 && v > 0) { o[b] += v; o[b + 64] += v * (0.92 + 0.08 * hsh(fi * 7 + b)); } };
+      const tone = (b, v) => { add(b, v); add(b - 1, 0.3 * v); add(b + 1, 0.3 * v); add(b + 7, 0.4 * v); add(b + 11, 0.22 * v); add(b + 14, 0.1 * v); };
+      const chord = (c, v) => { for (let i = 0; i < c.length; i++) tone(c[i], v * (0.9 + 0.1 * Math.sin(t * 5.1 + i * 2))); };
+      const env = (x, a, d) => x < 0 ? 0 : x < a ? x / a : Math.exp(-(x - a) / d);
+      for (let b = 0; b < 64; b++) add(b, 0.004 + 0.008 * hsh(fi * 131 + b));                 // noise floor
+      if (kind === 'hold') { chord(CH[0], 0.5); return o; }
+      const x = t % 150;
+      const pad = (t0, t1, c, v) => { if (x >= t0 && x < t1) chord(c, v * Math.min(1, (x - t0) / 0.25) * Math.min(1, (t1 - x) / 0.12)); };
+      const beat = (k, sn, hat, from) => {
+        const bt = (x - from) % 0.5, n = Math.floor((x - from) / 0.5), ht = (x - from) % 0.25;
+        for (let b = 0; b < 4; b++) add(b, k * env(bt, 0.005, 0.11) * (b === 3 ? 0.5 : 1)); add(4, 0.3 * k * env(bt, 0.005, 0.08));
+        if (n % 2 === 1) for (let b = 10; b < 40; b++) add(b, sn * env(bt, 0.003, 0.09) * (0.6 + 0.4 * hsh(fi * 3 + b)));
+        for (let b = 44; b < 62; b++) add(b, hat * env(ht, 0.002, 0.035) * (0.6 + 0.4 * hsh(fi * 5 + b)));
+      };
+      if (x < 4) return o;                                                                   // silence
+      if (x < 22) { pad(4, 22, CH[0], 0.5); return o; }                                      // a held chord
+      if (x < 46) { const i = Math.floor((x - 22) / 6); pad(22 + i * 6, 28 + i * 6, CH[[1, 2, 3, 0][i]], 0.5); return o; }      // chord changes
+      if (x < 76) { const i = Math.floor((x - 46) / 7.5); pad(46 + i * 7.5, 53.5 + i * 7.5, CH[[1, 2, 3, 0][i]], 0.45); beat(0.9, 0.35, 0.2, 46); return o; }   // with a beat
+      if (x < 96) { const k = Math.floor((x - 76) / 1.15), tn = 76 + k * 1.15; tone(18 + Math.floor(hsh(k + 17) * 16), 0.75 * env(x - tn, 0.01, 0.6)); if (k > 0) tone(18 + Math.floor(hsh(k + 16) * 16), 0.75 * env(x - tn + 1.15, 0.01, 0.6)); return o; }   // piano over silence
+      if (x < 112) {                                                                         // breakdown and build-up
+        pad(96, 111.5, CH[4], 0.1 + 0.12 * (x - 96) / 15.5);
+        if (x > 106 && x < 111.5) { const r = x < 109 ? 0.25 : 0.125; for (let b = 10; b < 40; b++) add(b, (0.08 + 0.25 * (x - 106) / 5.5) * env((x - 106) % r, 0.003, 0.05)); }
+        return o;
+      }
+      if (x < 140) { const i = Math.floor((x - 112) / 7); pad(112 + i * 7, 119 + i * 7, CH[[0, 5, 2, 4][i]], 0.7); beat(1.2, 0.45, 0.3, 112); for (let b = 0; b < 3; b++) add(b, 0.45); return o; }   // the drop
+      pad(140, 150, LACE, 0.45 * Math.min(1, (150 - x) / 3)); return o;                      // high notes: lace
+    }
+    return { m, voices, onAudio, update, trackFrame };
+  }
+  /*ENDMUSIC*/
+
+  // ---------------- WebGL ----------------
+  function createGL(cv, hooks) {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+    const MAXV = 8;
+
+    // ---- the sand: one grain = position, velocity (plate units: the plate runs from -1 to 1) and how bright its recent motion made it
+    const UPVS = `#version 300 es
+      precision highp float; precision highp int;
+      layout(location = 0) in vec4 aP; layout(location = 1) in float aG;
+      out vec4 oP; out float oG;
+      uniform float uH, uDrive, uShape, uAsp, uKick, uDrift, uJit, uFric;
+      uniform uint uStep, uSeed; uniform int uNV;
+      uniform vec4 uSq[${MAXV}], uRd[${MAXV}], uImp[4], uMouse; uniform vec2 uMouseV;
+      const float PI = 3.14159265;
+      uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+      float u01(uint x) { return float(hash(x) >> 8) * (1.0 / 16777216.0); }
+      vec3 square(vec2 p) {                                  // value, d/dx, d/dy of the square plate's shape
+        vec3 r = vec3(0.0); vec2 q = (p + 1.0) * (0.5 * PI);
+        for (int i = 0; i < ${MAXV}; i++) {
+          if (i >= uNV) break; vec4 m = uSq[i]; if (m.w == 0.0) continue;
+          float cnx = cos(m.x * q.x), snx = sin(m.x * q.x), cmy = cos(m.y * q.y), smy = sin(m.y * q.y);
+          float cmx = cos(m.y * q.x), smx = sin(m.y * q.x), cny = cos(m.x * q.y), sny = sin(m.x * q.y), a = cos(m.z), b = sin(m.z);
+          r += m.w * vec3(a * cnx * cmy + b * cmx * cny, (-a * m.x * snx * cmy - b * m.y * smx * cny) * 0.5 * PI, (-a * m.y * cnx * smy - b * m.x * cmx * sny) * 0.5 * PI);
+        }
+        return r;
+      }
+      float bessel(float n, float x) { float s = 0.0; for (int k = 0; k < 24; k++) { float t = (float(k) + 0.5) * (PI / 24.0); s += cos(n * t - x * sin(t)); } return s / 24.0; }
+      float round1(vec2 p) {
+        float r = length(p), f = r > 1e-6 ? atan(p.y, p.x) : 0.0, s = 0.0;
+        for (int i = 0; i < ${MAXV}; i++) { if (i >= uNV) break; vec4 m = uRd[i]; if (m.w == 0.0) continue; s += m.w * bessel(m.x, m.y * r) * cos(m.x * f + m.z); }
+        return s;
+      }
+      vec3 plate(vec2 p) {                                   // how the plate moves here (A) and its slope
+        vec2 j = vec2(1.0 + uAsp, 1.0 / (1.0 + uAsp)), q = p * j; vec3 a = vec3(0.0);
+        if (uShape < 1.0) a += (1.0 - uShape) * square(q);
+        if (uShape > 0.0) { const float e = 0.003; float c = round1(q); a += uShape * vec3(c, (round1(q + vec2(e, 0.0)) - c) / e, (round1(q + vec2(0.0, e)) - c) / e); }
+        return vec3(a.x, a.yz * j) * uDrive;
+      }
+      void main() {
+        vec2 p = aP.xy, v = aP.zw; float g = aG;
+        uint s = hash(uint(gl_VertexID) * 1664525u + uStep * 1013904223u + uSeed);
+        float u1 = max(u01(s), 1e-7), u2 = u01(s ^ 0x9e3779b9u);
+        vec2 nrm = sqrt(-2.0 * log(u1)) * vec2(cos(2.0 * PI * u2), sin(2.0 * PI * u2));
+        vec3 A = plate(p);
+        v -= uDrift * 2.0 * A.x * A.yz * uH;                 // slides down the slope of A^2: away from where the plate moves
+        v += nrm * sqrt(uH * (uJit * uJit + uKick * uKick * A.x * A.x));      // shaken where the plate moves, a little everywhere
+        for (int i = 0; i < 4; i++) {                        // jolts, taps and flicks
+          vec4 m = uImp[i]; if (m.w == 0.0) continue;
+          if (m.z <= 0.0) { uint h = hash(uint(gl_VertexID) * 2654435761u + uint(m.x)); /* a hop: each grain in its own direction, the same for all parts of one jolt */ float a = u01(h) * 2.0 * PI, k = 0.3 + 0.7 * u01(h ^ 0x51ed27u); v += vec2(cos(a), sin(a)) * m.w * k; }
+          else { vec2 d = p - m.xy; float l = length(d); if (l < m.z) { float k = 1.0 - l / m.z; v += d / max(l, 1e-4) * m.w * k * (0.6 + 0.4 * u01(s ^ 0x2545f491u)); } }
+        }
+        if (uMouse.w > 0.0) { vec2 d = p - uMouse.xy; float l = length(d); if (l < uMouse.z) { float k = 1.0 - l / uMouse.z; v += (d / max(l, 1e-4) * k * 60.0 + uMouseV * k * 8.0) * uMouse.w * uH; } }
+        float r = uShape < 0.5 ? max(abs(p.x), abs(p.y)) : length(p);     // soft rim
+        if (r > 0.96) { vec2 n = uShape < 0.5 ? (abs(p.x) > abs(p.y) ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y))) : p / r; v -= n * (r - 0.96) * 300.0 * uH; if (r > 1.0 && dot(v, n) > 0.0) v -= n * dot(v, n) * 0.6; }
+        v *= exp(-uFric * uH);
+        float sp = length(v); if (sp > 4.0) v *= 4.0 / sp;
+        p += v * uH;
+        if (uShape < 0.5) { if (abs(p.x) > 1.02) { p.x = sign(p.x) * 1.02; v.x *= -0.3; } if (abs(p.y) > 1.02) { p.y = sign(p.y) * 1.02; v.y *= -0.3; } }
+        else if (length(p) > 1.5) p *= 1.5 / length(p);
+        float t = smoothstep(0.03, 0.25, length(v));         // moving sand glows; resting sand dims slowly
+        g = mix(g, t, 1.0 - exp(-uH / (t > g ? 0.06 : 1.6)));
+        oP = vec4(p, v); oG = g;
+      }`;
+    const NOFS = `#version 300 es
+      precision mediump float; out vec4 o; void main() { o = vec4(0.0); }`;
+    const PVS = `#version 300 es
+      precision highp float; precision highp int;
+      layout(location = 0) in vec4 aP; layout(location = 1) in float aG;
+      uniform vec2 uC, uRes; uniform mat2 uM; uniform float uSig, uE, uRest, uBlur, uMaxL, uMaxPs, uShape; uniform vec3 uC1, uC2; uniform uint uSeed;
+      out vec3 vC; out vec2 vD; out float vL, vS, vPs;
+      uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+      void main() {
+        vec2 s = uC + uM * aP.xy, st = uM * aP.zw * uBlur; float L = min(length(st), uMaxL);
+        float ps = min(6.0 * uSig + L + 1.0, uMaxPs); gl_PointSize = ps; vPs = ps; vS = uSig; vL = L; vD = L > 1e-3 ? normalize(st) : vec2(1.0, 0.0);
+        gl_Position = vec4(s / uRes * 2.0 - 1.0, 0.0, 1.0);
+        uint h = hash(uint(gl_VertexID) ^ uSeed); float r1 = float(h & 1023u) / 1023.0, r2 = float((h >> 10) & 1023u) / 1023.0;
+        float l = length(aP.xy), m = mix(max(max(abs(aP.x), abs(aP.y)), 0.86 * l), l, uShape), edge = smoothstep(0.98, 0.58, m);   // fades out softly and roundly: no edge of the plate shows
+        float e = uE / (6.2832 * uSig * uSig) * mix(uRest, 1.0, aG) * edge * (0.65 + 0.7 * r2) / (1.0 + L / (2.5 * uSig));
+        vC = (r1 < 0.5 ? uC1 : uC2) * e;
+        if (e < 1e-6) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+      }`;
+    const PFS = `#version 300 es
+      precision highp float; in vec3 vC; in vec2 vD; in float vL, vS, vPs; out vec4 o;
+      void main() {                                          // a soft point, drawn out along its motion
+        vec2 q = (gl_PointCoord - 0.5) * vPs; q.y = -q.y;
+        vec2 d = q - vD * clamp(dot(q, vD), -0.5 * vL, 0.5 * vL);
+        o = vec4(vC * exp(-dot(d, d) / (2.0 * vS * vS)), 0.0);
+      }`;
+    // ---- bloom and the final image (from star-collision)
+    const QVS = `#version 300 es
+      out vec2 vUv; void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); vUv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`;
+    const DOWNFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uCut, uMul, uQuad; out vec4 o;
+      vec3 s(float x, float y) { vec3 c = min(texture(uT, vUv + uE * vec2(x, y)).rgb, 12.0); if (uCut > 0.0) { float m = max(c.r, max(c.g, c.b)); c *= max(m - uCut, 0.0) / max(m, 1e-4); c /= 1.0 + 0.12 * m; } return c; }
+      void main() {
+        if (uQuad > 0.5) {                                   // to a quarter of the size in one go: 16 lookups, each the average of 4 pixels
+          vec3 c = vec3(0.0); for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec2 w = vec2(x == 0 || x == 3 ? 1.0 : 3.0, y == 0 || y == 3 ? 1.0 : 3.0) / 8.0; c += s(float(x) * 2.0 - 3.0, float(y) * 2.0 - 3.0) * w.x * w.y; } o = vec4(c * uMul, 0.0); return;
+        }
+        o = vec4(uMul, uMul, uMul, 0.0) * vec4(0.125 * (s(-1.0, -1.0) + s(1.0, -1.0) + s(-1.0, 1.0) + s(1.0, 1.0)) + 0.125 * s(0.0, 0.0) + 0.0625 * (s(-2.0, 0.0) + s(2.0, 0.0) + s(0.0, 2.0) + s(0.0, -2.0)) + 0.03125 * (s(-2.0, -2.0) + s(2.0, -2.0) + s(-2.0, 2.0) + s(2.0, 2.0)), 0.0); }`;
+    const UPFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uK; out vec4 o; vec3 s(float x, float y) { return texture(uT, vUv + uE * vec2(x, y)).rgb; }
+      void main() { o = vec4((4.0 * s(0.0, 0.0) + 2.0 * (s(1.0, 0.0) + s(-1.0, 0.0) + s(0.0, 1.0) + s(0.0, -1.0)) + s(1.0, 1.0) + s(-1.0, 1.0) + s(1.0, -1.0) + s(-1.0, -1.0)) / 16.0 * uK, 0.0); }`;
+    const ENDFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT, uBl; uniform float uBr, uGlow, uFrame, uBK; out vec4 o;
+      void main() {
+        vec3 c = texture(uT, vUv).rgb + texture(uBl, vUv).rgb * uGlow * uBK;
+        float m = max(c.r, max(c.g, c.b)); if (m > 0.0) { float k = 1.0 - exp(-m * 1.15); c = mix(c / m, vec3(1.0), 0.55 * smoothstep(2.5, 12.0, m)) * k; }     // brighter, not paler: piles of sand keep their colour
+        c = max(c - 0.006, 0.0) * 1.006 * uBr; float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uFrame, vec2(0.06711056, 0.00583715)))) - 0.5;
+        o = vec4(c + n / 255.0 * smoothstep(0.0, 0.006, max(c.r, max(c.g, c.b))), 1.0);       // dithered (no bands in dark gradients), but black stays exactly black
+      }`;
+
+    function compile(vs, fs, tf) {
+      const p = gl.createProgram();
+      const sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, src]) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
+      if (tf) gl.transformFeedbackVaryings(p, tf, gl.SEPARATE_ATTRIBS);
+      gl.linkProgram(p); return { p, sh, u: null };
+    }
+    function use(P) {                                        // checked on first use, so all shaders compile in parallel
+      if (!P.u) {
+        P.u = {};
+        if (!gl.getProgramParameter(P.p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(P.p), ...P.sh.map(s => gl.getShaderInfoLog(s))); P.bad = true; }
+        else { const n = gl.getProgramParameter(P.p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P.p, i); P.u[a.name.replace('[0]', '')] = gl.getUniformLocation(P.p, a.name); } }
+      }
+      if (!P.bad) gl.useProgram(P.p);
+      return P.bad ? null : P.u;
+    }
+    const tex = (w, h, f) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, f, w, h);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    const target = (w, h, f) => {
+      const t = tex(w, h, f), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return { t, fb, w, h };
+    };
+    const drop = T => { if (T) { gl.deleteTexture(T.t); gl.deleteFramebuffer(T.fb); } };
+    const bind = (unit, t, u) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); if (u) gl.uniform1i(u, unit); };
+    const into = T => { gl.bindFramebuffer(gl.FRAMEBUFFER, T ? T.fb : null); gl.viewport(0, 0, T ? T.w : cv.width, T ? T.h : cv.height); };
+    const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    let PR, empty, pb = [], gb = [], vao = [], tf = [], cur = 0, n = 0, scene = null, mips = [], quarter = false, maxPs = 64;
+    function init() {
+      gl.getExtension('EXT_color_buffer_float');
+      PR = { up: compile(UPVS, NOFS, ['oP', 'oG']), pts: compile(PVS, PFS), down: compile(QVS, DOWNFS), up2: compile(QVS, UPFS), end: compile(QVS, ENDFS) };
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); empty = gl.createVertexArray(); gl.bindVertexArray(empty);
+      maxPs = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] || 64; scene = null; mips = []; pb = []; gb = []; vao = []; tf = []; n = 0;
+    }
+    // (Re)makes the grain buffers for `count` grains. Grains already there are kept; new ones are scattered over the plate.
+    function grains(count, fresh) {
+      const keep = fresh ? 0 : Math.min(n, count), P = [0, 1].map(() => gl.createBuffer()), G = [0, 1].map(() => gl.createBuffer());
+      for (let i = 0; i < 2; i++) { gl.bindBuffer(gl.ARRAY_BUFFER, P[i]); gl.bufferData(gl.ARRAY_BUFFER, count * 16, gl.DYNAMIC_COPY); gl.bindBuffer(gl.ARRAY_BUFFER, G[i]); gl.bufferData(gl.ARRAY_BUFFER, count * 4, gl.DYNAMIC_COPY); }
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      if (keep) for (const [a, b, k] of [[pb[cur], P[0], 16], [gb[cur], G[0], 4]]) { gl.bindBuffer(gl.COPY_READ_BUFFER, a); gl.bindBuffer(gl.COPY_WRITE_BUFFER, b); gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, keep * k); }
+      gl.bindBuffer(gl.COPY_READ_BUFFER, null); gl.bindBuffer(gl.COPY_WRITE_BUFFER, null);
+      if (count > keep) { const [ip, ig] = hooks.scatter(count - keep); gl.bindBuffer(gl.ARRAY_BUFFER, P[0]); gl.bufferSubData(gl.ARRAY_BUFFER, keep * 16, ip); gl.bindBuffer(gl.ARRAY_BUFFER, G[0]); gl.bufferSubData(gl.ARRAY_BUFFER, keep * 4, ig); gl.bindBuffer(gl.ARRAY_BUFFER, null); }
+      pb.forEach(b => gl.deleteBuffer(b)); gb.forEach(b => gl.deleteBuffer(b)); vao.forEach(v => gl.deleteVertexArray(v)); tf.forEach(t => gl.deleteTransformFeedback(t));
+      pb = P; gb = G; vao = []; tf = [];
+      for (let i = 0; i < 2; i++) {
+        const v = gl.createVertexArray(); gl.bindVertexArray(v);
+        gl.bindBuffer(gl.ARRAY_BUFFER, P[i]); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, G[i]); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
+        vao.push(v);
+        const t = gl.createTransformFeedback(); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, t); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, P[i]); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 1, G[i]);
+        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); tf.push(t);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, null); gl.bindVertexArray(empty); cur = 0; n = count;
+    }
+    init();
+    function size() {                                        // (re)makes the targets that depend on the canvas
+      const w = cv.width, h = cv.height; if (scene && scene.w === w && scene.h === h) return;
+      drop(scene); mips.forEach(drop); mips = []; scene = target(w, h, gl.RGBA16F);
+      quarter = Math.min(w, h) >= 1300; for (let i = 0, a = quarter ? w >> 1 : w, b = quarter ? h >> 1 : h; i < 7; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); if (i && Math.min(a, b) < 6) break; mips.push(target(a, b, gl.RGBA16F)); }
+    }
+    const G = {
+      ok: true, gl,
+      get n() { return n; },
+      grains(count, fresh) { if (count !== n || fresh) grains(count, fresh); },
+      sim(f) {                                               // one step of the sand
+        const u = use(PR.up); if (!u || !n) return;
+        gl.uniform1f(u.uH, f.h); gl.uniform1f(u.uDrive, f.drive); gl.uniform1f(u.uShape, f.shape); gl.uniform1f(u.uAsp, f.asp); gl.uniform1f(u.uKick, f.kick); gl.uniform1f(u.uDrift, f.drift);
+        gl.uniform1f(u.uJit, f.jit); gl.uniform1f(u.uFric, f.fric); gl.uniform1ui(u.uStep, f.step >>> 0); gl.uniform1ui(u.uSeed, f.seed >>> 0); gl.uniform1i(u.uNV, f.nv);
+        gl.uniform4fv(u.uSq, f.sq); gl.uniform4fv(u.uRd, f.rd); gl.uniform4fv(u.uImp, f.imp); gl.uniform4fv(u.uMouse, f.mouse); gl.uniform2fv(u.uMouseV, f.mouseV);
+        gl.enable(gl.RASTERIZER_DISCARD); gl.bindVertexArray(vao[cur]); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf[1 - cur]);
+        gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, n); gl.endTransformFeedback();
+        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.disable(gl.RASTERIZER_DISCARD); gl.bindVertexArray(empty); cur = 1 - cur;
+      },
+      draw(f) {
+        size(); let u;
+        into(scene); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        if (n && (u = use(PR.pts))) {
+          gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+          gl.uniform2f(u.uC, f.cx, f.cy); gl.uniform2f(u.uRes, cv.width, cv.height); gl.uniformMatrix2fv(u.uM, false, f.mat); gl.uniform1f(u.uSig, f.sig); gl.uniform1f(u.uE, f.e); gl.uniform1f(u.uRest, f.rest);
+          gl.uniform1f(u.uBlur, f.blur); gl.uniform1f(u.uMaxL, f.maxL); gl.uniform1f(u.uMaxPs, maxPs); gl.uniform1f(u.uShape, f.shape); gl.uniform3fv(u.uC1, f.c1); gl.uniform3fv(u.uC2, f.c2); gl.uniform1ui(u.uSeed, f.seed >>> 0);
+          gl.bindVertexArray(vao[cur]); gl.drawArrays(gl.POINTS, 0, n); gl.bindVertexArray(empty);
+        }
+        gl.disable(gl.BLEND); const LIFT = 1 + 1 / 0.72;     // bloom: shrink step by step, then add back up. On large screens it starts at a quarter of the size (LIFT stands in for the level left out)
+        for (let i = 0; i < mips.length; i++) { const s = i ? mips[i - 1] : scene; if (!(u = use(PR.down))) break; into(mips[i]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uCut, i ? 0 : 0.55); gl.uniform1f(u.uQuad, quarter && !i ? 1 : 0); gl.uniform1f(u.uMul, !quarter || i > 1 ? 1 : i ? 1 / LIFT : LIFT); tri(); }
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        for (let i = mips.length - 1; i > 0; i--) { const s = mips[i]; if (!(u = use(PR.up2))) break; into(mips[i - 1]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uK, 0.62); tri(); }
+        gl.disable(gl.BLEND); into(null);
+        if ((u = use(PR.end))) { bind(0, scene.t, u.uT); bind(1, mips[0].t, u.uBl); gl.uniform1f(u.uBr, f.br); gl.uniform1f(u.uGlow, f.glow); gl.uniform1f(u.uBK, quarter ? 0.72 : 1); gl.uniform1f(u.uFrame, f.frame % 64); tri(); }
+      },
+      read() { const a = new Float32Array(n * 4); gl.bindBuffer(gl.ARRAY_BUFFER, pb[cur]); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, a); gl.bindBuffer(gl.ARRAY_BUFFER, null); return a; },
+      readGlow() { const a = new Float32Array(n); gl.bindBuffer(gl.ARRAY_BUFFER, gb[cur]); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, a); gl.bindBuffer(gl.ARRAY_BUFFER, null); return a; }
+    };
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); G.ok = false; });
+    cv.addEventListener('webglcontextrestored', () => { init(); G.ok = true; hooks.restored(); });
+    return G;
+  }
+
+  // ---------------- canvas ----------------
+  const cv = document.getElementById('gl');
+  let W = 1, H = 1, unit = 1, ready = false;
+  function scatter(k) {                                      // fresh grains, spread evenly over the plate
+    const p = new Float32Array(k * 4), g = new Float32Array(k), round = S.shape === 1;
+    for (let i = 0; i < k; i++) {
+      let x, y; if (round) { const a = rand() * TAU, r = 0.94 * Math.sqrt(rand()); x = r * Math.cos(a); y = r * Math.sin(a); } else { x = 1.88 * rand() - 0.94; y = 1.88 * rand() - 0.94; }
+      p[i * 4] = x; p[i * 4 + 1] = y; g[i] = 0.3 * rand();
+    }
+    return [p, g];
+  }
+  const GL = createGL(cv, { scatter, restored: () => { GL.grains(grainCount(), true); } });
+  if (!GL) console.warn('Cymatics: WebGL2 with float render targets is not available, the wallpaper stays black.');
+  const grainCount = () => params.has('grains') ? Math.max(1000, +params.get('grains')) : Math.max(2000, Math.round(S.amount * 1000 * (unit / 2160) ** 2));
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = cv.width = Math.max(1, Math.round(window.innerWidth * dpr)); H = cv.height = Math.max(1, Math.round(window.innerHeight * dpr));
+    unit = Math.min(W, H);
+    if (GL && GL.ok) GL.grains(grainCount());
+    if (ready) render();                                     // resizing clears the canvas: redraw at once
+  }
+
+  // ---------------- the music ----------------
+  const imps = [], later = [];                                           // waiting impulses: [x, y, radius (0 = whole plate), strength]
+  let M;
+  const musicHooks = {
+    rand,
+    jolt(k, big) {                                         // a big drop's kick is spread over 0.1 s: a heavy hop, not a flash
+      if (S.beat <= 0) return; const id = Math.floor(rand() * 1e6);
+      if (big) for (let i = 0; i < 6; i++) later.push({ at: time + i * 0.02, imp: [id, 0, 0, 1.7 / 6 * S.beat / 100] }); else imps.push([id, 0, 0, 0.55 * k * S.beat / 100]);
+    },
+    tap(k) { const a = rand() * TAU, r = 0.62 * Math.sqrt(rand()); imps.push([r * Math.cos(a), r * Math.sin(a), 0.28, 1.15 * Math.min(k, 1.6)]); }
+  };
+  const newMusic = () => { M = makeMusic(S, musicHooks); };
+  newMusic();
+  // where the audio comes from: Wallpaper Engine; ?audio=demo (a synthetic track, in simulated time); ?audio=mic (browser test);
+  // or a script run by the skip buttons and the tests
+  const srcMode = params.get('audio');
+  let script = null, demoT = 0, feedAcc = 0, simT = 0;
+  const usingSim = () => !!script || srcMode === 'demo';
+  const aclock = () => usingSim() ? simT : performance.now() / 1000;
+  const frameBuf = new Float32Array(128);
+  function feedAudio(dt) {
+    if (script && simT >= script.until) script = null;
+    if (!usingSim()) return;
+    const kind = script ? script.kind : 'demo';
+    if (kind === 'silence') { feedAcc = 0; return; }
+    feedAcc += dt;
+    while (feedAcc >= 1 / 30) { feedAcc -= 1 / 30; demoT += 1 / 30; M.trackFrame(demoT, frameBuf, kind); M.onAudio(frameBuf, simT - feedAcc); }
+  }
+  if (window.wallpaperRegisterAudioListener) window.wallpaperRegisterAudioListener(a => { if (!usingSim()) M.onAudio(a, performance.now() / 1000); });
+  if (srcMode === 'mic') startMic();
+  async function startMic() {                                // for testing in a browser: 64 log-spaced levels per channel, as Wallpaper Engine sends them
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const ac = new AudioContext(), an = ac.createAnalyser(); an.fftSize = 4096; an.smoothingTimeConstant = 0.4; ac.createMediaStreamSource(st).connect(an);
+      window.addEventListener('pointerdown', () => ac.resume());
+      const bins = new Float32Array(an.frequencyBinCount), out = new Float32Array(128), hz = ac.sampleRate / an.fftSize, edge = i => 30 * Math.pow(16000 / 30, i / 64);
+      setInterval(() => {
+        an.getFloatFrequencyData(bins);
+        for (let b = 0; b < 64; b++) { const i0 = Math.max(1, Math.floor(edge(b) / hz)), i1 = Math.max(i0 + 1, Math.ceil(edge(b + 1) / hz)); let mx = -200; for (let i = i0; i < i1 && i < bins.length; i++) mx = Math.max(mx, bins[i]); out[b] = out[b + 64] = clamp((mx + 85) / 60, 0, 1.4); }
+        if (!script) M.onAudio(out, performance.now() / 1000);
+      }, 1000 / 30);
+    } catch (e) { console.warn('Cymatics: no microphone', e); }
+  }
+
+  // ---------------- the plate: turns slowly, its centre wanders over the screen (burn-in) ----------------
+  const plate = { th: rand() * TAU, dir: rand() < 0.5 ? -1 : 1, dirT: 0, flipIn: 240 + 300 * rand(), shape: S.shape ? 1 : 0, asp: 0, cx: 0, cy: 0, R: 1 };
+  plate.dirT = plate.dir;
+  const spots = [[0.6 * rand() - 0.3, 0.6 * rand() - 0.3]], pan = { x: spots[0][0], y: spots[0][1], fx: spots[0][0], fy: spots[0][1], t: 1, next: 50 + 40 * rand() };
+  function nextSpot() {                                      // the one of a few random spots that lies farthest from the last few
+    let best = -1, s; for (let i = 0; i < 12; i++) { const a = rand() * TAU, q = Math.sqrt(rand()), c = [q * Math.cos(a), q * Math.sin(a)], d = Math.min(...spots.map(o => Math.hypot(o[0] - c[0], o[1] - c[1]))); if (d > best) { best = d; s = c; } }
+    spots.push(s); if (spots.length > 5) spots.shift(); pan.fx = pan.x; pan.fy = pan.y; pan.t = 0;
+  }
+  function movePlate(dt) {
+    if ((plate.flipIn -= dt) <= 0) { plate.dirT = -plate.dirT; plate.flipIn = 240 + 300 * rand(); }      // now and then it turns the other way
+    plate.dir += (plate.dirT - plate.dir) * Math.min(1, dt / 25);
+    plate.th = (plate.th + plate.dir * TAU / 600 * S.turn / 100 * (1 + 1.5 * M.m.vary) * dt) % TAU;
+    plate.shape = clamp(plate.shape + Math.sign((S.shape ? 1 : 0) - plate.shape) * dt / 3, 0, 1);
+    plate.asp = 0.055 * M.m.vary * Math.sin(time * TAU / 97);
+    if ((pan.next -= dt) <= 0) { nextSpot(); pan.next = 110 + 80 * rand(); }
+    pan.t = Math.min(1, pan.t + dt / 75); const k = smooth(0, 1, pan.t), s = spots[spots.length - 1]; pan.x = mix(pan.fx, s[0], k); pan.y = mix(pan.fy, s[1], k);
+  }
+  function view() {                                          // plate -> screen (device pixels, y up)
+    const w = S.wander / 100, R = plate.R = S.size / 100 * unit / 2, mx = Math.max(0, W / 2 - R * 1.02) * w, my = Math.max(0, H / 2 - R * 1.02) * w, d = 0.02 * unit * w;
+    plate.cx = W / 2 + pan.x * mx + d * Math.sin(time * TAU / 173); plate.cy = H / 2 + pan.y * my + d * Math.sin(time * TAU / 131 + 1);
+  }
+
+  // ---------------- colours: one palette at a time (two close neon hues), on the scale cyan - blue - violet - magenta - orange ----------------
+  const PALS = [[188, 201], [196, 212], [222, 238], [258, 274], [280, 296], [306, 322], [374, 388]];
+  const neon = h => [5, 3, 1].map(o => { const k = ((h / 60 + o) % 6 + 6) % 6; return 0.045 + 0.955 * (1 - clamp(Math.min(k, 4 - k), 0, 1)); });
+  const tone = { now: null, from: null, to: 0, t: 1, wait: 0, set: -1 };
+  function tint(dt) {
+    const k = S.colorDrift / 100;
+    if (!tone.now) { tone.to = S.palette ? S.palette - 1 : Math.floor(rand() * PALS.length); tone.set = S.palette; tone.now = PALS[tone.to].slice(); tone.from = tone.now.slice(); tone.wait = 240 + 120 * rand(); }
+    if (S.palette !== tone.set) { tone.set = S.palette; if (S.palette) { tone.from = tone.now.slice(); tone.to = S.palette - 1; tone.t = 0; tone.fast = true; } else tone.wait = 0; }
+    if (tone.t < 1) { tone.t = Math.min(1, tone.t + dt * (tone.fast ? 1 / 4 : Math.max(k, 0.05) / 90)); const e = smooth(0, 1, tone.t); tone.now = tone.from.map((h, i) => mix(h, PALS[tone.to][i], e)); if (tone.t >= 1) tone.fast = false; }
+    else if (!S.palette && (tone.wait -= dt * k) <= 0) { let n; do n = Math.floor(rand() * PALS.length); while (n === tone.to); tone.to = n; tone.from = tone.now.slice(); tone.t = 0; tone.wait = 240 + 120 * rand(); }
+  }
+  function colours() {                                       // the palette, pulled towards violet by dark music and towards cyan / white-hot orange by bright music
+    const b = S.colorMusic ? M.m.bright : 0, sway = 6 * Math.sin(time * TAU / 113) * Math.min(1, S.colorDrift / 100);
+    return tone.now.map(h => {
+      let x = h + sway; if (b < 0) x = mix(x, 266, -b * 0.55); else x = mix(x, x < 300 ? 190 : 384, b * 0.45);
+      const c = neon(x), w = Math.max(0, b) * 0.22; return c.map(v => mix(v, 1, w));
+    });
+  }
+
+  // ---------------- mouse ----------------
+  const hand = { x: 9, y: 9, vx: 0, vy: 0, t: -9, on: 0 };
+  const toPlate = e => { const dpr = window.devicePixelRatio || 1, dx = (e.clientX * dpr - plate.cx) / plate.R, dy = (H - e.clientY * dpr - plate.cy) / plate.R, c = Math.cos(plate.th), s = Math.sin(plate.th); return [c * dx + s * dy, -s * dx + c * dy]; };
+  const onUi = e => e.target.closest && e.target.closest('#panel, #gear');
+  window.addEventListener('mousemove', e => {
+    if (onUi(e)) return; const [x, y] = toPlate(e), now = performance.now() / 1000, dt = Math.max(0.004, now - hand.t);
+    if (dt < 0.2) { hand.vx = mix(hand.vx, clamp((x - hand.x) / dt, -6, 6), 0.4); hand.vy = mix(hand.vy, clamp((y - hand.y) / dt, -6, 6), 0.4); } else { hand.vx = hand.vy = 0; }
+    hand.x = x; hand.y = y; hand.t = now;
+  });
+  document.addEventListener('mouseleave', () => { hand.t = -9; });
+  window.addEventListener('mousedown', e => { if (S.click && e.button === 0 && !onUi(e)) { const [x, y] = toPlate(e); imps.push([x, y, 0.26, 2.4]); } });
+
+  // ---------------- one step ----------------
+  let time = 0, stepNo = 0;
+  const F = { h: 0, drive: 0, shape: 0, asp: 0, kick: 0.8, drift: 0.25, jit: 0.06, fric: 8, step: 0, seed: gpuSeed, nv: 0, sq: new Float32Array(32), rd: new Float32Array(32), imp: new Float32Array(16), mouse: new Float32Array(4), mouseV: new Float32Array(2) };
+  function packVoices() {                                    // the plate's modes as the shader needs them; the mix is normalised, the drive sets how hard it moves
+    const V = M.voices.slice().sort((a, b) => b.amp - a.amp).slice(0, 8); let t = 0; for (const v of V) t += v.amp * v.amp; t = Math.sqrt(t) || 1;
+    F.sq.fill(0); F.rd.fill(0); F.nv = V.length;
+    V.forEach((v, i) => { const q = modeOf(v.band, SQ), r = modeOf(v.band, RD), a = v.amp / t; F.sq.set([q[0], q[1], v.psi, a * 0.75], i * 4); F.rd.set([r[0], r[1], r[0] ? v.phi : 0, a * r[2] * 0.9], i * 4); });
+  }
+  function step(dt) {
+    dt = clamp(dt, 0, 0.1); if (!dt) return;
+    time += dt; simT += dt;
+    feedAudio(dt); M.update(dt, aclock()); movePlate(dt); tint(dt); view();
+    for (let i = later.length - 1; i >= 0; i--) if (later[i].at <= time) { imps.push(later[i].imp); later.splice(i, 1); }
+    if (!GL || !GL.ok) { imps.length = 0; return; }
+    packVoices();
+    F.drive = M.m.drive; F.shape = plate.shape; F.asp = plate.asp;
+    const since = performance.now() / 1000 - hand.t, act = since < 1.2 ? 1 : Math.max(0, 1 - (since - 1.2) / 0.8);
+    F.mouse.set([hand.x, hand.y, 0.075 * 60 / S.size, S.push / 100 * act]); F.mouseV.set([hand.vx * act, hand.vy * act]);
+    const ns = Math.max(1, Math.ceil(dt * 100 - 1e-6)); F.h = dt / ns;
+    for (let i = 0; i < ns; i++) {
+      F.imp.fill(0); if (i === 0) for (let k = 0; k < 4 && imps.length; k++) F.imp.set(imps.shift(), k * 4);
+      F.step = stepNo = (stepNo + 1) >>> 0; GL.sim(F);
+    }
+    if (imps.length > 12) imps.length = 12;
+  }
+
+  // ---------------- drawing ----------------
+  let frameNo = 0;
+  const mat = new Float32Array(4);
+  function render() {
+    if (!GL || !GL.ok) return;
+    view();
+    const c = Math.cos(plate.th), s = Math.sin(plate.th), R = plate.R, k = unit / 2160, [c1, c2] = colours();
+    mat.set([R * c, R * s, -R * s, R * c]);
+    GL.draw({ cx: plate.cx, cy: plate.cy, mat, sig: Math.max(0.55, 0.62 * S.grain / 100 * k), e: 1.0 * S.sandBright / 100 * Math.pow(300 / S.amount, 0.35), rest: S.restDim / 100,
+      blur: 1 / 40, maxL: 30 * k, shape: plate.shape, c1, c2, seed: gpuSeed, br: S.brightness / 100, glow: 0.3 * S.glow / 100, frame: frameNo++ });
+  }
+
+  // ---------------- for development: jump to a moment (buttons in the settings panel, keys 1 to 8) ----------------
+  // The sand is scattered afresh and the seconds before the moment are really simulated with the test track, so it looks as it would in a normal run.
+  const SKIPS = ['Silence', 'Held chord', 'Chord change', 'Beat', 'Big drop', 'Piano taps', 'High lace', 'Long silence'];
+  const PLAN = [[4, 10, 6], [4, 16, 0], [14, 15.1, 0], [46, 12, 0], [70, 42.4, 0], [76, 10, 0], [140, 6.5, 0], [4, 12, 70]];      // track position, seconds of music, then seconds of silence
+  function skipTo(i) {
+    const [t0, mus, sil] = PLAN[i], run = s => { for (let t = 0; t < s - 1e-6; t += 1 / 60) step(1 / 60); };
+    newMusic(); imps.length = 0; later.length = 0; feedAcc = 0; hand.t = -9; if (GL && GL.ok) GL.grains(grainCount(), true);
+    demoT = t0; script = { kind: 'demo', until: Infinity }; run(mus);
+    if (sil) { script.kind = 'silence'; run(sil); script.until = simT + 20; } else script.until = simT + 12;
+    render();
+  }
+
+  function applySetting(key) {
+    if (key === 'showPanel') updateGear(); if (!ready) return;
+    if (key === 'amount' && GL && GL.ok) GL.grains(grainCount());
+  }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Cymatics <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    html += '<h4>Skip to (for testing; keys 1-8)</h4><div class="skips">' + SKIPS.map((s, i) => `<button data-skip="${i}">${s}</button>`).join('') + '</div>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else if (d.type === 'combo') html += `<div class="row"><label>${d.label}</label><select data-k="${d.key}">${d.options.map((o, i) => `<option value="${i}">${o}</option>`).join('')}</select></div>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel. Test music: add ?audio=demo or ?audio=mic to the address.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input, select').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => { S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value); refreshLabels(); applySetting(k); save(); });
+    });
+    panel.querySelectorAll('[data-skip]').forEach(b => { b.onclick = () => skipTo(+b.dataset.skip); });
+    document.getElementById('b_reset').onclick = () => { DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } }); syncInputs(); save(); };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${d.options ? d.options[S[d.key]] : S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied'; setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() { for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; } refreshLabels(); }
+  function refreshLabels() { for (const d of DEFS) { const el = d.key && document.getElementById('v_' + d.key); if (el) el.textContent = S[d.key] + (d.unit || ''); } }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() { if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; } gear.style.display = 'block'; }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); } });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        const v = d.type === 'bool' ? !!p[d.we].value : Number(p[d.we].value);      // (a list sends its value as text)
+        if (v !== S[d.key]) { S[d.key] = v; applySetting(d.key); }
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = Math.max(0, (now - last) / 1000); last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    const m = M.m;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, ${(GL ? GL.n / 1000 : 0).toFixed(0)}k grains\n` +
+      (m.silent ? `silence ${m.silentT.toFixed(0)} s, hum band ${m.humB}` : `bands ${m.act.join(' ')}, drive ${m.drive.toFixed(2)}, jolts ${m.jolts}, taps ${m.taps}`);
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { const n = /^(Digit|Numpad)(\d)$/.exec(e.code); if (n && gearAllowed() && !e.ctrlKey && !e.metaKey && !e.altKey) { const i = +n[2] - 1; if (i >= 0 && i < SKIPS.length) skipTo(i); } });
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  resize(); tint(0); view();
+  buildPanel(); updateGear(); ready = true;
+  // warmup: simulate a few seconds first, so the sand already lies in a figure when the first frame appears
+  const warm = parseFloat(params.get('warmup') || '8'); for (let t = 0; t < warm; t += 1 / 60) step(1 / 60);
+  render();
+  window.__cy = { step, render, skipTo, S, applySetting, plate, pan, hand, imps, gl: GL, SQ, RD, modeOf,
+    get M() { return M; }, get music() { return M.m; }, get voices() { return M.voices; }, get time() { return time; }, get count() { return GL ? GL.n : 0; },
+    audio: a => M.onAudio(a, aclock()), setScript(kind, secs) { script = kind ? { kind, until: simT + (secs || Infinity) } : null; }, set demoT(v) { demoT = v; }, get demoT() { return demoT; },
+    read: () => GL.read(), readGlow: () => GL.readGlow(), setStats };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>

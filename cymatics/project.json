@@ -1,0 +1,303 @@
+{
+	"contentrating": "Everyone",
+	"description": "Glowing sand on an invisible vibrating plate, played by your music. Wherever the plate moves, the sand is shaken off; it gathers on the lines that stay still and draws a Chladni figure. A held chord draws a figure, a new chord sends the sand streaming across the black into the next one, the beat shakes it and a big drop throws it. Moving sand glows, resting sand dims. Real-time WebGL with hundreds of thousands of grains, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Music",
+		"Relaxing"
+	],
+	"title": "Cymatics (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": true,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"amount": {
+				"order": 1,
+				"text": "Amount of sand (thousand grains)",
+				"type": "slider",
+				"min": 50,
+				"max": 3000,
+				"step": 10,
+				"fraction": false,
+				"precision": 0,
+				"value": 300
+			},
+			"grain": {
+				"order": 2,
+				"text": "Grain size (%)",
+				"type": "slider",
+				"min": 50,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"sandbright": {
+				"order": 3,
+				"text": "Brightness of the sand (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"restdim": {
+				"order": 4,
+				"text": "Resting sand dims to (%)",
+				"type": "slider",
+				"min": 10,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 30
+			},
+			"glow": {
+				"order": 5,
+				"text": "Glow (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"react": {
+				"order": 6,
+				"text": "How strongly the figure reacts (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"change": {
+				"order": 7,
+				"text": "How quickly figures change (%)",
+				"type": "slider",
+				"min": 25,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"beat": {
+				"order": 8,
+				"text": "Beat shakes the sand (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"taps": {
+				"order": 9,
+				"text": "Taps on stand-out sounds (0 = off) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"pitches": {
+				"order": 10,
+				"text": "Notes drawn at once",
+				"type": "slider",
+				"min": 1,
+				"max": 3,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 2
+			},
+			"shape": {
+				"order": 11,
+				"text": "Shape of the plate",
+				"type": "combo",
+				"options": [
+					{
+						"label": "Square",
+						"value": "0"
+					},
+					{
+						"label": "Round",
+						"value": "1"
+					}
+				],
+				"value": "0"
+			},
+			"size": {
+				"order": 12,
+				"text": "Size of the figure (share of the screen height) (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 95,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"turn": {
+				"order": 13,
+				"text": "Turning speed (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"hum": {
+				"order": 14,
+				"text": "Movement in silence (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"palette": {
+				"order": 15,
+				"text": "Colours",
+				"type": "combo",
+				"options": [
+					{
+						"label": "Change by themselves",
+						"value": "0"
+					},
+					{
+						"label": "Cyan",
+						"value": "1"
+					},
+					{
+						"label": "Ice blue",
+						"value": "2"
+					},
+					{
+						"label": "Blue",
+						"value": "3"
+					},
+					{
+						"label": "Violet",
+						"value": "4"
+					},
+					{
+						"label": "Purple",
+						"value": "5"
+					},
+					{
+						"label": "Magenta",
+						"value": "6"
+					},
+					{
+						"label": "Orange",
+						"value": "7"
+					}
+				],
+				"value": "0"
+			},
+			"colordrift": {
+				"order": 16,
+				"text": "How fast the colours change (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 400,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"colormusic": {
+				"order": 17,
+				"text": "Colour follows the music (dark or bright sound)",
+				"type": "bool",
+				"value": true
+			},
+			"push": {
+				"order": 18,
+				"text": "The cursor pushes the sand (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"click": {
+				"order": 19,
+				"text": "Click flicks the sand",
+				"type": "bool",
+				"value": true
+			},
+			"wander": {
+				"order": 20,
+				"text": "Slow drift of the scene (burn-in protection) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 70
+			},
+			"brightness": {
+				"order": 21,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 22,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 23,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 24,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}
