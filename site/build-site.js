@@ -37,7 +37,9 @@ for (const w of list) {
   if (fs.existsSync(poster)) fs.copyFileSync(poster, path.join(tmp, w.id, 'preview.jpg'));
   const zip = path.join(OUT, 'downloads', w.id + '.zip');
   fs.rmSync(zip, { force: true });
-  execFileSync('zip', ['-q', '-r', '-X', zip, w.id], { cwd: tmp });
+  // zip where it exists; on Windows without it, the bsdtar that ships with Windows 10+ writes zips too
+  try { execFileSync('zip', ['-q', '-r', '-X', zip, w.id], { cwd: tmp, stdio: 'pipe' }); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; execFileSync(process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-a', '-c', '-f', zip, w.id], { cwd: tmp, stdio: 'pipe' }); }
   fs.rmSync(tmp, { recursive: true, force: true });
   w.zipSize = kb(fs.statSync(zip).size);
   w.hasClip = fs.existsSync(path.join(OUT, 'previews', w.id + '.mp4'));
@@ -74,7 +76,7 @@ const html = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OLED Backgrounds: live wallpapers on true black</title>
-<meta name="description" content="Real-time animated wallpapers made for OLED screens: jellyfish, clownfish and koi glowing on pure black. Watch them in the browser or install them in Wallpaper Engine.">
+<meta name="description" content="Real-time animated wallpapers made for OLED screens: jellyfish, koi, black holes, colliding stars, liquid metal, duck tracks and more, glowing on pure black. Watch them in the browser or install them in Wallpaper Engine.">
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="OLED Backgrounds">
 <meta property="og:description" content="Live wallpapers on true black, for OLED screens and Wallpaper Engine.">
@@ -208,7 +210,7 @@ const html = `<!DOCTYPE html>
           <ol>
             <li>Download the wallpaper and unzip it into <code>steamapps\\common\\wallpaper_engine\\projects\\myprojects</code>.</li>
             <li>Restart Wallpaper Engine. The wallpaper appears in the Installed tab, with all its settings in the properties panel.</li>
-            <li>Turn on mouse input in Wallpaper Engine's settings to stir the water and feed the fish.</li>
+            <li>Turn on mouse input in Wallpaper Engine's settings so the wallpapers react to the cursor and to clicks.</li>
           </ol>
         </div>
         <div class="step">

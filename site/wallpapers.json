@@ -1,32 +1,176 @@
 [
   {
+    "id": "duck-tracks",
+    "title": "Duck Tracks",
+    "tagline": "Ducks that write the time in footprints",
+    "description": "Invisible ducks waddle across pure black, seen only by the neon cartoon footprints they leave behind. Once a minute they break off from roaming and write the time in footprints at a random spot, hours in one colour and minutes in the other, hold it for a moment, and wander off again.",
+    "interact": [
+      "Click to scatter crumbs: the ducks come to peck them"
+    ],
+    "accent": "#3fd8ff",
+    "added": "2026-12-21",
+    "capture": {
+      "hook": "__dk",
+      "seed": 3,
+      "warmup": 4,
+      "posterAt": 3,
+      "setup": "A.S.clock = false; A.buildDucks(); A.clearPrints(); for (let i = 0; i < 60 * 8; i++) A.step(1 / 60); A.writeTime(10, 8); for (let i = 0; i < 60 * 9; i++) A.step(1 / 60)",
+      "events": {
+        "120": "A.dropFood(innerWidth * 0.3, innerHeight * 0.3)"
+      }
+    }
+  },
+  {
+    "id": "pixel-grid",
+    "title": "Pixel Grid",
+    "tagline": "Giant pixels that light up under the cursor",
+    "description": "The whole screen becomes a grid of big square pixels that glow in neon colours where the cursor passes and fade out behind it, lighting the gaps and the edges of their neighbours. After two minutes without movement every pixel flashes once and the screen goes fully black.",
+    "interact": [
+      "Move the cursor to light up pixels",
+      "Click to send a ripple across the grid"
+    ],
+    "accent": "#3dffb0",
+    "added": "2026-12-21",
+    "capture": {
+      "hook": "__pg",
+      "seed": 5,
+      "warmup": 2,
+      "posterAt": 4,
+      "setup": "const s0 = A.step; let t = 0; A.step = dt => { t += dt; A.move(A.W * (0.5 + 0.38 * Math.sin(t * 0.9)), A.H * (0.5 + 0.34 * Math.sin(t * 1.37 + 1))); s0(dt); }; for (let i = 0; i < 60 * 3; i++) A.step(1 / 60)",
+      "events": {
+        "100": "A.click(A.W * 0.62, A.H * 0.45)"
+      }
+    }
+  },
+  {
+    "id": "three-body",
+    "title": "Three Bodies",
+    "tagline": "Real gravity, orbits that never repeat",
+    "description": "Three neon bodies pull on each other with real Newtonian gravity and draw glowing orbits that never repeat, reaching almost to the edges of the screen. After a minute or more one of them is flung out, and a new trio begins in new colours.",
+    "interact": [
+      "Click to push the bodies"
+    ],
+    "accent": "#7c9bff",
+    "added": "2026-12-21",
+    "capture": {
+      "hook": "__tb",
+      "seed": 3,
+      "warmup": 50,
+      "posterAt": 4
+    }
+  },
+  {
     "id": "aquarium",
     "title": "Night Aquarium",
     "tagline": "Jellyfish and clownfish in a dark tank",
     "description": "A side view into a dark aquarium. Sea nettles and moon jellies pulse through pure black, and every pulse rolls the drifting particles into glowing vortex rings. Clownfish dart between them in bursts, leaving zigzag trails of orange light.",
-    "interact": ["Move the cursor to stir the water", "Touch a jellyfish to make it pulse", "Clownfish dart away from the cursor"],
+    "interact": [
+      "Move the cursor to stir the water",
+      "Touch a jellyfish to make it pulse",
+      "Clownfish dart away from the cursor"
+    ],
     "accent": "#ff8a3d",
     "added": "2026-12-15",
-    "capture": { "hook": "__aq", "seed": 21, "warmup": 10, "posterAt": 3 }
+    "capture": {
+      "hook": "__aq",
+      "seed": 21,
+      "warmup": 10,
+      "posterAt": 3
+    }
+  },
+  {
+    "id": "liquid-metal",
+    "title": "Liquid Metal",
+    "tagline": "Weightless drops, drawn only by their reflections",
+    "description": "Drops of liquid metal float through pure black, seen only by thin neon reflections sliding along their edges. Now and then two touch, snap together and wobble until they rest as one; large drops stretch to a thread and divide. The metal is simulated with real surface tension.",
+    "interact": [
+      "The cursor pushes and dents the drops",
+      "Click a drop to burst it"
+    ],
+    "accent": "#e05cff",
+    "added": "2026-12-17",
+    "capture": {
+      "hook": "__lm",
+      "seed": 3,
+      "warmup": 4,
+      "posterAt": 5,
+      "setup": "A.skipTo(1); for (let i = 0; i < 360; i++) A.step(1 / 60)"
+    }
+  },
+  {
+    "id": "star-collision",
+    "title": "Star Collision",
+    "tagline": "Two neon stars, a collision, a nebula",
+    "description": "Two neon stars circle each other and tear glowing gas off one another, then collide: a flash, two jets, gravitational waves and a shock wave. A nebula is left with the merged star inside, until a new star races in and it all begins again in new colours.",
+    "interact": [
+      "Click to stir up stardust"
+    ],
+    "accent": "#ff6fb5",
+    "added": "2026-12-16",
+    "capture": {
+      "hook": "__sc",
+      "seed": 4,
+      "warmup": 2,
+      "posterAt": 3,
+      "setup": "A.skipTo(6)"
+    }
+  },
+  {
+    "id": "black-hole",
+    "title": "Black Hole",
+    "tagline": "A glowing disk bent around the dark",
+    "description": "A huge black hole made of switched-off pixels, wrapped in a glowing accretion disk that its gravity bends over and under it. Stars bend into arcs, light trails spiral in, and neon planets circle in on glowing orbit lines, shed sparks and sink into the dark.",
+    "interact": [
+      "Click to drop a puff of sparks"
+    ],
+    "accent": "#ff5a3c",
+    "added": "2026-12-15",
+    "capture": {
+      "hook": "__bh",
+      "seed": 7,
+      "warmup": 8,
+      "posterAt": 3
+    }
   },
   {
     "id": "jellyfish",
     "title": "Night Jellyfish",
     "tagline": "Only the jellyfish, pulsing in the dark",
     "description": "Translucent sea nettles and moon jellies drift up through pure black and sink back down. Every pulse sheds a pair of vortices that roll the floating particles into glowing spirals, and a slow current carries everything around the tank.",
-    "interact": ["Move the cursor to stir the water", "Touch a jellyfish to make it pulse"],
+    "interact": [
+      "Move the cursor to stir the water",
+      "Touch a jellyfish to make it pulse"
+    ],
     "accent": "#5ec8ff",
     "added": "2026-12-15",
-    "capture": { "hook": "__aq", "seed": 7, "warmup": 10, "posterAt": 3 }
+    "capture": {
+      "hook": "__aq",
+      "seed": 7,
+      "warmup": 10,
+      "posterAt": 3
+    }
   },
   {
     "id": "rainbow-kois",
     "title": "Chroma Koi",
     "tagline": "Colour-shifting koi seen from above",
     "description": "Koi that slowly cycle through every colour glide through black water, parting it with soft V-shaped wakes. Floating particles light up in a fish's colour as it passes and drift back into its path.",
-    "interact": ["Click to drop food", "Koi dart away from the cursor", "Move the cursor to stir the water"],
+    "interact": [
+      "Click to drop food",
+      "Koi dart away from the cursor",
+      "Move the cursor to stir the water",
+      "Reacts to music in Wallpaper Engine"
+    ],
     "accent": "#c78bff",
     "added": "2026-12-13",
-    "capture": { "hook": "__ck", "seed": 5, "warmup": 8, "posterAt": 4, "events": { "45": "A.dropFood(innerWidth * 0.5, innerHeight * 0.5)" } }
+    "capture": {
+      "hook": "__ck",
+      "seed": 5,
+      "warmup": 8,
+      "posterAt": 4,
+      "events": {
+        "45": "A.dropFood(innerWidth * 0.5, innerHeight * 0.5)"
+      }
+    }
   }
 ]
