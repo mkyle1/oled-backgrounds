@@ -11,7 +11,7 @@
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const ROOT = path.join(__dirname, '..');
-const W = 960, H = 540, FPS = 30, SECONDS = 7, FADE = 1;
+const W = 960, H = 540, FPS = 30, FADE = 1;      // length: capture.seconds in wallpapers.json, default 7
 
 async function main() {
   const args = process.argv.slice(2);
@@ -33,7 +33,7 @@ async function main() {
       for (let i = 0; i < warm * 60; i++) { A.step(1 / 60); if (i % 4 === 3) A.render(); }
       if (setup) new Function('A', setup)(A);
     }, [w.capture.hook, w.capture.warmup || 8, w.capture.setup || '']);
-    const n = SECONDS * FPS;
+    const SECONDS = w.capture.seconds || 7, n = SECONDS * FPS;
     for (let f = 0; f < n; f++) {
       await page.evaluate(([hook, f, ev]) => {
         const A = window[hook];

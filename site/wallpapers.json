@@ -111,8 +111,9 @@
       "hook": "__sc",
       "seed": 4,
       "warmup": 2,
-      "posterAt": 3,
-      "setup": "A.skipTo(6)"
+      "seconds": 16,
+      "posterAt": 6,
+      "setup": "A.S.follow = true; A.skipTo(4); while (A.state.left > 9) A.step(1 / 60)"
     }
   },
   {
