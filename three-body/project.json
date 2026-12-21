@@ -1,0 +1,142 @@
+{
+	"contentrating": "Everyone",
+	"description": "Three neon stars pull on each other with real gravity and draw glowing, never repeating orbits across the whole screen, until one of them is flung out and a new trio begins in new colours. Click to push them. Real-time WebGL, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Space",
+		"Relaxing"
+	],
+	"title": "Three Bodies (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": false,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"fill": {
+				"order": 1,
+				"text": "Orbit size (widest orbit, % of the screen) (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 98,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 93
+			},
+			"speed": {
+				"order": 2,
+				"text": "Speed (%)",
+				"type": "slider",
+				"min": 10,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"click": {
+				"order": 3,
+				"text": "Click pushes the bodies away",
+				"type": "bool",
+				"value": true
+			},
+			"size": {
+				"order": 4,
+				"text": "Body size (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"traillen": {
+				"order": 5,
+				"text": "Trail length (s)",
+				"type": "slider",
+				"min": 1,
+				"max": 40,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 12
+			},
+			"trailwidth": {
+				"order": 6,
+				"text": "Trail width (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"trailbright": {
+				"order": 7,
+				"text": "Trail brightness (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 150,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"glow": {
+				"order": 8,
+				"text": "Neon glow (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"brightness": {
+				"order": 9,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 10,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 11,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 12,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}

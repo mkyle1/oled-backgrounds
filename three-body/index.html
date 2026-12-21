@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three Bodies</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8ef; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #2bd; margin: 0; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Orbits' },
+    { key: 'fill',       we: 'fill',       label: 'Orbit size (widest orbit, % of the screen)', min: 40, max: 98, step: 1, def: 93, unit: '%' },
+    { key: 'speed',      we: 'speed',      label: 'Speed',              min: 10, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'click',      we: 'click',      label: 'Click pushes the bodies away', type: 'bool', def: true },
+    { g: 'Bodies and trails' },
+    { key: 'size',       we: 'size',       label: 'Body size',          min: 30, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'trailLen',   we: 'traillen',   label: 'Trail length',       min: 1,  max: 40,  step: 1, def: 12, unit: ' s' },
+    { key: 'trailWidth', we: 'trailwidth', label: 'Trail width',        min: 40, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'trailBright', we: 'trailbright', label: 'Trail brightness', min: 0,  max: 150, step: 1, def: 100, unit: '%' },
+    { key: 'glow',       we: 'glow',       label: 'Neon glow',          min: 0,  max: 250, step: 1, def: 100, unit: '%' },
+    { g: 'Display' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'threebody.settings.v1';
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+  const gauss = () => (rand() + rand() + rand() - 1.5) * 1.15;
+
+  const TRIOS = [                                            // three neon colours that go together, one per body
+    ['#00e5ff', '#ff1fa8', '#ffb300'], ['#2f6bff', '#ff3b30', '#19ff8c'], ['#b026ff', '#00ffc8', '#ff6a00'],
+    ['#ff0f6b', '#3d5bff', '#c6ff00'], ['#00ff6a', '#ff2bd6', '#00a2ff'], ['#ff5e00', '#00d0ff', '#9a3cff'],
+    ['#ffd000', '#7a2bff', '#00ffb0'], ['#ff2bd6', '#00ffe1', '#4b4dff']
+  ].map(t => t.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)));
+
+  // ---------------- gravity (Newton, G = 1, in the plane) ----------------
+  // State: x, y of the three bodies, then their velocities. advance() moves it by exactly one tick. It depends on
+  // nothing but the state, so a system that was simulated ahead by the planner runs again exactly the same way
+  // (three bodies are chaotic: the smallest difference would lead somewhere else).
+  const TICK = 1 / 128, EPS2 = 0.03 * 0.03;                  // EPS2: softening, bodies that meet head-on pass through each other
+  const K = [0, 1, 2, 3].map(() => new Float64Array(12)), Q = new Float64Array(12);
+  function deriv(s, m, o) {                                  // returns the fastest pair's time scale, squared
+    o[0] = s[6]; o[1] = s[7]; o[2] = s[8]; o[3] = s[9]; o[4] = s[10]; o[5] = s[11];
+    const ax = s[2] - s[0], ay = s[3] - s[1], bx = s[4] - s[2], by = s[5] - s[3], cx = s[0] - s[4], cy = s[1] - s[5];
+    const a = ax * ax + ay * ay + EPS2, b = bx * bx + by * by + EPS2, c = cx * cx + cy * cy + EPS2;
+    const A = 1 / (a * Math.sqrt(a)), B = 1 / (b * Math.sqrt(b)), C = 1 / (c * Math.sqrt(c)), m0 = m[0], m1 = m[1], m2 = m[2];
+    o[6] = m1 * A * ax - m2 * C * cx; o[7] = m1 * A * ay - m2 * C * cy;
+    o[8] = m2 * B * bx - m0 * A * ax; o[9] = m2 * B * by - m0 * A * ay;
+    o[10] = m0 * C * cx - m1 * B * bx; o[11] = m0 * C * cy - m1 * B * by;
+    return 1 / Math.max((m0 + m1) * A, (m1 + m2) * B, (m2 + m0) * C);
+  }
+  let rkSteps = 0;                                           // work done, for the planner's budget
+  function advance(s, m) {                                   // Runge-Kutta 4, with smaller steps the closer two bodies are
+    const [k1, k2, k3, k4] = K;
+    for (let rem = TICK; rem > 1e-12;) {
+      const h = Math.min(rem, 0.07 * Math.sqrt(deriv(s, m, k1))); rem -= h; rkSteps++;
+      for (let i = 0; i < 12; i++) Q[i] = s[i] + h / 2 * k1[i]; deriv(Q, m, k2);
+      for (let i = 0; i < 12; i++) Q[i] = s[i] + h / 2 * k2[i]; deriv(Q, m, k3);
+      for (let i = 0; i < 12; i++) Q[i] = s[i] + h * k3[i]; deriv(Q, m, k4);
+      for (let i = 0; i < 12; i++) s[i] += h / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+    }
+  }
+  function energy(s, m) {
+    let e = 0;
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3; e += m[i] * (s[6 + 2 * i] ** 2 + s[7 + 2 * i] ** 2) / 2;
+      e -= m[i] * m[j] / Math.sqrt((s[2 * i] - s[2 * j]) ** 2 + (s[2 * i + 1] - s[2 * j + 1]) ** 2 + EPS2);
+    }
+    return e;
+  }
+
+  // ---------------- planner: finds systems worth watching ----------------
+  // Every three-body system here ends with one body flung out. The planner simulates random systems up to that point,
+  // in small portions while the current one is on screen, and keeps the best: it lasts long enough, its orbits reach all four edges of
+  // the screen (turned to fit best), and it isn't just a tight pair spinning. Its size on the screen follows from its widest orbits.
+  const SAMPLE = 4, PACE = 0.27, D_MIN = 45, D_MAX = 240;    // PACE: typical speed, screen heights per second
+  const path = new Float32Array(6 * 60000);
+  function randomSystem() {
+    const m = [0, 0, 0].map(() => 0.6 + 0.8 * rand()), s = new Float64Array(12), M = m[0] + m[1] + m[2];
+    for (let i = 0; i < 3; i++) { const a = rand() * TAU, r = Math.sqrt(rand()); s[2 * i] = r * Math.cos(a); s[2 * i + 1] = r * Math.sin(a); s[6 + 2 * i] = gauss(); s[7 + 2 * i] = gauss(); }
+    for (let k = 0; k < 12; k += 6) for (let c = 0; c < 2; c++) { const q = (m[0] * s[k + c] + m[1] * s[k + 2 + c] + m[2] * s[k + 4 + c]) / M; for (let i = 0; i < 3; i++) s[k + 2 * i + c] -= q; }
+    let kin = 0; for (let i = 0; i < 3; i++) kin += m[i] * (s[6 + 2 * i] ** 2 + s[7 + 2 * i] ** 2) / 2;
+    const f = Math.sqrt((0.1 + 0.5 * rand()) * (kin - energy(s, m)) / kin); for (let i = 6; i < 12; i++) s[i] *= f;
+    return { s, m };
+  }
+  function leaving(s, m) {                                   // the body that is on its way out for good, or -1
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3, k = (i + 2) % 3, mp = m[j] + m[k], at = c => s[c + 2 * i] - (m[j] * s[c + 2 * j] + m[k] * s[c + 2 * k]) / mp;
+      const x = at(0), y = at(1), u = at(6), v = at(7), r = Math.hypot(x, y), d = Math.hypot(s[2 * j] - s[2 * k], s[2 * j + 1] - s[2 * k + 1]);
+      if (r > 3 * d && r > 1 && x * u + y * v > 0 && (u * u + v * v) / 2 > (mp + m[i]) / r) return i;
+    }
+    return -1;
+  }
+  function judge(sys, n, out) {                       // n samples in path; out: the body that leaves
+    const { m } = sys, j = (out + 1) % 3, k = (out + 2) % 3, mp = m[j] + m[k];
+    const far = i => Math.hypot(path[6 * i + 2 * out] - (m[j] * path[6 * i + 2 * j] + m[k] * path[6 * i + 2 * k]) / mp, path[6 * i + 2 * out + 1] - (m[j] * path[6 * i + 2 * j + 1] + m[k] * path[6 * i + 2 * k + 1]) / mp);
+    const vOut = (far(n - 1) - far(n - 5)) / (4 * SAMPLE * TICK);
+    while (n > 8 && far(n - 2) < far(n - 1)) n--;            // what counts is the time before its last pass by the other two
+    let v2 = 0; for (let i = 6; i < 6 * n; i++) v2 += (path[i] - path[i - 6]) ** 2;
+    const v = Math.sqrt(v2 / (3 * (n - 1))) / (SAMPLE * TICK), asp = W / H; let best = null;
+    for (let q = 0; q < 24; q++) {
+      const a = q / 24 * Math.PI, c = Math.cos(a), s = Math.sin(a); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (let i = 0; i < 6 * n; i += 2) { const x = path[i] * c - path[i + 1] * s, y = path[i] * s + path[i + 1] * c; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const w = x1 - x0, h = y1 - y0, sc = Math.min(asp / w, 1 / h), reach = Math.min(w * sc / asp, h * sc);
+      if (!best || reach > best.reach) best = { c, sn: s, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w, h, sc, reach };
+    }
+    const rate = PACE / (v * best.sc), D = n * SAMPLE * TICK / rate;     // simulated time per second, and how long it lasts
+    if (D < D_MIN || D > D_MAX || vOut * best.sc * rate < 0.12) return null;
+    let tight = 0, size = 0;
+    for (let i = 0; i < 6 * n; i += 6) {
+      const d = (p, q) => Math.hypot(path[i + p] - path[i + q], path[i + p + 1] - path[i + q + 1]) * best.sc, a = d(0, 2), b = d(2, 4), e = d(4, 0);
+      if (Math.min(a, b, e) < 0.06) tight++; size += Math.max(a, b, e);
+    }
+    tight /= n; size /= n;
+    return Object.assign(best, sys, { rate, D, tight, size, score: best.reach ** 2 * size * (1 - tight) ** 2 * (0.6 + 0.4 * smooth(D_MIN, 100, D)) });
+  }
+  const planner = {
+    best: null, job: null, tried: 0,
+    *search() {
+      for (;;) {
+        const sys = randomSystem(), s = sys.s.slice(), m = sys.m; let n = 0, out = -1, mark = rkSteps; this.tried++;
+        while (n < path.length / 6 && out < 0) {
+          for (let i = 0; i < 6; i++) path[6 * n + i] = s[i];
+          n++; for (let i = 0; i < SAMPLE; i++) advance(s, m);
+          if (n % 8 === 0) out = leaving(s, m);
+          if (rkSteps - mark > 200) { yield; mark = rkSteps; }
+          if (n % 64 === 0 && Math.max(...s.slice(0, 6).map(Math.abs)) > 12) break;       // strays too far: everything else would be tiny
+        }
+        if (out >= 0 && n > 400) { const r = judge(sys, n, out); if (r && (!this.best || r.score > this.best.score)) this.best = r; }
+        yield;
+      }
+    },
+    work(steps) { this.job = this.job || this.search(); for (const end = rkSteps + steps; rkSteps < end;) this.job.next(); },
+    take() { while (!this.best) this.work(5000); const b = this.best; this.best = null; return b; },
+    reset() { this.best = null; this.job = null; }
+  };
+
+  // ---------------- a system on the screen: three bodies and their trails ----------------
+  // Screen units: 1 = the height of the screen, origin = its centre, y up.
+  const TRAIL_MAX = 6000;
+  let lastTrio = -1, time = 0;
+  class System {
+    constructor(plan) {
+      this.plan = plan; this.m = plan.m; this.s = plan.s.slice(); this.p = plan.s.slice(); this.acc = 0; this.age = 0; this.ending = 0;
+      let t; do t = Math.floor(rand() * TRIOS.length); while (t === lastTrio); lastTrio = t;
+      const o = Math.floor(rand() * 3); this.col = [0, 1, 2].map(i => TRIOS[t][(i + o) % 3]);
+      this.trails = [0, 1, 2].map(() => ({ d: new Float64Array(TRAIL_MAX * 4), a: 0, n: 0, vx: 0, vy: 0 }));      // ring buffer of x, y, time, strength
+      this.fit();
+    }
+    fit() { this.sc = S.fill / 100 * Math.min(W / H / this.plan.w, 1 / this.plan.h); }
+    sx(x, y) { return (x * this.plan.c - y * this.plan.sn - this.plan.cx) * this.sc; }
+    sy(x, y) { return (x * this.plan.sn + y * this.plan.c - this.plan.cy) * this.sc; }
+    get level() { return smooth(0, 2.5, this.age) * (this.ending ? smooth(END_T, 0, this.ending) : 1); }
+    // where body i is between the last two ticks (f 0..1): a smooth curve through both, along their velocities
+    at(i, f) {
+      const a = this.p, b = this.s, g = 1 - f, h = TICK * f * g, u = g * g * (1 + 2 * f), v = f * f * (3 - 2 * f), k = 2 * i;
+      return [u * a[k] + v * b[k] + h * (g * a[k + 6] - f * b[k + 6]), u * a[k + 1] + v * b[k + 1] + h * (g * a[k + 7] - f * b[k + 7])];
+    }
+    pos(i, f = this.acc) { const [x, y] = this.at(i, f); return [this.sx(x, y), this.sy(x, y)]; }
+    gone() { const ax = W / H / 2 + 0.06, ay = 0.56; for (let i = 0; i < 3; i++) { const [x, y] = this.pos(i); if (Math.abs(x) > ax || Math.abs(y) > ay) return true; } return false; }
+    update(dt) {
+      this.age += dt;
+      if (this.ending) this.ending += dt; else if (this.gone()) this.ending = 1e-6;
+      if (this.ending < END_T) {
+        this.acc += dt * this.plan.rate * S.speed / 100 / TICK;
+        const n = Math.floor(this.acc), lv = this.level;
+        for (let k = 1; k <= n; k++) { this.mark(time - dt * (n - k) / n, lv); this.p.set(this.s); advance(this.s, this.m); }
+        this.acc -= n;
+      }
+      for (const t of this.trails) while (t.n && time - t.d[t.a * 4 + 2] > S.trailLen) { t.a = (t.a + 1) % TRAIL_MAX; t.n--; }
+      return this.ending < END_T || this.trails.some(t => t.n > 0);
+    }
+    // Adds the last tick (p to s) to the trails: a new point where the line has bent or run far enough, and several
+    // within the tick where it bends sharply. Called before the next tick, so no point is ever ahead of the drawn body.
+    mark(now, lv) {
+      const p = this.p, s = this.s, bend = (ax, ay, bx, by) => Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+      for (let i = 0; i < 3; i++) {
+        const t = this.trails[i], k = 2 * i, x = p[k], y = p[k + 1], vx = p[k + 6], vy = p[k + 7];
+        const n = clamp(Math.ceil(Math.sqrt(Math.hypot(s[k] - x, s[k + 1] - y) * this.sc * bend(vx, vy, s[k + 6], s[k + 7]) / 0.0006)), 1, 16);
+        if (t.n && n === 1) {
+          const o = (t.a + t.n - 1) % TRAIL_MAX * 4, d = Math.hypot(x - t.d[o], y - t.d[o + 1]) * this.sc, b = bend(vx, vy, t.vx, t.vy);
+          if (d < 0.02 && d * b < 0.0006 && b < 0.3 && now - t.d[o + 2] < 0.25) continue;
+        }
+        for (let j = 0; j < n; j++) {
+          if (t.n === TRAIL_MAX) { t.a = (t.a + 1) % TRAIL_MAX; t.n--; }
+          const q = j ? this.at(i, j / n) : [x, y]; t.d.set([q[0], q[1], now, lv], (t.a + t.n++) % TRAIL_MAX * 4);
+        }
+        if (n > 1) { t.vx = s[k + 6]; t.vy = s[k + 7]; } else { t.vx = vx; t.vy = vy; }
+      }
+    }
+  }
+  const END_T = 3, PAUSE = 1.5;                              // seconds: the old system fades out; the new one starts this long after the escape
+  const systems = [];
+  let cur;
+  function nextSystem() { const p = planner.take(); cur = new System(p); systems.push(cur); }
+
+  // ---------------- mouse: a click pushes the bodies away from it ----------------
+  // A random push would often end the system at once. So a few slightly different ones are simulated ahead, and the one that
+  // keeps all three on the screen longest is used.
+  window.addEventListener('mousedown', e => {
+    if (!S.click || e.button !== 0 || cur.ending || e.target.closest('#panel, #gear')) return;
+    const h = window.innerHeight; push((e.clientX - window.innerWidth / 2) / h, 0.5 - e.clientY / h);
+  });
+  function push(cx, cy) {
+    const m = cur.m, M = m[0] + m[1] + m[2], v0 = PACE / (cur.sc * cur.plan.rate), end = rkSteps + 30000; let best = null, long = -1;
+    for (let q = 0; q < 48 && rkSteps < end; q++) {
+      const s = cur.s.slice(), f = 0.45 + 0.85 * rand(), turn = gauss() * 0.7; let px = 0, py = 0;
+      for (let i = 0; i < 3; i++) {
+        const [x, y] = cur.pos(i), dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1e-6, k = f * v0 * Math.exp(-d * d / 0.09) / d, c = Math.cos(turn), n = Math.sin(turn);
+        const u = (dx * c - dy * n) * k, v = (dx * n + dy * c) * k, pc = cur.plan.c, ps = cur.plan.sn;                  // screen -> system
+        const a = u * pc + v * ps, b = -u * ps + v * pc; s[6 + 2 * i] += a; s[7 + 2 * i] += b; px += m[i] * a; py += m[i] * b;
+      }
+      for (let i = 0; i < 3; i++) { s[6 + 2 * i] -= px / M; s[7 + 2 * i] -= py / M; }                                     // the centre of mass stays where it is
+      const t = s.slice(), ax = W / H / 2, lim = 40 * cur.plan.rate / TICK; let n = 0;
+      for (; n < lim && rkSteps < end; n++) { advance(t, m); let off = false; for (let i = 0; i < 6; i += 2) off = off || Math.abs(cur.sx(t[i], t[i + 1])) > ax || Math.abs(cur.sy(t[i], t[i + 1])) > 0.5; if (off) break; }
+      if (n > long) { long = n; best = s; }
+    }
+    cur.s.set(best);
+  }
+
+  // ---------------- WebGL2 renderer ----------------
+  const cv = document.getElementById('gl');
+  const HEAD_N = 6;                                          // pieces between the last tick and the body
+  let W = 1, H = 1, G = null;
+  const pts = new Float32Array((TRAIL_MAX + HEAD_N + 1) * 4);
+  function createGL() {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    if (!gl) return null;
+    const HEAD = `#version 300 es
+      precision highp float; uniform vec2 uRes; uniform vec3 uCol; uniform float uGlow, uBr;
+      float dither() { return fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); }
+      vec4 show(vec3 c) { return vec4(floor(max(c * uBr, 0.0) * 255.0 + dither() * step(0.15 / 255.0, max(c.r, max(c.g, c.b)))) / 255.0, 1.0); }`;
+    // trails: every piece of a trail is a capsule (distance to a line segment), drawn with MAX blending. Pieces
+    // that overlap at a joint show no seam, and a spot that is passed many times never burns out to white.
+    const TV = `#version 300 es
+      precision highp float; layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;       // x, y (px), age 0..1, strength
+      uniform vec2 uRes; uniform float uW; out vec2 vP; flat out vec4 vA, vB;
+      void main() {
+        vec2 d = aB.xy - aA.xy; float l = length(d); d = l > 1e-4 ? d / l : vec2(1.0, 0.0); float R = uW * 16.0;
+        vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+        vP = (aA.xy + aB.xy) * 0.5 + d * q.x * (l * 0.5 + R) + vec2(-d.y, d.x) * q.y * R;
+        vA = aA; vB = aB; gl_Position = vec4(vP / uRes * 2.0, 0.0, 1.0);
+        if (aA.w <= 0.0 && aB.w <= 0.0) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+      }`;
+    const TF = `${HEAD}
+      uniform float uW; in vec2 vP; flat in vec4 vA, vB; out vec4 o;
+      void main() {
+        vec2 d = vB.xy - vA.xy; float t = clamp(dot(vP - vA.xy, d) / max(dot(d, d), 1e-6), 0.0, 1.0);
+        float r = length(vP - vA.xy - d * t), age = mix(vA.z, vB.z, t), k = mix(vA.w, vB.w, t) * pow(max(1.0 - age, 0.0), 1.4);
+        float w = max(uW * (0.45 + 0.55 * (1.0 - age)), 0.7), x = r / w, e = max(1.0 - r / (uW * 16.0), 0.0);
+        float core = exp(-x * x), halo = uGlow * e * e * (0.38 * exp(-x * 0.42) + 0.13 * exp(-x * 0.14));
+        o = show(k * (uCol * (core + halo) + vec3(0.25) * core * core * smoothstep(0.12, 0.0, age)));
+      }`;
+    const BV = `#version 300 es
+      precision highp float; uniform vec2 uRes, uP; uniform float uR; out vec2 vQ;
+      void main() { vQ = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * 9.0; gl_Position = vec4((uP + vQ * uR) / uRes * 2.0, 0.0, 1.0); }`;
+    const BF = `${HEAD}
+      uniform float uR, uK; in vec2 vQ; out vec4 o;
+      void main() {                                          // a small white-hot ball with a coloured rim and a wide glow
+        float r = length(vQ), e = max(1.0 - r / 9.0, 0.0), ball = smoothstep(0.5, -0.5, (r - 1.0) * uR);
+        vec3 c = mix(mix(uCol, vec3(1.0), 0.8), uCol, smoothstep(0.1, 1.0, r)) * ball;
+        c += uCol * uGlow * e * e * (0.75 * exp(-max(r - 0.8, 0.0) * 1.5) + 0.16 * exp(-r * 0.4)) * (1.0 - 0.6 * ball);
+        o = show(c * uK);
+      }`;
+    const prog = (v, f) => {
+      const p = gl.createProgram();
+      for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) console.error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
+      gl.linkProgram(p); const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+      return { p, u };
+    };
+    const T = prog(TV, TF), B = prog(BV, BF), vao = gl.createVertexArray(), none = gl.createVertexArray(), buf = gl.createBuffer();
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, pts.byteLength, gl.DYNAMIC_DRAW);
+    for (let i = 0; i < 2; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 16, i * 16); gl.vertexAttribDivisor(i, 1); }
+    return { gl, T, B, vao, none, buf };
+  }
+  function render() {
+    if (!G || G.gl.isContextLost()) return;
+    const { gl, T, B } = G;
+    gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND);
+    for (const { p, u } of [T, B]) { gl.useProgram(p); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uGlow, S.glow / 100); gl.uniform1f(u.uBr, S.brightness / 100); }
+    gl.useProgram(T.p); gl.bindVertexArray(G.vao); gl.bindBuffer(gl.ARRAY_BUFFER, G.buf); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.uniform1f(T.u.uW, Math.max(1, 0.0021 * Math.min(W, H) * S.trailWidth / 100));
+    const br = 0.85 * S.trailBright / 100;
+    for (const sys of systems) for (let i = 0; i < 3 && br > 0; i++) {
+      const t = sys.trails[i]; let n = 0;
+      for (; n < t.n; n++) {
+        const o = (t.a + n) % TRAIL_MAX * 4, x = t.d[o], y = t.d[o + 1];
+        pts[4 * n] = sys.sx(x, y) * H; pts[4 * n + 1] = sys.sy(x, y) * H; pts[4 * n + 2] = (time - t.d[o + 2]) / S.trailLen; pts[4 * n + 3] = t.d[o + 3] * br;
+      }
+      if (n && sys.ending < END_T) for (let j = 0; j <= HEAD_N; j++) { const [x, y] = sys.pos(i, sys.acc * j / HEAD_N); pts[4 * n] = x * H; pts[4 * n + 1] = y * H; pts[4 * n + 2] = 0; pts[4 * n + 3] = sys.level * br; n++; }
+      if (n < 2) continue;
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, pts, 0, n * 4); gl.uniform3fv(T.u.uCol, sys.col[i]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n - 1);
+    }
+    gl.useProgram(B.p); gl.bindVertexArray(G.none); gl.blendEquation(gl.FUNC_ADD);
+    for (const sys of systems) if (sys.ending < END_T) for (let i = 0; i < 3; i++) {
+      const [x, y] = sys.pos(i); gl.uniform2f(B.u.uP, x * H, y * H); gl.uniform1f(B.u.uR, 0.0105 * Math.min(W, H) * Math.cbrt(sys.m[i]) * S.size / 100);
+      gl.uniform1f(B.u.uK, sys.level); gl.uniform3fv(B.u.uCol, sys.col[i]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+  }
+  cv.addEventListener('webglcontextlost', e => e.preventDefault());
+  cv.addEventListener('webglcontextrestored', () => { G = createGL(); render(); });
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1, w = Math.max(1, Math.round(window.innerWidth * dpr)), h = Math.max(1, Math.round(window.innerHeight * dpr)), old = W / H;
+    if (w === W && h === H) return;
+    W = cv.width = w; H = cv.height = h;
+    if (Math.abs(W / H / old - 1) > 0.02) planner.reset();   // the next system was chosen for another screen shape
+    systems.forEach(s => s.fit()); if (cur) render();
+  }
+
+  // ---------------- simulation ----------------
+  function step(dt) {
+    dt = Math.max(0, dt); time += dt;
+    for (let i = systems.length - 1; i >= 0; i--) if (!systems[i].update(dt)) systems.splice(i, 1);
+    if (cur.ending > PAUSE) nextSystem();
+    planner.work(Math.min(3000, 60000 * dt));                // look for the next one: about 1 ms per frame
+  }
+  function applySetting(key) {
+    if (key === 'fill') systems.forEach(s => s.fit());
+    else if (key === 'showPanel') updateGear();
+  }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Three Bodies <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_new">New system</button><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    document.getElementById('b_new').onclick = () => { if (!cur.ending) cur.ending = 1e-6; };
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } });
+      syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        S[d.key] = d.type === 'bool' ? !!p[d.we].value : p[d.we].value;
+        applySetting(d.key);
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, system ${cur.age.toFixed(0)} s of ~${cur.plan.D.toFixed(0)} s`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  resize();
+  G = createGL();
+  planner.work(400000);                                      // the first system: a short search (about 0.2 s)
+  nextSystem();
+  buildPanel(); updateGear();
+  // warmup: simulate a few seconds first, so there are trails when the first frame appears
+  for (let t = 0, warm = parseFloat(params.get('warmup') || '6'); t < warm; t += 1 / 60) step(1 / 60);
+  render();
+  window.__tb = { step, render, S, applySetting, systems, planner, push, energy, advance, randomSystem, get cur() { return cur; }, get W() { return W; }, get H() { return H; } };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>
