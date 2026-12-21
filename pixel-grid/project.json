@@ -1,0 +1,179 @@
+{
+	"contentrating": "Everyone",
+	"description": "A dark grid of big square pixels that light up in neon colours under the mouse and fade out behind it, spilling light onto their neighbours. Click to send a ripple across the grid. After 2 minutes without mouse movement every pixel flashes once and the screen turns fully black. Real-time WebGL, OLED-friendly (true #000 background, faint grid lines only while you use the mouse, and they shift slowly against burn-in), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract"
+	],
+	"title": "Pixel Grid (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": false,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"cols": {
+				"order": 1,
+				"text": "Pixels across",
+				"type": "slider",
+				"min": 8,
+				"max": 64,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 32
+			},
+			"gap": {
+				"order": 2,
+				"text": "Gap between pixels (%)",
+				"type": "slider",
+				"min": 2,
+				"max": 30,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 10
+			},
+			"round": {
+				"order": 3,
+				"text": "Rounded corners (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 50,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 16
+			},
+			"lines": {
+				"order": 4,
+				"text": "Grid lines while the mouse is used (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 35
+			},
+			"drift": {
+				"order": 5,
+				"text": "Shift the grid very slowly (against burn-in)",
+				"type": "bool",
+				"value": true
+			},
+			"fade": {
+				"order": 6,
+				"text": "Pixels fade out over (s)",
+				"type": "slider",
+				"min": 0.2,
+				"max": 10,
+				"step": 0.1,
+				"fraction": true,
+				"precision": 1,
+				"value": 1.6
+			},
+			"glow": {
+				"order": 7,
+				"text": "Glow into the gaps (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"rim": {
+				"order": 8,
+				"text": "Light on the edges of neighbours (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"huespeed": {
+				"order": 9,
+				"text": "Colour cycle speed (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 30
+			},
+			"spread": {
+				"order": 10,
+				"text": "Rainbow across the screen (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"click": {
+				"order": 11,
+				"text": "Click sends a ripple across the grid",
+				"type": "bool",
+				"value": true
+			},
+			"idle": {
+				"order": 12,
+				"text": "Flash and switch off after no mouse movement for (s)",
+				"type": "slider",
+				"min": 30,
+				"max": 600,
+				"step": 10,
+				"fraction": false,
+				"precision": 0,
+				"value": 120
+			},
+			"brightness": {
+				"order": 13,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 14,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 15,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 16,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}

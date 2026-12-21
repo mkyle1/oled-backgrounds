@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Grid</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8ef; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #2bd; margin: 0; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Grid' },
+    { key: 'cols',       we: 'cols',       label: 'Pixels across',      min: 8,  max: 64,  step: 1, def: 32 },
+    { key: 'gap',        we: 'gap',        label: 'Gap between pixels', min: 2,  max: 30,  step: 1, def: 10, unit: '%' },
+    { key: 'round',      we: 'round',      label: 'Rounded corners',    min: 0,  max: 50,  step: 1, def: 16, unit: '%' },
+    { key: 'lines',      we: 'lines',      label: 'Grid lines while the mouse is used', min: 0, max: 100, step: 1, def: 35, unit: '%' },
+    { key: 'drift',      we: 'drift',      label: 'Shift the grid very slowly (against burn-in)', type: 'bool', def: true },
+    { g: 'Light' },
+    { key: 'fade',       we: 'fade',       label: 'Pixels fade out over', min: 0.2, max: 10, step: 0.1, def: 1.6, unit: ' s' },
+    { key: 'glow',       we: 'glow',       label: 'Glow into the gaps', min: 0,  max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'rim',        we: 'rim',        label: 'Light on the edges of neighbours', min: 0, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'hueSpeed',   we: 'huespeed',   label: 'Colour cycle speed', min: 0,  max: 100, step: 1, def: 30, unit: '%' },
+    { key: 'spread',     we: 'spread',     label: 'Rainbow across the screen', min: 0, max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'click',      we: 'click',      label: 'Click sends a ripple across the grid', type: 'bool', def: true },
+    { g: 'OLED' },
+    { key: 'idle',       we: 'idle',       label: 'Flash and switch off after no mouse movement for', min: 30, max: 600, step: 10, def: 120, unit: ' s' },
+    { g: 'Display' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'pixelgrid.settings.v1';
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+  const params = new URLSearchParams(location.search);
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+  // ---------------- the grid ----------------
+  // Square cells, `cols` across; as many rows as fit (18 on a 16:9 screen at 32 across), centred. The grid also
+  // keeps one extra ring of cells around it: when it shifts against burn-in (`drift`), slivers of those show at the edges.
+  // Cell (i, j) with i in -1..cols, j in -1..rows is stored at k = (j + 1) * NX + i + 1.
+  const cv = document.getElementById('gl');
+  let W = 1, H = 1, dpr = 1, C = 1, cols = 0, rows = 0, NX = 0, NY = 0, ox = 0, oy = 0;
+  let E, R, Gc, B, F, L;                                     // per cell: energy 0..1, colour (linear rgb), fade time (s); L: what goes to the GPU
+  let time = 0;
+  function layout() {
+    cols = S.cols; C = W / cols; rows = Math.max(1, Math.ceil(H / C - 0.01));
+    const nx = cols + 2, ny = rows + 2;
+    if (nx !== NX || ny !== NY) {
+      NX = nx; NY = ny; const n = NX * NY;
+      E = new Float32Array(n); R = new Float32Array(n); Gc = new Float32Array(n); B = new Float32Array(n); F = new Float32Array(n).fill(1); L = new Float32Array(n * 4);
+      if (G) G.alloc();
+    }
+    place();
+  }
+  function place() {                                         // pixel shift: about 1/7 of a cell, over 7 and 11 minutes
+    const t = Date.now() / 1000, a = S.drift ? 0.14 * C : 0;
+    ox = (W - cols * C) / 2 + a * Math.sin(TAU * t / 420);
+    oy = (H - rows * C) / 2 + a * Math.sin(TAU * t / 660 + 1.3);
+  }
+  const cellAt = (x, y) => {                                 // device px -> k, or -1
+    const i = Math.floor((x - ox) / C), j = Math.floor((y - oy) / C);
+    return i < -1 || j < -1 || i > cols || j > rows ? -1 : (j + 1) * NX + i + 1;
+  };
+
+  // neon colours: the hue turns with time and runs across the screen
+  function hue(i, j, out, k, shift = 0) {
+    const h = time * S.hueSpeed / 100 * 0.05 + S.spread / 100 * (0.7 * i / cols + 0.3 * j / rows) + shift;
+    for (let c = 0; c < 3; c++) {
+      const v = clamp(Math.abs(((h + c / 3) % 1 + 1) % 1 * 6 - 3) - 1, 0, 1);
+      out[c] = v * v;                                        // squared: purer neon colours in linear light
+    }
+    return out;
+  }
+  const tmp = [0, 0, 0];
+  function light(k, a, rgb, fade = S.fade) {                // raise a cell to energy a, blending in the colour of the new light
+    if (a <= E[k]) return;
+    F[k] = fade;
+    const w = E[k] > 0 ? (a - E[k]) / a : 1;
+    R[k] += (rgb[0] - R[k]) * w; Gc[k] += (rgb[1] - Gc[k]) * w; B[k] += (rgb[2] - B[k]) * w; E[k] = a;
+  }
+  const ij = k => [k % NX - 1, Math.floor(k / NX) - 1];
+
+  // ---------------- mouse, ripples, idle ----------------
+  // state: 'on' (normal), 'flash' (no mouse movement for S.idle s: every pixel flashes once), 'off' (all black until the mouse moves)
+  let state = 'on', still = 0, flashT = 0, hover = -1, mx = -1, my = -1, lineK = 0;
+  const ripples = [];
+  function move(x, y) {                                      // device px
+    still = 0;
+    if (state !== 'on') { state = 'on'; flashT = 0; }
+    if (mx >= 0) {                                           // also light every cell the cursor jumped over since the last event
+      const dx = x - mx, dy = y - my, n = Math.min(400, Math.ceil(Math.hypot(dx, dy) / (C * 0.25)));
+      for (let s = 1; s < n; s++) touch(cellAt(mx + dx * s / n, my + dy * s / n));
+    }
+    mx = x; my = y; hover = cellAt(x, y); touch(hover);
+  }
+  function touch(k) { if (k >= 0) { const [i, j] = ij(k); light(k, 1, hue(i, j, tmp)); } }
+  function leave() { hover = -1; mx = my = -1; }
+  function click(x, y) {
+    move(x, y);
+    const k = cellAt(x, y); if (k < 0) return;
+    const [i, j] = ij(k);
+    ripples.push({ i, j, t: 0, max: Math.hypot(cols, rows) * 0.75 });
+  }
+  const RIPPLE_V = 14;                                       // cells per second
+
+  // ---------------- simulation ----------------
+  function step(dt) {
+    dt = Math.max(0, dt); time += dt; still += dt;
+    place();
+    const n = NX * NY;
+    for (let k = 0; k < n; k++) if (E[k] > 0) { E[k] *= Math.exp(-dt * 3 / F[k]); if (E[k] < 0.002) E[k] = 0; }   // 5% left after the cell's fade time
+    if (state === 'on' && hover >= 0) touch(hover);          // the cell under the cursor stays lit
+    for (let r = ripples.length - 1; r >= 0; r--) {          // a ring that lights the cells it passes, weaker as it grows
+      const p = ripples[r], r0 = p.t * RIPPLE_V; p.t += dt; const r1 = p.t * RIPPLE_V;
+      if (r0 > p.max) { ripples.splice(r, 1); continue; }
+      const a = 0.85 * Math.pow(1 - r0 / p.max, 1.5);
+      for (let j = -1; j <= rows; j++) for (let i = -1; i <= cols; i++) {
+        const d = Math.hypot(i - p.i, j - p.j);
+        if (d >= r0 - 0.5 && d < r1 + 0.5 && d > 0) light((j + 1) * NX + i + 1, a, hue(i, j, tmp, -d * 0.02), Math.min(S.fade, 0.3));   // short: reads as a ring
+      }
+    }
+    if (state === 'on' && still > S.idle) { state = 'flash'; flashT = 0; }
+    let flash = 0;
+    if (state === 'flash') {
+      flashT += dt;
+      flash = 0.6 * (flashT < 0.12 ? smooth(flashT / 0.12) : 1 - smooth((flashT - 0.3) / 0.7));   // 60%: a clear signal, not a glare
+      if (flashT > 0.12) { E.fill(0); ripples.length = 0; hover = -1; }   // at its peak everything is switched off underneath
+      if (flashT > 1) { state = 'off'; flash = 0; }
+    }
+    lineK = state === 'on' ? Math.min(1, lineK + dt / 1.5) : Math.max(0, lineK - dt / 0.25);
+    // what the GPU gets: colour x energy x brightness; the cell under the cursor breathes a little, so it never stands still
+    const br = S.brightness / 100; let lit = 0;
+    for (let k = 0; k < n; k++) {
+      let e = E[k];
+      if (k === hover && state === 'on') e *= 0.88 + 0.12 * Math.cos(time * 2.4);
+      e *= br; const q = k * 4;
+      L[q] = R[k] * e; L[q + 1] = Gc[k] * e; L[q + 2] = B[k] * e;
+      if (flash > 0) {
+        const [i, j] = ij(k); hue(i, j, tmp);
+        L[q] = Math.max(L[q], tmp[0] * flash * br); L[q + 1] = Math.max(L[q + 1], tmp[1] * flash * br); L[q + 2] = Math.max(L[q + 2], tmp[2] * flash * br);
+      }
+      if (L[q] + L[q + 1] + L[q + 2] > 0) lit++;
+    }
+    litCount = lit;
+  }
+  let litCount = 0;
+
+  // ---------------- drawing ----------------
+  // One full-screen pass. Each screen pixel looks at its own cell and the 8 around it: the lit face of its cell, the glow
+  // of lit cells into the gaps and onto their neighbours, and a bright rim on the edge of a cell that faces a lit neighbour.
+  // Faint grid lines show only while the mouse is in use, with a slow band of light running over them.
+  let G = null;
+  function createGL() {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    if (!gl) return null;
+    const VS = `#version 300 es
+      void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
+    const FS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      uniform sampler2D uL; uniform ivec2 uN; uniform vec2 uRes, uO; uniform float uC, uHalf, uRad, uGlow, uRim, uLine, uT; uniform vec3 uLineCol;
+      out vec4 o;
+      vec3 cell(ivec2 q) { q += 1; return (q.x < 0 || q.y < 0 || q.x >= uN.x || q.y >= uN.y) ? vec3(0.0) : texelFetch(uL, q, 0).rgb; }
+      float box(vec2 v) { vec2 q = abs(v) - uHalf + uRad; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRad; }
+      float dither() { return fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); }
+      void main() {
+        vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y), g = (p - uO) / uC, f = fract(g);
+        ivec2 id = ivec2(floor(g));
+        vec2 v = (f - 0.5) * uC;                             // from the centre of this cell, px
+        float d0 = box(v), body = smoothstep(0.7, -0.7, d0);
+        float rim = body * smoothstep(-uC * 0.07, -uC * 0.01, d0);
+        vec3 self = cell(id), c = self * body * mix(0.8, 1.0, smoothstep(uHalf * 1.1, 0.0, length(v)));
+        float gn = uC * 0.06, gf = uC * 0.3, rf = uC * 0.42;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+          ivec2 n = ivec2(x, y); vec3 l = cell(id + n);
+          if (l == vec3(0.0)) continue;
+          float d = box(v - vec2(n) * uC);
+          if (d > 0.0) c += l * uGlow * (0.5 * exp(-d / gn) + 0.22 * exp(-d / gf)) * (1.0 - body * 0.5);
+          if (n != ivec2(0)) c += l * uRim * 0.65 * rim * exp(-max(d, 0.0) / rf);
+        }
+        if (uLine > 0.0) {                                   // thin line in the middle of the gap
+          float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * uC, w = max(0.55, uC * 0.011);
+          float band = 0.5 + 0.5 * sin(dot(g, vec2(0.36, 0.21)) - uT * 0.55);
+          c += uLineCol * uLine * smoothstep(w + 0.8, w - 0.8, e) * (0.3 + 0.7 * band * band * band);
+        }
+        float m = max(c.r, max(c.g, c.b)); if (m > 1.0) c /= m;   // keep the hue, no burning out to white
+        c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+        o = vec4(floor(c * 255.0 + dither() * step(0.6 / 255.0, max(c.r, max(c.g, c.b)))) / 255.0, 1.0);
+      }`;
+    const p = gl.createProgram();
+    for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) console.error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
+    gl.linkProgram(p); const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+    const tex = gl.createTexture(), vao = gl.createVertexArray();
+    const alloc = () => {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, NX, NY, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    };
+    return { gl, p, u, tex, vao, alloc };
+  }
+  let drewSomething = true;
+  function render() {
+    if (!G || G.gl.isContextLost()) return;
+    const { gl, u } = G, line = lineK * S.lines / 100 * 0.05;
+    const visible = litCount > 0 || line > 0;
+    if (!visible && !drewSomething) return;                  // the screen is black already: nothing to do
+    drewSomething = visible;
+    gl.viewport(0, 0, W, H);
+    gl.useProgram(G.p); gl.bindVertexArray(G.vao);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RGBA, gl.FLOAT, L);
+    const half = C * (1 - S.gap / 100) / 2;
+    gl.uniform1i(u.uL, 0); gl.uniform2i(u.uN, NX, NY); gl.uniform2f(u.uRes, W, H); gl.uniform2f(u.uO, ox, oy);
+    gl.uniform1f(u.uC, C); gl.uniform1f(u.uHalf, half); gl.uniform1f(u.uRad, half * S.round / 50);
+    gl.uniform1f(u.uGlow, S.glow / 100); gl.uniform1f(u.uRim, S.rim / 100); gl.uniform1f(u.uLine, line); gl.uniform1f(u.uT, time);
+    hue(cols / 2, rows / 2, tmp, 0.5); gl.uniform3f(u.uLineCol, 0.35 + 0.65 * tmp[0], 0.35 + 0.65 * tmp[1], 0.35 + 0.65 * tmp[2]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(window.innerWidth * dpr)), h = Math.max(1, Math.round(window.innerHeight * dpr));
+    if (w === W && h === H) return;
+    W = cv.width = w; H = cv.height = h; leave(); layout(); drewSomething = true;
+  }
+  function applySetting(key) {
+    if (key === 'cols') { leave(); layout(); }
+    else if (key === 'drift') place();
+    else if (key === 'showPanel') updateGear();
+    drewSomething = true;
+  }
+
+  // ---------------- input ----------------
+  const onUi = e => e.target && e.target.closest && e.target.closest('#panel, #gear');
+  window.addEventListener('mousemove', e => { if (onUi(e)) { still = 0; return; } move(e.clientX * dpr, e.clientY * dpr); });
+  window.addEventListener('mousedown', e => { if (e.button === 0 && !onUi(e)) { if (S.click) click(e.clientX * dpr, e.clientY * dpr); else move(e.clientX * dpr, e.clientY * dpr); } });
+  document.addEventListener('mouseleave', leave);
+  window.addEventListener('blur', leave);
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Pixel Grid <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } });
+      syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        S[d.key] = d.type === 'bool' ? !!p[d.we].value : p[d.we].value;
+        applySetting(d.key);
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, ${state}, ${litCount} cells lit, still ${still.toFixed(0)} s`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  G = createGL();
+  resize();
+  buildPanel(); updateGear();
+  if (params.has('demo')) {                                  // for the preview image: a cursor path that has just swept over the grid
+    const n = 70;
+    for (let s = 0; s <= n; s++) {
+      const t = s / n; move(W * (0.12 + 0.76 * t), H * (0.55 - 0.28 * Math.sin(t * 5.2) * (0.6 + 0.4 * t)));
+      step(1 / 60);
+    }
+    lineK = 1;
+  } else step(0);
+  render();
+  window.__pg = { step, render, S, applySetting, move, click, leave, get state() { return state; }, get E() { return E; }, get C() { return C; }, get cols() { return cols; }, get rows() { return rows; }, get W() { return W; }, get H() { return H; } };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>
