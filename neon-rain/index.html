@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Rain</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #8df; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #39c; margin: 0; }
+  .row select { width: 100%; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 4px; font: inherit; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .skips { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .skips button { background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 5px 4px; cursor: pointer; font: inherit; font-size: 12px; }
+  .skips button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Rain' },
+    { key: 'rain',       we: 'rain',       label: 'Amount of rain',                    min: 10, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'follow',     we: 'follow',     label: 'Rain follows the music',            min: 0,  max: 100, step: 1, def: 70,  unit: '%' },
+    { key: 'dropSize',   we: 'dropsize',   label: 'Size of the drops',                 min: 50, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'runOften',   we: 'runoften',   label: 'How often drops run down',          min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'trail',      we: 'trail',      label: 'Trail behind a running drop',       min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'beadLife',   we: 'beadlife',   label: 'How long small beads last',         min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'wind',       we: 'wind',       label: 'Wind',                              min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Music' },
+    { key: 'beat',       we: 'beat',       label: 'Drops run on the beat',             min: 0,  max: 100, step: 1, def: 70,  unit: '%' },
+    { key: 'bigDrops',   we: 'bigdrops',   label: 'Big drops on sounds that stand out (0 = off)', min: 0, max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'mist',       we: 'mist',       label: 'Fine mist on cymbals and hi-hats',  min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'pulse',      we: 'pulse',      label: 'City lights pulse with the music',  min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'City lights' },
+    { key: 'palette',    we: 'palette',    label: 'Colours', type: 'combo', def: 0, options: ['Change by themselves', 'Cyan to magenta', 'Ocean blue', 'Violet', 'Sunset', 'Fire and ice', 'Cyan and pink', 'Blue and orange'] },
+    { key: 'cityBright', we: 'citybright', label: 'Brightness of the city lights',     min: 20, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'lights',     we: 'lights',     label: 'Number of city lights',             min: 8,  max: 64,  step: 1, def: 44,  unit: '' },
+    { key: 'drift',      we: 'drift',      label: 'How fast the lights drift',         min: 0,  max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'colorDrift', we: 'colordrift', label: 'How fast the colours change',       min: 0,  max: 400, step: 1, def: 100, unit: '%' },
+    { g: 'Look' },
+    { key: 'rim',        we: 'rim',        label: 'Brightness of the drop edges',      min: 0,  max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'glint',      we: 'glint',      label: 'Glint on top of the drops',         min: 0,  max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'glow',       we: 'glow',       label: 'Glow',                              min: 0,  max: 300, step: 1, def: 100, unit: '%' },
+    { g: 'Mouse' },
+    { key: 'wipe',       we: 'wipe',       label: 'Drag to wipe the glass', type: 'bool', def: true },
+    { key: 'tap',        we: 'tap',        label: 'Click taps the glass', type: 'bool', def: true },
+    { g: 'Display' },
+    { key: 'wander',     we: 'wander',     label: 'Slow drift of the pane (burn-in protection)', min: 0, max: 100, step: 1, def: 70, unit: '%' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'neonrain.settings.v1';
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+  const mix = (a, b, t) => a + (b - a) * t;
+
+  // ---------------- music ----------------
+  // Everything between the markers is also run in Node by the tests (synthetic tracks through the real code), so it
+  // must not use anything defined outside it. clock() gives the time in seconds.
+  /*MUSIC*/
+  function makeMusic(S, clock) {
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), sm = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+    // Stand-out sounds: the onset detector of Chroma Koi (rainbow-kois), unchanged. Five ranges, each tracked in log terms on its
+    // loudest level: env (recent peak, falling 4/s; a rise of 0.3 above it is an onset) and floor (its background: drops at once,
+    // creeps up over ~1.5 s). Score = level - floor at an onset, bass x 0.6, plus 0.3 x a second range rising at the same moment.
+    const ONSET = [[0, 3], [3, 8], [8, 16], [16, 32], [32, 64]], ONSET_W = [0.6, 1, 1, 1, 1];
+    const M = {
+      n: 0, t: -1e9, lastDrop: -9, lastKick: -9, score: 0, kicks: 0, bigs: 0,
+      slow: 0, peak: 0.03, It: 0, I: 0,                       // loudness over a few seconds, against the loudest stretch of the last minutes
+      hiF: 0, hiPeak: 0.01, hiT: 0, hiN: 0,                   // highs (hats, cymbals)
+      baF: 0, baPeak: 0.02, baT: 0, bass: 0,                  // bass
+      bin: new Float32Array(64), ex: new Float32Array(64), lx: new Float32Array(64),     // per band: level over ~3 s, how much louder now, eased
+      on: ONSET.map(() => ({ env: -9, floor: -9, rate: 0 })), kick: { env: -9, floor: -9 }, need: 0,
+      events: [], present: false
+    };
+    M.onAudio = a => {
+      const now = clock();
+      if (now - M.t > 2) M.n = 0;                              // audio came back after a pause: warm up again
+      const first = M.n === 0, dt = first ? 1 / 30 : clamp(now - M.t, 1 / 120, 0.25); M.t = now; M.n++;
+      const v = i => (Math.min(a[i] || 0, 1.5) + Math.min(a[i + 64] || 0, 1.5)) / 2;
+      let s = 0, hi = 0, ba = 0;
+      for (let i = 0; i < 64; i++) {
+        const x = v(i); s += x; if (i >= 24) hi += x; if (i < 4) ba += x;
+        M.bin[i] = first ? x : M.bin[i] + (x - M.bin[i]) * Math.min(1, dt / 3);
+        M.ex[i] = clamp((x - M.bin[i]) / (M.bin[i] + 0.03), 0, 2);
+      }
+      s /= 64; hi /= 40; ba /= 4;
+      // rain: loudness smoothed over a few seconds, measured against the loudest stretch of the last two minutes
+      M.slow = first ? s : M.slow + (s - M.slow) * Math.min(1, dt / 2.5);
+      M.peak = Math.max(M.slow, M.peak * Math.exp(-dt / 120), 0.03);
+      M.It = clamp(M.slow / M.peak, 0, 1) * sm(0.003, 0.02, M.slow);
+      M.hiF = first ? hi : M.hiF + (hi - M.hiF) * Math.min(1, dt / 0.35);
+      M.hiPeak = Math.max(M.hiF, M.hiPeak * Math.exp(-dt / 60), 0.01);
+      M.hiT = sm(0.3, 0.8, M.hiF / M.hiPeak) * sm(0.004, 0.02, M.hiF);
+      M.baF = first ? ba : M.baF + (ba - M.baF) * Math.min(1, dt / 0.5);
+      M.baPeak = Math.max(M.baF, M.baPeak * Math.exp(-dt / 60), 0.02);
+      M.baT = clamp(M.baF / M.baPeak, 0, 1) * sm(0.01, 0.05, M.baF);
+      // kicks: the loudest of the lowest four bands jumps clearly above both its recent peak and its background
+      {
+        const k = M.kick; let x = 0; for (let i = 0; i < 2; i++) x = Math.max(x, v(i) * 2);
+        const l = Math.log(x / 2 + 0.01), rise = l - k.env;
+        k.env = first ? l : Math.max(l, k.env - 4 * dt);
+        k.floor = l < k.floor || first ? l : k.floor + (l - k.floor) * Math.min(1, dt / 1.5);
+        if (!first && rise > 0.25 && l - k.floor > 0.45 && x > 0.12 && now - M.lastKick > 0.2 && M.n > 10) { M.lastKick = now; M.kicks++; M.events.push({ k: 'kick', t: now, s: l - k.floor }); }
+      }
+      // big drops: onsets that stand out from their range's background
+      let s1 = 0, s2 = 0;
+      for (let b = 0; b < ONSET.length; b++) {
+        const o = M.on[b], [i0, i1] = ONSET[b]; let x = 0;
+        for (let i = i0; i < i1; i++) x = Math.max(x, v(i) * 2);
+        const l = Math.log(x / 2 + 0.01), rise = l - o.env;
+        o.env = first ? l : Math.max(l, o.env - 4 * dt);
+        o.floor = l < o.floor || first ? l : o.floor + (l - o.floor) * Math.min(1, dt / 1.5);
+        o.rate *= Math.exp(-dt / 4);                            // onsets per second in this range, lately
+        if (rise > 0.3) {
+          o.rate += 1 / 4;
+          // A sound that keeps coming back (hats, a steady snare, the kick) is part of the groove, not something that stands out.
+          const sc = (l - o.floor) * ONSET_W[b] / (1 + 1.5 * Math.max(0, o.rate - 0.5));
+          if (sc > s1) { s2 = s1; s1 = sc; } else if (sc > s2) s2 = sc;
+        }
+      }
+      M.need *= Math.exp(-dt / 8);                              // each big drop raises the bar a little for the next few seconds
+      const score = M.score = s1 + 0.3 * s2, need = 1 + 1.2 * (1 - S.bigDrops / 100) + M.need;
+      if (S.bigDrops > 0 && M.n > 45 && score > need && now - M.lastDrop > 1.2) { M.lastDrop = now; M.bigs++; M.need += 0.15; M.events.push({ k: 'big', t: now, s: score, two: score > need * 1.6 }); }
+      if (M.events.length > 32) M.events.splice(0, M.events.length - 32);
+    };
+    // every frame: ease everything that drives the picture (audio comes ~30 times a second, frames 30-144)
+    M.update = dt => {
+      const on = M.present = clock() - M.t < 0.5;            // no audio for half a second: drizzle, calm lights
+      const e = (x, to, up, down) => x + (to - x) * Math.min(1, dt / (to > x ? up : down));
+      M.I = e(M.I, on ? M.It : 0, 1.5, 4);
+      M.hiN = e(M.hiN, on ? M.hiT : 0, 0.15, 0.6);
+      M.bass = e(M.bass, on ? M.baT : 0, 0.1, 0.5);
+      for (let i = 0; i < 64; i++) { const w = on ? M.ex[i] : 0; M.lx[i] += (w - M.lx[i]) * Math.min(1, dt * (w > M.lx[i] ? 10 : 2.5)); }
+    };
+
+    // ---- a built-in test track (?audio=demo): 120 s, looped. Lo-fi beat, a loud chorus, a breakdown and a drop, piano over silence, hats on and off.
+    const BEAT = 0.75, LEN = 120;
+    //               start kick pat snare hats div  pad  bass piano bed (the rest of the mix: guitars, vocals, reverb)
+    const SEC = [[0,   0,   0, 0,   0,    0, 0,    0,   0.55, 0],
+                 [14,  0.42, 1, 0.3, 0.16, 2, 0.07, 0.22, 0,   0.05],
+                 [40,  0.95, 2, 0.7, 0.45, 4, 0.30, 0.65, 0,   0.14],
+                 [58,  0,   0, 0,   0,    0, 0.09, 0,   0.35, 0.02],
+                 [72,  0,   0, 0.5, 0.30, 2, 0.20, 0,   0,    0.06],
+                 [76,  1.0, 2, 0.8, 0.50, 4, 0.36, 0.85, 0,   0.15],
+                 [96,  0.42, 1, 0.3, 0,    0, 0.07, 0.22, 0,   0.05],
+                 [108, 0,   0, 0,   0,    0, 0,    0,   0.55, 0]];
+    const sec = T => { let k = 0; while (k + 1 < SEC.length && SEC[k + 1][0] <= T) k++; return SEC[k]; };
+    const hash = n => { n = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); n ^= n >>> 13; n = Math.imul(n, 0xc2b2ae35); n ^= n >>> 16; return (n >>> 0) / 4294967296; };
+    const kickAt = b => { const T = b * BEAT, q = sec(T); if (!q[1]) return 0; if (q[2] === 2) return q[1]; const m = ((b % 4) + 4) % 4; return m === 0 || m === 2 ? q[1] : 0; };
+    M.demoKicks = (t0, t1) => { const out = []; for (let b = Math.ceil(t0 / BEAT); b * BEAT < t1; b++) { const T = ((b * BEAT) % LEN + LEN) % LEN, bb = Math.round(T / BEAT); if (kickAt(bb)) out.push(b * BEAT); } return out; };
+    M.demoSection = T => SEC.indexOf(sec(((T % LEN) + LEN) % LEN));
+    M.demo = t => {
+      const T = ((t % LEN) + LEN) % LEN, o = new Float32Array(128), q = sec(T), b = Math.floor(T / BEAT), fr = Math.floor(t * 30);
+      const add = (i, x) => { if (i >= 0 && i < 64) { o[i] += x; o[i + 64] += x * 0.95; } };
+      for (let i = 0; i < 64; i++) add(i, 0.002 + 0.002 * hash(fr * 131 + i) + q[9] * (1 - 0.6 * i / 64) * (0.75 + 0.25 * Math.sin(T * 1.3 + i * 0.7) + 0.3 * hash(fr * 17 + i)));
+      for (let k = b - 1; k <= b; k++) {                     // kick and bass on the beat grid
+        if (k < 0) continue; const dtk = T - k * BEAT, kl = kickAt(k);
+        if (kl && dtk >= 0) { const e = kl * Math.exp(-dtk / 0.11); [1, 0.9, 0.62, 0.3, 0.12, 0.06].forEach((w, i) => add(i, e * w)); }
+        const qk = sec(k * BEAT); if (qk[7] && dtk >= 0) { const e = qk[7] * Math.exp(-dtk / 0.45); add(1, e * 0.5); add(2, e * 0.45); add(3, e * 0.25); }
+        const m = ((k % 4) + 4) % 4; if (qk[3] && (m === 1 || m === 3) && dtk >= 0) { const e = qk[3] * Math.exp(-dtk / 0.1); for (let i = 6; i < 24; i++) add(i, e * (0.25 + 0.35 * hash(fr * 7 + i))); }
+      }
+      if (q[0] === 72) { const div = T < 74 ? 4 : 8, st = BEAT / div, k = Math.floor(T / st), e = (0.15 + 0.35 * (T - 72) / 4) * Math.exp(-(T - k * st) / 0.05); for (let i = 6; i < 24; i++) add(i, e * (0.3 + 0.3 * hash(fr * 5 + i))); }
+      if (q[4]) { const st = BEAT / q[5], k = Math.floor(T / st), dtk = T - k * st, e = q[4] * (k % 2 ? 0.7 : 1) * Math.exp(-dtk / 0.045); for (let i = 32; i < 62; i++) add(i, e * (0.3 + 0.5 * hash(fr * 3 + i))); }
+      if (q[6]) for (let i = 4; i < 17; i++) add(i, q[6] * (0.55 + 0.25 * Math.sin(T * 0.7 + i)) * (1 - Math.abs(i - 9) / 12));
+      if (q[8]) { const st = 1.7, k0 = Math.floor((T - q[0]) / st); for (let k = k0 - 1; k <= k0; k++) { if (k < 0) continue; const tn = q[0] + k * st, d = T - tn; if (d < 0) continue; const f = 12 + Math.floor(hash(k * 977 + q[0]) * 16), e = q[8] * (0.7 + 0.3 * hash(k * 31)) * Math.exp(-d / 0.9); add(f, e); add(f + 1, e * 0.35); add(f + 9, e * 0.4); add(f + 15, e * 0.2); } }
+      if (q[0] === 58) { const st = 1.5, k0 = Math.floor((T - 58) / st); for (let k = k0 - 1; k <= k0; k++) { if (k < 0) continue; const d = T - 58 - k * st; if (d < 0) continue; const f = 14 + Math.floor(hash(k * 577) * 14), e = 0.35 * Math.exp(-d / 0.9); add(f, e); add(f + 9, e * 0.4); } }
+      return o;
+    };
+    return M;
+  }
+  /*MUSIC_END*/
+
+  let time = 0, virt = false, vclk = 0;                       // virt: the music clock follows the simulation (tests and skips)
+  const music = makeMusic(S, () => virt ? vclk : performance.now() / 1000);
+  const audioMode = params.get('audio');                      // demo | mic | (none)
+  let demoOn = audioMode === 'demo', demoT = 0, feedAcc = 0, hold = null;
+  const onAudio = a => { if (!virt) music.onAudio(a); };      // what Wallpaper Engine calls
+  if (window.wallpaperRegisterAudioListener) window.wallpaperRegisterAudioListener(onAudio);
+  if (demoOn) setInterval(() => { if (!virt) { demoT = performance.now() / 1000; music.onAudio(music.demo(demoT)); } }, 1000 / 30);
+  if (audioMode === 'mic' && navigator.mediaDevices) {         // real music in a browser: 64 log-spaced bands, fed like Wallpaper Engine
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }).then(st => {
+      const ac = new AudioContext(), an = ac.createAnalyser(); an.fftSize = 4096; an.smoothingTimeConstant = 0.5; ac.createMediaStreamSource(st).connect(an);
+      const fd = new Uint8Array(an.frequencyBinCount), hz = ac.sampleRate / an.fftSize, out = new Float32Array(128);
+      setInterval(() => {
+        an.getByteFrequencyData(fd);
+        for (let i = 0; i < 64; i++) { const a = Math.max(1, Math.floor(30 * Math.pow(16000 / 30, i / 64) / hz)), b = Math.max(a + 1, Math.floor(30 * Math.pow(16000 / 30, (i + 1) / 64) / hz)); let m = 0; for (let j = a; j < b; j++) m = Math.max(m, fd[j]); out[i] = out[i + 64] = Math.pow(m / 255, 2.2) * 1.3; }
+        onAudio(out);
+      }, 1000 / 30);
+    }).catch(e => console.warn('Neon Rain: no microphone', e));
+  }
+
+  // ---------------- the pane ----------------
+  // Units: "reference pixels": 1 = one pixel of a screen whose short side is 1080, so the look is the same at any resolution.
+  // x right, y DOWN (as rain falls). The simulation covers the screen; the drawing adds the slow drift of the whole pane.
+  let W = 1, H = 1, unit = 1, sc = 1, Wr = 1920, Hr = 1080;
+  const DMAX = 3000;
+  const X = new Float32Array(DMAX), Y = new Float32Array(DMAX), R = new Float32Array(DMAX), SP = new Float32Array(DMAX), DX = new Float32Array(DMAX), DY = new Float32Array(DMAX);
+  const PIN = new Float32Array(DMAX), WA = new Float32Array(DMAX), WP = new Float32Array(DMAX), WAX = new Float32Array(DMAX), LAND = new Float32Array(DMAX), LT = new Float32Array(DMAX), SHED = new Float32Array(DMAX), EL = new Float32Array(DMAX);
+  const ST = new Float32Array(DMAX), STA = new Float32Array(DMAX), PE = new Float32Array(DMAX), PEA = new Float32Array(DMAX);      // the lasting shape: a stretch and a pear, held by the pinned edge
+  const RUN = new Uint8Array(DMAX);
+  const TX = new Float32Array(DMAX), TY = new Float32Array(DMAX), TS = new Float32Array(DMAX), TW = new Float32Array(DMAX), TSP = new Float32Array(DMAX), TBK = new Float32Array(DMAX);      // a runner's trail: last point, length so far, width (x radius), pearl spacing (px), when it breaks up (s)
+  const TMAX = 16000, T = new Float32Array(TMAX * 12);         // trail pieces (a thin rivulet): x0, y0, x1, y1 | half width, birth (bead clock), break-up age, arc at start | pearl spacing, length, -, -
+  let nT = 0;
+  let nD = 0;
+  const BMAX = 24000, B = new Float32Array(BMAX * 4);          // beads: x, y, radius at birth, birth (on the bead clock)
+  let nB = 0, bmax = 9000, bclk = 0;
+  const BCLK = 2048;                                            // the bead clock wraps (float32 on the GPU)
+  const stats = { runs: 0, merges: 0, landed: 0, bigs: 0, beadsShed: 0, pearls: 0 };
+  const log = [];                                               // for tests: [time, kind] of runner starts, kicks, big drops
+  const note = (k, extra) => { if (log.length < 20000) log.push([time, k, demoT]); };
+  let mergedAt = -9, runMergedAt = -9;
+
+  // ---- noise (value noise, period 256: the evolving offsets wrap without a seam)
+  const HV = new Float32Array(256), PERM = new Uint8Array(256);
+  function seedNoise() { for (let i = 0; i < 256; i++) { HV[i] = rand(); PERM[i] = i; } for (let i = 255; i > 0; i--) { const j = Math.floor(rand() * (i + 1)), t = PERM[i]; PERM[i] = PERM[j]; PERM[j] = t; } }
+  function vnoise(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const X0 = xi & 255, X1 = (xi + 1) & 255, Y0 = yi & 255, Y1 = (yi + 1) & 255;
+    const a = HV[(PERM[X0] + Y0) & 255], b = HV[(PERM[X1] + Y0) & 255], c = HV[(PERM[X0] + Y1) & 255], d = HV[(PERM[X1] + Y1) & 255];
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
+  // The glass's roughness: a fixed field per pane that also creeps slowly (offsets below), so runners don't carve the same lanes for hours.
+  let roughOff = 0, latOff = 0;
+  const pinField = (x, y) => 0.62 * vnoise(x / 13 + roughOff, y / 13) + 0.38 * vnoise(x / 5.3 + 97.3, y / 5.3 + roughOff * 0.7);      // 0..1, defects that hold a drop
+  const latField = (x, y) => 2 * vnoise(x / 34 + latOff + 51.7, y / 21) - 1;                                                         // -1..1, which way a runner is drawn
+
+  // ---- grids: drops (linked lists, rebuilt every frame), beads (counting sort), wet streaks, screen use
+  const CG = 20; let gW = 1, gH = 1, gHead = new Int32Array(1); const gNext = new Int32Array(DMAX);
+  const CB = 12; let bW = 1, bH = 1, bStart = new Int32Array(2), bCell = new Int32Array(BMAX); const bIdx = new Int32Array(BMAX);
+  const CW = 10; let wW = 1, wH = 1, wet = new Float32Array(1), wetDur = new Float32Array(1), riv = new Float32Array(1);      // riv: when a rivulet last ran through a cell                  // when a cell was last wiped clear, and for how long it stays clear
+  let uW = 16, uH = 9, use = new Float32Array(16 * 9), useT = 0;
+  let rMax = 10;
+  function grids() {
+    gW = Math.ceil(Wr / CG) + 2; gH = Math.ceil(Hr / CG) + 2; gHead = new Int32Array(gW * gH);
+    bW = Math.ceil(Wr / CB) + 2; bH = Math.ceil(Hr / CB) + 2; bStart = new Int32Array(bW * bH + 1);
+    wW = Math.ceil(Wr / CW) + 1; wH = Math.ceil(Hr / CW) + 1; wet = new Float32Array(wW * wH).fill(-1e4); wetDur = new Float32Array(wW * wH).fill(1); riv = new Float32Array(wW * wH).fill(-1e4);
+    uW = 16; uH = Math.max(4, Math.round(16 * Hr / Wr)); use = new Float32Array(uW * uH);
+  }
+  const gcell = (x, y) => clamp(Math.floor(x / CG) + 1, 0, gW - 1) + clamp(Math.floor(y / CG) + 1, 0, gH - 1) * gW;
+  function gIns(i) { const c = gcell(X[i], Y[i]); gNext[i] = gHead[c]; gHead[c] = i; }
+  function gridBuild() { gHead.fill(-1); rMax = 4; for (let i = 0; i < nD; i++) if (R[i] > 0) { gIns(i); if (R[i] > rMax) rMax = R[i]; } }
+  // first drop (other than i) that touches a circle; k scales the contact distance
+  function touching(x, y, r, i, k) {
+    const reach = r + rMax * 1.5 + CG, x0 = clamp(Math.floor((x - reach) / CG) + 1, 0, gW - 1), x1 = clamp(Math.floor((x + reach) / CG) + 1, 0, gW - 1), y0 = clamp(Math.floor((y - reach) / CG) + 1, 0, gH - 1), y1 = clamp(Math.floor((y + reach) / CG) + 1, 0, gH - 1);
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) for (let j = gHead[cx + cy * gW]; j >= 0; j = gNext[j]) {
+      if (j === i || R[j] <= 0) continue; const ex = X[j] - x, ey = Y[j] - y, d = (r + R[j]) * k; if (ex * ex + ey * ey < d * d) return j;
+    }
+    return -1;
+  }
+  function beadGrid() {
+    bStart.fill(0); const n = bW * bH;
+    for (let i = 0; i < nB; i++) { const c = clamp(Math.floor(B[i * 4] / CB) + 1, 0, bW - 1) + clamp(Math.floor(B[i * 4 + 1] / CB) + 1, 0, bH - 1) * bW; bCell[i] = c; bStart[c + 1]++; }
+    for (let c = 0; c < n; c++) bStart[c + 1] += bStart[c];
+    for (let i = 0; i < nB; i++) bIdx[bStart[bCell[i]]++] = i;
+    for (let c = n; c > 0; c--) bStart[c] = bStart[c - 1]; bStart[0] = 0;
+    bGridN = nB;
+  }
+  let bGridN = 0, E = 0.0065;                                     // E: evaporation, how fast radius^2 shrinks (ref px^2 per second)
+  const beadAge = i => { const a = bclk - B[i * 4 + 3]; return a < -1 ? a + BCLK : Math.max(a, 0); };      // (a tiny negative is float32 rounding, not a wrap)
+  const beadR = i => { const r0 = B[i * 4 + 2]; return r0 > 0 ? Math.sqrt(Math.max(0, r0 * r0 - E * beadAge(i))) : 0; };
+  // beads inside a circle are taken up (by a drop landing, growing, running or a finger): returns their volume
+  function takeBeads(x, y, r) {
+    let v = 0; const x0 = clamp(Math.floor((x - r - 2) / CB) + 1, 0, bW - 1), x1 = clamp(Math.floor((x + r + 2) / CB) + 1, 0, bW - 1), y0 = clamp(Math.floor((y - r - 2) / CB) + 1, 0, bH - 1), y1 = clamp(Math.floor((y + r + 2) / CB) + 1, 0, bH - 1);
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) { const c = cx + cy * bW; for (let k = bStart[c]; k < bStart[c + 1]; k++) {
+      const i = bIdx[k]; if (i >= bGridN || B[i * 4 + 2] <= 0) continue; const ex = B[i * 4] - x, ey = B[i * 4 + 1] - y, rb = beadR(i), d = r + rb * 0.5;
+      if (ex * ex + ey * ey < d * d) { v += rb * rb * rb; B[i * 4 + 2] = -1; }
+    } }
+    return v;
+  }
+  function addBead(x, y, r) {
+    if (r < 0.3 || x < -10 || x > Wr + 10 || y < -10 || y > Hr + 10) return;
+    let i = nB; if (nB >= bmax) { i = Math.floor(rand() * nB); } else nB++;     // full: replace a random one (never happens at normal settings)
+    B[i * 4] = x; B[i * 4 + 1] = y; B[i * 4 + 2] = r; B[i * 4 + 3] = bclk;
+  }
+  const wcell = (x, y) => clamp(Math.floor(x / CW), 0, wW - 1) + clamp(Math.floor(y / CW), 0, wH - 1) * wW;
+  function wipeMark(x, y, r, dur) { const x0 = clamp(Math.floor((x - r) / CW), 0, wW - 1), x1 = clamp(Math.floor((x + r) / CW), 0, wW - 1), y0 = clamp(Math.floor((y - r) / CW), 0, wH - 1), y1 = clamp(Math.floor((y + r) / CW), 0, wH - 1); for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) { const c = cx + cy * wW; wet[c] = time; wetDur[c] = dur; } }
+  const dryOK = (x, y) => { const c = wcell(x, y), a = (time - wet[c]) / wetDur[c]; return a >= 1 || rand() < a * a; };          // a wiped streak rains back in slowly
+
+  // ---- drops
+  function addDrop(x, y, r, land) {
+    if (nD >= DMAX) return -1;
+    const i = nD++; X[i] = x; Y[i] = y; R[i] = r; SP[i] = 0; DX[i] = 0; DY[i] = 1; RUN[i] = 0; PIN[i] = 0.78 + 0.5 * rand() * rand() + 0.12 * rand(); WA[i] = 0; WP[i] = 0; WAX[i] = 0; ST[i] = 0.02 + 0.05 * rand(); STA[i] = Math.PI / 2 + (rand() - 0.5) * 1.2; PE[i] = 0.03 * rand(); PEA[i] = rand() * TAU;
+    LAND[i] = land ? 0 : 1; LT[i] = land || 0.14; SHED[i] = 4; EL[i] = 0; gIns(i); if (r > rMax) rMax = r; return i;
+  }
+  const RC = () => 9.5 * Math.pow(100 / S.runOften, 0.35) * Math.sqrt(S.dropSize / 100);               // radius at which a drop lets go (ref px)
+  const wobF = r => TAU * 9 * Math.pow(5 / Math.max(r, 1), 1.5);          // how fast a drop of this size quivers
+  function grow(i, v) { if (v > 0) { const r = Math.cbrt(R[i] ** 3 + v); R[i] = r; if (r > rMax) rMax = r; } }
+  // i swallows j. Volume is kept; the new drop starts where the two met, stretched along the line between them, and quivers back to round.
+  function merge(i, j) {
+    const vi = R[i] ** 3, vj = R[j] ** 3, V = vi + vj, k = vj / V, ex = X[j] - X[i], ey = Y[j] - Y[i], d = Math.hypot(ex, ey), rn = Math.cbrt(V);
+    if (RUN[i]) { X[i] += ex * k * 0.8; Y[i] += ey * k * 0.5; SP[i] *= Math.sqrt(vi / V) * 0.85 + 0.15; } else { X[i] += ex * k; Y[i] += ey * k; }
+    const st = Math.min(0.42, Math.max(0, (d + R[i] + R[j]) / (2 * rn) - 1) * 0.8);
+    if (st > WA[i] * Math.abs(Math.cos(WP[i])) * 0.8) { WA[i] = st; WP[i] = 0; WAX[i] = Math.atan2(ey, ex); }
+    if (!RUN[i]) { const a = Math.atan2(ey, ex), sx = ST[i] * Math.cos(2 * STA[i]) * 0.5 + 0.32 * st * Math.cos(2 * a), sy = ST[i] * Math.sin(2 * STA[i]) * 0.5 + 0.32 * st * Math.sin(2 * a);      // part of the stretch stays: the edge is pinned where it was
+      ST[i] = Math.min(0.22, Math.hypot(sx, sy)); STA[i] = Math.atan2(sy, sx) / 2; PE[i] = Math.min(0.12, PE[i] * 0.5 + 0.25 * st * k * 2); PEA[i] = a; }
+    R[i] = rn; if (rn > rMax) rMax = rn; if (LAND[j] < 1) LAND[i] = Math.min(LAND[i], LAND[j]);
+    R[j] = 0; stats.merges++; mergedAt = time; if (RUN[i] && rn > 4) runMergedAt = time;
+    return i;
+  }
+  // which of two touching drops survives: the runner, else the bigger one
+  const keeper = (i, j) => RUN[i] && !RUN[j] ? [i, j] : RUN[j] && !RUN[i] ? [j, i] : R[i] >= R[j] ? [i, j] : [j, i];
+  function settle(i, k) {                                     // merge with everything it touches, as often as that makes it grow into more
+    for (let n = 0; n < 12 && i >= 0 && R[i] > 0; n++) {
+      const j = touching(X[i], Y[i], R[i], i, k || touchK); if (j < 0) break;
+      const [a, b] = keeper(i, j); i = merge(a, b); grow(i, takeBeads(X[i], Y[i], R[i]));
+    }
+    return i;
+  }
+  let touchK = 0.95;
+  function release(i, sp) { if (RUN[i]) return; RUN[i] = 1; ST[i] = 0; PE[i] = 0; SP[i] = sp || 0; DX[i] = 0; DY[i] = 1; SHED[i] = 3 + 4 * rand(); trailStart(i); stats.runs++; note('run'); }
+  // the rivulet a runner leaves: its width and how it later breaks into a chain of small drops (Rayleigh-Plateau: about 9 widths apart)
+  function trailStart(i) {
+    TX[i] = X[i]; TY[i] = Y[i] - R[i] * 0.5; TS[i] = 0; TW[i] = (0.09 + 0.06 * rand()) * Math.sqrt(S.trail / 100);
+    TSP[i] = R[i] * (1.7 + 1.5 * rand());      // (the thread pinches off about 9 widths apart, then the small beads drain into fewer larger ones)
+    const u = rand(); TBK[i] = u < 0.15 ? 12 + 18 * rand() : u < 0.5 ? 4 + 5 * rand() : 1.6 + 2.4 * rand();      // most break up within seconds, some stay a long rivulet
+  }
+  const trailAge = o => { const a = bclk - T[o + 5]; return a < -1 ? a + BCLK : Math.max(a, 0); };
+  function addTrail(i, x1, y1, len) {
+    if (nT >= TMAX || TW[i] <= 0) return;
+    const n = vnoise(TS[i] / 30 + TSP[i] * 7.1, i * 0.37 + 11.3), w = R[i] * TW[i] * (0.65 + 0.7 * n), v = 0.8 * w * w * len;      // (a thread of half width w holds about 0.8 w^2 per px)
+    if (v > 0.25 * R[i] ** 3) return;
+    const o = nT++ * 12; T[o] = TX[i]; T[o + 1] = TY[i]; T[o + 2] = x1; T[o + 3] = y1; T[o + 4] = w; T[o + 5] = bclk;
+    T[o + 6] = TBK[i] * (0.7 + 0.6 * vnoise(TS[i] / 60 + 3.3, TSP[i] * 3.1)); T[o + 7] = TS[i]; T[o + 8] = TSP[i]; T[o + 9] = len; T[o + 10] = 0; T[o + 11] = 0;
+    TS[i] += len; R[i] = Math.cbrt(R[i] ** 3 - v);
+    riv[wcell((TX[i] + x1) / 2, (TY[i] + y1) / 2)] = time;
+  }
+  // a rivulet piece whose time is up pinches off into small elongated drops at the bulges (where cos(2 pi arc / spacing) = 1)
+  function pearl(o) {
+    const x0 = T[o], y0 = T[o + 1], x1 = T[o + 2], y1 = T[o + 3], w = T[o + 4], s0 = T[o + 7], sp = T[o + 8], len = T[o + 9];
+    for (let a = Math.ceil(s0 / sp) * sp; a < s0 + len; a += sp) {
+      const t = (a - s0) / len, x = x0 + (x1 - x0) * t + (rand() - 0.5) * w * 1.2, y = y0 + (y1 - y0) * t, r = Math.cbrt(0.8 * w * w * sp) * (0.8 + 0.4 * rand());
+      if (!dryOK(x, y) && rand() < 0.3 || r < 1.4) continue;      // (too thin a thread just dries)
+      if (r >= 1.4) { const j = addDrop(x, y, r, 0); if (j >= 0) { ST[j] = 0.08 + 0.1 * rand(); STA[j] = Math.PI / 2 + (rand() - 0.5) * 0.4; PIN[j] *= 1.1; stats.pearls++; } }
+    }
+  }
+  function trailStep() {
+    let w = 0;
+    for (let s = 0; s < nT; s++) { const o = s * 12; if (trailAge(o) > T[o + 6]) { pearl(o); continue; } if (w !== s) T.copyWithin(w * 12, o, o + 12); w++; }
+    nT = w;
+  }
+  function trailCut(x, y, r) { let w = 0; for (let s = 0; s < nT; s++) { const o = s * 12, mx = (T[o] + T[o + 2]) / 2, my = (T[o + 1] + T[o + 3]) / 2; if ((mx - x) ** 2 + (my - y) ** 2 < r * r) continue; if (w !== s) T.copyWithin(w * 12, o, o + 12); w++; } nT = w; }
+  const rivNear = (x, y) => Math.exp(-(time - riv[wcell(x, y)]) / 40);      // 1 = a rivulet ran here just now
+
+  // ---- placing new water: prefer areas that have been empty for a while (like the koi's ROAM grid), and lean with the wind
+  const ucell = (x, y) => clamp(Math.floor(x / Wr * uW), 0, uW - 1) + clamp(Math.floor(y / Hr * uH), 0, uH - 1) * uW;
+  let windNow = 0;
+  function spot(n) {
+    let bx = 0, by = 0, bs = 1e9;
+    for (let k = 0; k < n; k++) {
+      let x = 0; for (let t = 0; t < 4; t++) { x = rand(); if (rand() < 0.5 + 0.5 * clamp(1 + windNow * 2.5 * (2 * x - 1), 0, 2) / 2) break; }      // more rain on the side the wind blows to
+      x *= Wr; const y = rand() * Hr, s = use[ucell(x, y)] * (0.7 + 0.6 * rand());
+      if (s < bs) { bs = s; bx = x; by = y; }
+    }
+    return [bx, by];
+  }
+  function rainRadius() { const u = rand(); return (rand() < 0.08 ? 0.8 + 0.5 * rand() : 1.6 + 3.4 * Math.pow(u, 1.6) + (rand() < 0.06 ? 2 + 2.5 * rand() : 0)) * S.dropSize / 100; }      // few fine beads: most rain lands as small drops
+  function rainDrop() {
+    let [x, y] = spot(2); if (!dryOK(x, y)) return;
+    const r = rainRadius();
+    if (r < 1.3) { addBead(x, y, r); return; }
+    // The pane fills up only so far (drizzle stays sparse, a downpour gets fuller): past that, rain still lands, but on drops already there.
+    if (nD > dropCap() || rand() < smooth(0.8, 1.25, nD / fill)) { if (!nD) return; const j = Math.floor(rand() * nD); if (R[j] <= 0 || RUN[j]) return; const a = rand() * TAU, d = R[j] * rand(); x = X[j] + Math.cos(a) * d; y = Y[j] + Math.sin(a) * d; }
+    const i = addDrop(x, y, r, 0.12); if (i < 0) return; stats.landed++;
+    for (let k = r > 2.2 && rand() < 0.15 ? 1 : 0; k > 0; k--) { const a = rand() * TAU, d = r * (1.6 + 2 * rand()); addBead(x + Math.cos(a) * d, y + Math.sin(a) * d, (0.3 + 0.4 * rand()) * r * 0.35); }      // a few satellites from the impact
+    grow(i, takeBeads(x, y, r)); settle(i);
+  }
+  let fill = 300;
+  const dropCap = () => Math.min(DMAX - 50, Math.round(1500 * Wr * Hr / (1920 * 1080)));                 // caps the clutter in a downpour
+  // a big drop on a sound that stands out: on free glass that was empty for a while, with a small splash ring of beads
+  function bigDrop(two) {
+    let bx = 0, by = 0, bs = -1e9; const rb = (5.2 + 2.2 * rand()) * S.dropSize / 100;
+    for (let k = 0; k < 14; k++) {
+      const x = Wr * (0.06 + 0.88 * rand()), y = Hr * (0.05 + 0.75 * rand()); let free = 1e9;
+      const reach = rb * 4; for (let j = 0; j < nD; j++) if (R[j] > 0) { const d = Math.hypot(X[j] - x, Y[j] - y) - R[j]; if (d < free) free = d; }
+      const s = Math.min(free, reach) / reach - use[ucell(x, y)] / (useMax + 1e-3) * 0.6 - ((time - wet[wcell(x, y)]) < 15 ? 0.5 : 0) + 0.15 * rand();
+      if (s > bs) { bs = s; bx = x; by = y; }
+    }
+    const i = addDrop(bx, by, rb, 0.24); if (i < 0) return; stats.bigs++; note('big'); lastBig[0] = bx; lastBig[1] = by;
+    WA[i] = 0.18; WP[i] = Math.PI / 2; WAX[i] = rand() * TAU;
+    grow(i, takeBeads(bx, by, rb * 1.1));
+    const n = 5 + Math.floor(4 * rand()), a0 = rand() * TAU;
+    for (let k = 0; k < n; k++) { const a = a0 + TAU * (k + 0.3 * rand()) / n, d = rb * (1.7 + 1.1 * rand()), r = (0.8 + 0.7 * rand()) * S.dropSize / 100; addBead(bx + Math.cos(a) * d, by + Math.sin(a) * d, r); }
+    if (rand() < 0.5) { const a = rand() * TAU, d = rb * (2 + rand()); const j = addDrop(bx + Math.cos(a) * d, by + Math.sin(a) * d, 1.4 + rand(), 0.2); if (j >= 0) settle(j); }
+    settle(i);
+    if (two) bigDrop(false);
+  }
+  const lastBig = [0, 0];
+  function mist(n) { for (let k = 0; k < n; k++) { const [x, y] = spot(1); if (dryOK(x, y)) addBead(x, y, (0.6 + 0.5 * rand()) * Math.sqrt(S.dropSize / 100)); } }
+
+  // ---- runners: stick-slip down the pane, drawn sideways by the roughness, swallowing what they touch and shedding beads
+  function runStep(i, h) {
+    const rc = RC(), r = R[i], pin = rc * PIN[i] * (0.62 + 0.5 * pinField(X[i], Y[i])) * 0.92, q = r / pin;
+    const vt = q > 1 ? 85 * Math.sqrt(1 - 1 / (q * q)) * Math.sqrt(r / rc) * (1 + 0.25 * music.bass * S.beat / 100) : 0;
+    SP[i] += (vt - SP[i]) * (1 - Math.exp(-h / (vt > SP[i] ? 0.28 : 0.05)));
+    if (vt === 0 && SP[i] < 0.6) { RUN[i] = 0; SP[i] = 0; PIN[i] = Math.max(PIN[i], r / (rc * 0.85) * 1.05); EL[i] *= 0.5; return; }     // caught: it sits until it grows again (or the next knock)
+    const mv = SP[i] * h, ay = Y[i] + R[i] * 1.6, rl = rivNear(X[i] - R[i] * 1.3, ay), rr = rivNear(X[i] + R[i] * 1.3, ay), rm = rivNear(X[i], ay);
+    let tx = windNow + 0.4 * latField(X[i], Y[i]) * (1 - 0.7 * rm) + 1.0 * (rr - rl), ty = 1;      // a fresh rivulet beside it draws it in: water runs where water ran const l = Math.hypot(tx, ty); tx /= l; ty /= l;
+    const a = Math.min(1, mv / (0.7 * r)); DX[i] += (tx - DX[i]) * a; DY[i] += (ty - DY[i]) * a; const n = Math.hypot(DX[i], DY[i]); DX[i] /= n; DY[i] /= n;
+    X[i] += DX[i] * mv; Y[i] += DY[i] * mv;
+    EL[i] += (clamp(SP[i] / 70, 0, 1) * 0.75 - EL[i]) * Math.min(1, h * 6);
+    { const bk = R[i] * (0.6 + 0.8 * EL[i]), tx1 = X[i] - DX[i] * bk, ty1 = Y[i] - DY[i] * bk, dl = Math.hypot(tx1 - TX[i], ty1 - TY[i]);      // the rivulet, drawn from the tail
+      if (dl > 4) { if (R[i] > 2.5 && S.trail > 0) addTrail(i, tx1, ty1, dl); TX[i] = tx1; TY[i] = ty1; } }
+    grow(i, takeBeads(X[i] + DX[i] * R[i] * 0.2, Y[i] + DY[i] * R[i] * 0.2, R[i] * 1.1));      // (ahead of the centre: never the beads it has just left)
+    for (let g = 0; g < 4; g++) { const j = touching(X[i], Y[i], R[i], i, 0.9); if (j < 0) break; merge(i, j); }
+    wipeMark(X[i], Y[i] - DY[i] * R[i] * 0.5, R[i] * 0.9, 20 + 20 * rand());
+    if (Y[i] - R[i] * 2 > Hr || X[i] < -3 * R[i] || X[i] > Wr + 3 * R[i]) R[i] = 0;          // gone off the pane
+  }
+
+  // ---- the pane's step
+  const cand = []; let knock = 0, knockN = 0, lastKick = -9, useMax = 0, mistAcc = 0;
+  function step(dt) {
+    dt = clamp(dt, 0, 0.1); if (dt <= 0) return;
+    if (virtHold) { if (!hold) { virtHold = false; music.t = -1e9; } else { virt = true; stepIn(dt); virt = false; return; } }
+    stepIn(dt);
+  }
+  function stepIn(dt) {
+    // the built-in track in simulated time (tests, skips): 30 frames a second, exactly on time
+    if (virt) {
+      if (demoOn || hold) {
+        feedAcc += dt;
+        while (feedAcc >= 1 / 30) { feedAcc -= 1 / 30; demoT += 1 / 30; vclk = time + dt - feedAcc; const tt = hold ? hold.t0 + ((demoT - hold.s) % (hold.t1 - hold.t0)) : demoT; music.onAudio(music.demo(tt)); }
+      }
+      vclk = time + dt;
+    }
+    if (hold && time > hold.until) hold = null;
+    time += dt; bclk = Math.fround((bclk + dt) % BCLK); music.update(dt);
+    roughOff = (roughOff + dt / 700) % 256; latOff = (latOff + dt / 520) % 256;
+    const wk = S.wind / 100; windNow = wk * 0.2 * (0.65 * Math.sin(time * TAU / 173) + 0.35 * Math.sin(time * TAU / 61 + 2));
+    E = 0.0065 * 100 / S.beadLife;
+    const bk = S.beat / 100; touchK = 0.95 + 0.1 * music.bass * bk;
+    gridBuild(); beadGrid();
+    // music events
+    while (music.events.length) {
+      const e = music.events.shift();
+      if (e.k === 'kick') { knock = Math.max(knock, bk * (0.07 + 0.05 * clamp(e.s - 0.45, 0, 1))); knockN = Math.round(1 + 2 * music.I * bk); lastKick = time; note('kick'); }      // a knock lets go only the few drops nearest to running
+      else if (e.k === 'big') bigDrop(e.two);
+    }
+    // rain: drizzle in silence, steady in the verse, a downpour in the chorus
+    const I = music.I, m = 0.45 + 3.7 * Math.pow(I, 1.6), f = S.follow / 100, rate = 3.0 * (S.rain < 100 ? Math.pow(S.rain / 100, 0.55) : S.rain / 100) * (1 + f * (m - 1)) * Wr * Hr / (1920 * 1080);
+    fill = (160 + 320 * Math.pow(I, 1.2) * S.follow / 100) * Math.sqrt(S.rain / 100) * Wr * Hr / (1920 * 1080);
+    for (let n = poisson(rate * dt); n > 0; n--) rainDrop();
+    const catchK = 0.0022 * rate / (Wr * Hr / (1920 * 1080)) / 3.0 * dt;                       // water a drop catches from the rain around it (spray, the film it sits in)
+    mistAcc += S.mist / 100 * 7 * music.hiN * dt * Wr * Hr / (1920 * 1080); while (mistAcc >= 1) { mistAcc--; mist(1); }
+    // stuck drops: evaporate, quiver, and let go when gravity beats the pinning (sooner after a knock on the beat)
+    const rc = RC(), ed = 0.03 * 100 / S.beadLife * (0.1 + 0.9 * smooth(0.15, 0.8, nD / fill)) * (1 + 12 * smooth(1.0, 2.0, nD / fill)), over = 1 / (1 + 2 * Math.max(0, nD / fill - 1));
+    // (a pane far below its usual fill dries slower, so it never empties; an over-full one, the trails' small drops, dries faster and catches less)
+    let nRun = 0; for (let i = 0; i < nD; i++) nRun += RUN[i];
+    const kn = knockN > 0 && nRun < 5 + 9 * S.rain / 100 ? knock : 0;      // never so many runners at once that they bury each other
+    const wait = time - lastKick < 1.6 && bk > 0 ? 1 + 0.12 * bk : 1;      // while a beat plays, a drop that is ready waits for the next kick
+    for (let i = 0; i < nD; i++) {
+      if (R[i] <= 0) continue;
+      if (LAND[i] < 1) LAND[i] = Math.min(1, LAND[i] + dt / LT[i]);
+      if (WA[i] > 0.002) { WP[i] += dt * wobF(R[i]); WA[i] *= Math.exp(-dt / (0.11 * Math.sqrt(R[i] / 4))); if (WP[i] > 1e4) WP[i] %= TAU; } else WA[i] = 0;
+      if (RUN[i]) continue;
+      const r2 = R[i] * R[i] - ed * (0.12 + 0.88 * smooth(4.5, 2, R[i])) * dt; if (r2 < 1.0) { R[i] = 0; continue; } R[i] = Math.sqrt(r2);      // (dries away; no dot left behind)
+      if (R[i] > 1.6) R[i] = Math.cbrt(R[i] ** 3 + catchK * over * (R[i] + 6) ** 2 * (0.6 + 0.8 * PIN[i] - 0.4));
+      EL[i] *= Math.exp(-dt * 3);
+      if (R[i] > 0.75 * rc * PIN[i] && LAND[i] >= 1) { const thr = rc * PIN[i] * (0.85 + 0.3 * pinField(X[i], Y[i])); if (R[i] > thr * wait) release(i, 2); else if (kn > 0 && R[i] > thr * (1 - kn)) cand.push(R[i] / thr, i); }
+    }
+    if (cand.length) {                                         // the knock lets go the drops nearest to running
+      const n = cand.length / 2, ord = []; for (let k = 0; k < n; k++) ord.push(k); ord.sort((a, b) => cand[2 * b] - cand[2 * a]);
+      for (let k = 0; k < n && knockN > 0; k++) { knockN--; release(cand[2 * ord[k] + 1], 8); } cand.length = 0;
+    }
+    knock *= Math.exp(-dt / 0.06); if (knock < 0.005) knockN = 0;
+    // runners, in substeps short enough that none jumps past a drop
+    for (let i = 0; i < nD; i++) {
+      if (!RUN[i] || R[i] <= 0) continue;
+      let left = dt; while (left > 1e-6 && RUN[i] && R[i] > 0) { const h = Math.min(left, 1 / 120, 0.4 * R[i] / Math.max(SP[i], 1)); runStep(i, h); left -= h; }
+      if (RUN[i] && R[i] > 0) for (let j = 0; j < nD; j++) if (j !== i && RUN[j] && R[j] > 0) { const ex = X[j] - X[i], ey = Y[j] - Y[i], d = R[i] + R[j]; if (ex * ex + ey * ey < d * d * 0.8) { const [a, b] = keeper(i, j); merge(a, b); } }
+    }
+    // bass makes drops that nearly touch run together
+    if (music.bass * bk > 0.3) for (let n = 0; n < 6; n++) { const i = Math.floor(rand() * nD); if (R[i] > 0 && !RUN[i]) settle(i); }
+    // tidy up: drop the dead, evaporated beads, and track how much each part of the screen was used
+    let w = 0; for (let i = 0; i < nD; i++) if (R[i] > 0) { if (w !== i) copyDrop(w, i); w++; } nD = w;
+    const lim = E * 1; w = 0;
+    for (let i = 0; i < nB; i++) { const o = i * 4, r0 = B[o + 2]; if (r0 > 0 && r0 * r0 > lim * beadAge(i) + 0.02) { if (w !== i) { const p = w * 4; B[p] = B[o]; B[p + 1] = B[o + 1]; B[p + 2] = r0; B[p + 3] = B[o + 3]; } w++; } } nB = w;
+    if ((useT += dt) > 0.5) { const k = Math.exp(-useT / 150); useMax = 0; for (let c = 0; c < use.length; c++) use[c] *= k; for (let i = 0; i < nD; i++) use[ucell(X[i], Y[i])] += R[i] * R[i] * useT; for (let c = 0; c < use.length; c++) useMax = Math.max(useMax, use[c]); useT = 0; }
+    trailStep();
+    hand.step(dt);
+    cityStep(dt);
+  }
+  function copyDrop(w, i) { ST[w] = ST[i]; STA[w] = STA[i]; PE[w] = PE[i]; PEA[w] = PEA[i]; X[w] = X[i]; Y[w] = Y[i]; R[w] = R[i]; SP[w] = SP[i]; DX[w] = DX[i]; DY[w] = DY[i]; PIN[w] = PIN[i]; WA[w] = WA[i]; WP[w] = WP[i]; WAX[w] = WAX[i]; LAND[w] = LAND[i]; LT[w] = LT[i]; SHED[w] = SHED[i]; EL[w] = EL[i]; RUN[w] = RUN[i]; TX[w] = TX[i]; TY[w] = TY[i]; TS[w] = TS[i]; TW[w] = TW[i]; TSP[w] = TSP[i]; TBK[w] = TBK[i]; }
+  function poisson(l) { if (l > 20) return Math.max(0, Math.round(l + Math.sqrt(l) * (rand() + rand() + rand() - 1.5) * 2)); let n = 0, p = Math.exp(-l), s = p; const u = rand(); while (u > s && n < 60) { n++; p *= l / n; s += p; } return n; }
+  function clearPane() { nD = 0; nB = 0; nT = 0; knock = 0; use.fill(0); wet.fill(-1e4); riv.fill(-1e4); gridBuild(); beadGrid(); }
+
+  // ---------------- the city behind the glass (never seen directly: only through the drops) ----------------
+  const PALETTES = [[187, 214, 278, 320], [200, 187, 228, 212], [272, 296, 226, 318], [388, 332, 372, 300], [388, 198, 376, 214], [190, 318, 206, 334], [226, 384, 262, 326]];
+  const neon = h => [5, 3, 1].map(o => { const k = ((h / 60 + o) % 6 + 6) % 6; return 0.045 + 0.955 * (1 - clamp(Math.min(k, 4 - k), 0, 1)); });
+  const LMAX = 64, lights = [];
+  const tone = { now: null, from: null, to: 0, t: 1, wait: 0, set: -1, fast: false };
+  let cityM = 400, cityT = 0;
+  function makeLights() {
+    lights.length = 0; cityM = 0.42 * 1080;
+    const cols = 8, rows = 8, cells = [];                     // spread evenly (jittered grid, shuffled), so no part of the pane stays dark for long
+    for (let k = 0; k < cols * rows; k++) cells.push(k); for (let k = cells.length - 1; k > 0; k--) { const j = Math.floor(rand() * (k + 1)); [cells[k], cells[j]] = [cells[j], cells[k]]; }
+    for (let i = 0; i < LMAX; i++) {
+      const cx = (cells[i] % cols + 0.15 + 0.7 * rand()) / cols, cy = (Math.floor(cells[i] / cols) + 0.15 + 0.7 * rand()) / rows;
+      const kind = rand() < 0.3 ? (rand() < 0.75 ? 1 : 2) : 0, lane = rand();                   // discs (lamps, windows, cars) and long blurred signs
+      lights.push({ x: -cityM + cx * (Wr + 2 * cityM), y: -cityM * 0.6 + cy * (Hr + 1.2 * cityM), vx: (lane < 0.55 ? 1 : -1) * (3 + 14 * rand() * rand()), bob: rand() * TAU,
+        rad: kind ? 14 + 12 * rand() : 30 + 70 * rand() * rand() + 20 * rand(), len: kind ? 50 + 110 * rand() : 0, kind, hue: i % 4, jit: (rand() - 0.5) * 16, band: [1 + Math.floor(rand() * 3), 4 + Math.floor(rand() * 16), 20 + Math.floor(rand() * 40)][i % 3],
+        per: 25 + 60 * rand(), ph: rand() * TAU, base: 0.55 + 0.45 * rand(), lv: i < S.lights ? 1 : 0 });
+    }
+  }
+  function cityStep(dt) {
+    const k = S.colorDrift / 100; cityT += dt;
+    if (!tone.now || S.palette !== tone.set) {
+      if (!tone.now) { tone.to = S.palette ? S.palette - 1 : Math.floor(rand() * PALETTES.length); tone.now = PALETTES[tone.to].slice(); tone.from = tone.now.slice(); tone.wait = 240 + 120 * rand(); }
+      else if (S.palette) { tone.from = tone.now.slice(); tone.to = S.palette - 1; tone.t = 0; tone.fast = true; } else tone.wait = 0;
+      tone.set = S.palette;
+    }
+    if (tone.t < 1) { tone.t = Math.min(1, tone.t + dt * (tone.fast ? 1 / 4 : Math.max(k, 0.01) / 90)); const e = smooth(0, 1, tone.t); tone.now = tone.from.map((h, i) => mix(h, PALETTES[tone.to][i], e)); if (tone.t >= 1) tone.fast = false; }
+    else if (!S.palette && (tone.wait -= dt * k) <= 0) { let n; do n = Math.floor(rand() * PALETTES.length); while (n === tone.to); tone.to = n; tone.from = tone.now.slice(); tone.t = 0; tone.wait = 240 + 120 * rand(); }
+    const sp = S.drift / 100, span = Wr + 2 * cityM;
+    for (let i = 0; i < LMAX; i++) {
+      const L = lights[i]; L.x += L.vx * sp * dt; if (L.x > Wr + cityM) L.x -= span; else if (L.x < -cityM) L.x += span;     // wraps out of reach of every drop
+      L.lv += ((i < S.lights ? 1 : 0) - L.lv) * Math.min(1, dt / 2);
+    }
+  }
+
+  // ---------------- mouse: drag wipes like a finger, a click taps the glass ----------------
+  const hand = {
+    down: false, moved: 0, x: 0, y: 0, px: 0, py: 0, side: [0, 0], acc: [0, 0], dep: [0, 0],
+    step(dt) { }
+  };
+  const onUi = e => e.target.closest && e.target.closest('#panel, #gear');
+  const toPane = e => { const dpr = window.devicePixelRatio || 1; return [(e.clientX * dpr - off[0]) / sc, (e.clientY * dpr - off[1]) / sc]; };
+  window.addEventListener('mousedown', e => { if (e.button !== 0 || onUi(e)) return; const [x, y] = toPane(e); hand.down = true; hand.moved = 0; hand.x = hand.px = x; hand.y = hand.py = y; hand.acc = [0, 0]; hand.dep = [0, 0]; });
+  window.addEventListener('mousemove', e => { if (!hand.down) return; const [x, y] = toPane(e); const d = Math.hypot(x - hand.px, y - hand.py); hand.moved += d; if (S.wipe && hand.moved > 8 && d > 0.5) { wipe(hand.px, hand.py, x, y); hand.px = x; hand.py = y; } else if (!S.wipe || hand.moved <= 8) { /* not yet a drag */ } });
+  window.addEventListener('mouseup', e => { if (!hand.down) return; hand.down = false; if (hand.moved <= 8 && S.tap && !onUi(e)) tap(hand.x, hand.y); else if (hand.moved > 8) wipeEnd(); });
+  const FW = 18;                                              // half the width of a fingertip (ref px)
+  // A stroke from a to b: drops and beads in the path are pushed aside and pile up as a line of beads along both edges.
+  function wipe(ax, ay, bx, by) {
+    const ex = bx - ax, ey = by - ay, L = Math.hypot(ex, ey); if (L < 1e-3) return; const ux = ex / L, uy = ey / L, nx = -uy, ny = ux;
+    gridBuild(); beadGrid();
+    for (let i = 0; i < nD; i++) {
+      if (R[i] <= 0) continue; const px = X[i] - ax, py = Y[i] - ay, t = clamp(px * ux + py * uy, 0, L), s = px * nx + py * ny, qx = px - ux * t, qy = py - uy * t;
+      if (qx * qx + qy * qy < (FW + R[i] * 0.4) ** 2) { hand.acc[s >= 0 ? 0 : 1] += R[i] ** 3; R[i] = 0; }
+    }
+    for (let t = 0; t <= L; t += 4) trailCut(ax + ux * t, ay + uy * t, FW + 2);
+    for (let t = 0; t <= L; t += 4) { const v = takeBeads(ax + ux * t, ay + uy * t, FW); hand.acc[0] += v / 2; hand.acc[1] += v / 2; wipeMark(ax + ux * t, ay + uy * t, FW, 60 + 30 * rand()); }
+    for (let side = 0; side < 2; side++) {                   // the pile along each edge
+      const sg = side ? -1 : 1; hand.dep[side] += L;
+      while (hand.dep[side] > 5 && hand.acc[side] > 0.5) {
+        hand.dep[side] -= 4 + 4 * rand(); const t = rand() * L, d = FW + 1.5 + rand() * 2.5, x = ax + ux * t + nx * d * sg, y = ay + uy * t + ny * d * sg;
+        const v = Math.min(hand.acc[side], 3 + 40 * rand() * rand()); hand.acc[side] -= v; const r = Math.cbrt(v);
+        if (r < 1.3) addBead(x, y, r); else { const i = addDrop(x, y, r, 0.1); if (i >= 0) { const j = settle(i, 1.0); if (j >= 0 && R[j] > RC() * 0.95) release(j, 6); } }
+      }
+    }
+    nD = compactDrops();
+  }
+  function wipeEnd() {                                         // what is left on the fingertip collects at the end of the stroke, and runs
+    for (let s = 0; s < 2; s++) if (hand.acc[s] > 30) { const r = Math.cbrt(hand.acc[s]); const i = addDrop(hand.px + (rand() - 0.5) * FW, hand.py + FW * 0.6, Math.min(r, 11), 0.15); if (i >= 0 && R[i] > RC() * 0.8) release(i, 5); hand.acc[s] = 0; }
+  }
+  function compactDrops() { let w = 0; for (let i = 0; i < nD; i++) if (R[i] > 0) { if (w !== i) copyDrop(w, i); w++; } nD = w; gridBuild(); return w; }
+  function tap(x, y) {                                        // drops near the tap quiver; the large ones let go
+    const rad = 80, rc = RC();
+    for (let i = 0; i < nD; i++) {
+      const d = Math.hypot(X[i] - x, Y[i] - y); if (d > rad || R[i] <= 0) continue; const s = 1 - d / rad;
+      WA[i] = Math.max(WA[i], 0.08 + 0.12 * s); WP[i] = Math.PI / 2; WAX[i] = Math.atan2(Y[i] - y, X[i] - x);
+      if (!RUN[i] && R[i] > rc * PIN[i] * (0.62 - 0.12 * s)) release(i, 6 + 8 * s);
+    }
+  }
+
+  // ---------------- drawing (WebGL2, float targets) ----------------
+  // 1. Every drop and bead is splatted into a water texture as a spherical cap (height in screen px), MAX-blended, so touching ones form
+  //    one surface. Outside its edge the cap goes on as a falling ramp, so the edge can be found to a fraction of a pixel.
+  // 2. One full-screen pass: where there is no water it writes black and returns. Else: normal from the height, the city behind refracted
+  //    through it (inverted, as through a lens), a thin rim lit by the city's glow on the side facing it, and a tiny glint.
+  // 3. Small bloom, hue-preserving tone mapping, dithering that never lifts black.
+  function createGL(cv) {
+    const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    if (!gl) return null;
+    const TH = 62 * Math.PI / 180, SN = Math.sin(TH).toFixed(5), CS = Math.cos(TH).toFixed(5);       // contact angle of water on glass
+    const CAP = `
+      float cap(float u, float r) { return u < 1.0 ? (sqrt(1.0 - ${SN} * ${SN} * u * u) - ${CS}) / ${SN} * r : -(u - 1.0) * ${SN} / ${CS} * r; }`;
+    const DVS = `#version 300 es
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aC;     // x, y (px, y down), radius (px), stretch | direction, quiver (signed), quiver axis | lasting stretch, axis, pear, axis
+      uniform vec2 uT; uniform float uWS; out vec2 vL; flat out vec4 vA; flat out vec4 vB; flat out vec4 vC;
+      void main() {
+        vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; float ext = aA.z * (1.0 + 1.2 * aA.w + abs(aB.z) * 1.3 + aC.x * 1.3 + aC.z * 1.3) + 3.5 / uWS;
+        vL = q * ext; vA = aA; vB = aB; vC = aC; vec2 p = (aA.xy + vL) * uWS / uT; gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+      }`;
+    const DFS = `#version 300 es
+      precision highp float; in vec2 vL; flat in vec4 vA; flat in vec4 vB; flat in vec4 vC; out vec4 o; ${CAP}
+      void main() {
+        vec2 d = vB.xy; float e = vA.w, a = dot(vL, d), b = dot(vL, vec2(-d.y, d.x));
+        a /= a > 0.0 ? 1.0 + 0.10 * e : 1.0 + 1.15 * e; b /= 1.0 - 0.16 * e;      // a runner: round heavy front, tail drawn out behind
+        float ph = atan(vL.y, vL.x), r = vA.z * (1.0 + vB.z * cos(2.0 * (ph - vB.w)) + vC.x * cos(2.0 * (ph - vC.y)) + vC.z * cos(3.0 * (ph - vC.w))), u = length(vec2(a, b)) / r;
+        float h = cap(u, r) * (1.0 + 0.35 * e * clamp(dot(vL, d) / vA.z, -1.0, 1.0));
+        o = vec4(h, u < 1.4 ? 1.0 : 0.0, 0.0, 1.0);
+      }`;
+    const BVS = `#version 300 es
+      layout(location = 0) in vec4 aA;                         // x, y (ref px), radius at birth, birth
+      uniform vec2 uT, uOff; uniform float uWS, uSc, uE, uClk; out vec2 vL; flat out vec3 vA;
+      void main() {
+        float age = uClk - aA.w; age = age < -1.0 ? age + ${BCLK}.0 : max(age, 0.0); float r = sqrt(max(aA.z * aA.z - uE * age, 0.0)) * uSc;
+        vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; float el = 1.1 + 0.35 * fract(sin(dot(aA.xy, vec2(12.9898, 78.233))) * 43758.5453), ext = r + 3.5 / uWS;
+        if (r < 0.3 * uSc) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        vL = q * ext * vec2(1.0, el); vA = vec3(r, (1.0 - 0.7 * smoothstep(60.0, 180.0, age)) * smoothstep(0.3 * uSc, 0.65 * uSc, r), el);      // older beads fade slowly; the tiniest fade out
+        vec2 p = (aA.xy * uSc + uOff + vL) * uWS / uT; gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+      }`;
+    const BFS = `#version 300 es
+      precision highp float; in vec2 vL; flat in vec3 vA; out vec4 o; ${CAP}
+      void main() { vec2 l = vL; l.y /= l.y > 0.0 ? vA.z * 0.9 : vA.z * 1.1; float u = length(l) / vA.x; o = vec4(cap(u, vA.x), u < 1.4 ? vA.y : 0.0, 0.0, 1.0); }`;      // (heavier below)
+    // a rivulet piece: a thin thread (a flatter cap across it). Near its break-up it necks between bulges, which become the drops it leaves.
+    const TVS = `#version 300 es
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB; layout(location = 2) in vec4 aC;
+      uniform vec2 uT, uOff; uniform float uWS, uSc, uClk; out vec2 vL; flat out vec4 vB; flat out float vSp;
+      void main() {
+        vec2 a = aA.xy * uSc + uOff, b = aA.zw * uSc + uOff, d = b - a; float L = length(d); vec2 ax = L > 1e-4 ? d / L : vec2(0.0, 1.0), nx = vec2(-ax.y, ax.x);
+        float w = aB.x * uSc, age = uClk - aB.y; age = age < -1.0 ? age + ${BCLK}.0 : max(age, 0.0);
+        float ext = w * 3.0 + 3.5 / uWS; vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0, l = vec2(q.x * (L * 0.5 + ext), q.y * ext);
+        vL = vec2(l.x + L * 0.5, l.y); vB = vec4(w, L, age / aB.z, aB.w * uSc); vSp = aC.x * uSc;
+        vec2 p = ((a + b) * 0.5 + ax * l.x + nx * l.y) * uWS / uT; gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+      }`;
+    const TFS = `#version 300 es
+      precision highp float; in vec2 vL; flat in vec4 vB; flat in float vSp; out vec4 o; ${CAP}
+      void main() {
+        float t = clamp(vL.x, 0.0, vB.y), ph = 0.5 + 0.5 * cos(6.2831853 * (vB.w + vL.x) / vSp), nk = smoothstep(0.5, 1.0, vB.z);
+        float w = vB.x * (1.0 - 0.2 * smoothstep(0.0, 1.0, vB.z)) * mix(1.0, 0.2 + 2.0 * ph * ph * ph, nk);      // thins as it drains, then necks
+        float u = length(vec2(vL.x - t, vL.y)) / max(w, 0.05);
+        o = vec4(cap(u, w) * 0.7, u < 1.4 ? 1.0 : 0.0, 0.0, 1.0);
+      }`;
+    const QVS = `#version 300 es
+      out vec2 vUv; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+    const CFS = `#version 300 es
+      precision highp float;
+      uniform sampler2D uW; uniform vec2 uRes, uT; uniform float uWS;
+      uniform int uN; uniform vec4 uLp[${LMAX}], uLc[${LMAX}], uLs[${LMAX}];      // x, y (px, y up), radius, brightness | colour, - | direction, half length
+      uniform float uK, uKr, uEnv, uRim, uRimW, uGlint, uGlintHi, uPx;
+      out vec4 o;
+      vec2 W(vec2 p) { return texture(uW, p * uWS / uT).rg; }
+      float dist(vec2 q, int i) { vec2 d = q - uLp[i].xy; vec4 s = uLs[i]; if (s.z > 0.0) d -= s.xy * clamp(dot(d, s.xy), -s.z, s.z); return length(d); }
+      vec3 city(vec2 q, float fw) {                            // the lights, as sharp as the lens makes them (fw: how much city one pixel sees)
+        vec3 c = vec3(0.0);
+        for (int i = 0; i < uN; i++) {
+          vec4 L = uLp[i]; if (L.w < 0.003) continue; float d = dist(q, i), s = max(0.16 * L.z, fw); if (d > L.z + s) continue;
+          float k = smoothstep(L.z + s, L.z - s, d) * (0.7 + 0.4 * smoothstep(0.2 * L.z, L.z, d));      // bokeh: a little brighter at the edge
+          c += uLc[i].rgb * L.w * k * min(1.0, 2.0 * L.z / (L.z + s));
+        }
+        return c;
+      }
+      vec3 glow(vec2 q) {                                      // the city's light, very blurred: what lights the rims
+        vec3 c = vec3(0.0);
+        for (int i = 0; i < uN; i++) { vec4 L = uLp[i]; if (L.w < 0.003) continue; float d = dist(q, i), s = uEnv + L.z; c += uLc[i].rgb * L.w * exp(-d * d / (s * s)) * (0.35 + L.z / s); }
+        return c;
+      }
+      void main() {
+        vec2 p = gl_FragCoord.xy, w = W(p); float h = w.x;
+        if (h < -2.5 * uPx) { o = vec4(0.0); return; }        // dry glass: exactly black
+        float e = 1.0 / uWS, a = W(p + vec2(e, 0.0)).x, b = W(p - vec2(e, 0.0)).x, c = W(p + vec2(0.0, e)).x, d = W(p - vec2(0.0, e)).x;
+        vec2 g = vec2(a - b, c - d) / (2.0 * e); float gm = length(g); if (gm > 4.0) { g *= 4.0 / gm; gm = 4.0; }
+        float ed = h / max(gm, 0.35), cov = clamp(ed + 0.5, 0.0, 1.0); if (cov <= 0.0) { o = vec4(0.0); return; }
+        float hxx = (a + b - 2.0 * h) / (e * e), hyy = (c + d - 2.0 * h) / (e * e);
+        vec2 q = p + uK * g;                                   // where the drop looks: tilted surface -> the city off to the other side (inverted image)
+        vec3 col = city(q, uK * max(abs(hxx), abs(hyy)) + 1.0) * 0.9;
+        vec2 out_ = -g / max(gm, 1e-3);                        // outward, toward the edge
+        float steep = smoothstep(0.15, 1.2, gm), band = exp(-max(ed, 0.0) / uRimW);
+        vec3 gf = glow(p + out_ * uKr), gb = glow(p - out_ * uKr);
+        col += max(gf - gb, 0.0) * (band * steep * uRim);   // Fresnel rim: bright on the side that faces the lights, dark on the other
+        col += glow(q) * 0.05 * steep;                         // a faint crescent of the blurred city inside the edge
+        vec3 n = normalize(vec3(-g, 1.0)), hv = normalize(vec3(-0.28, 0.5, 1.0) + vec3(0.0, 0.0, 1.0));
+        float sp = pow(max(dot(n, hv), 0.0), 320.0);
+        vec3 gc = glow(p + vec2(-0.3, 0.6) * uKr);
+        col += (gc * 1.4 + vec3(0.06 * length(gc))) * sp * uGlint * (1.0 + uGlintHi * (1.0 - smoothstep(1.0 * uPx, 3.0 * uPx, h)));
+        o = vec4(col * cov * w.y, 1.0);
+      }`;
+    // ---- bloom and the final image (as in star-collision / liquid-metal)
+    const DOWNFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uCut; out vec4 o;
+      vec3 s(float x, float y) { vec3 c = min(texture(uT, vUv + uE * vec2(x, y)).rgb, 12.0); if (uCut > 0.0) { float m = max(c.r, max(c.g, c.b)); c *= max(m - uCut, 0.0) / max(m, 1e-4); c /= 1.0 + 0.12 * m; } return c; }
+      void main() { o = vec4(0.125 * (s(-1.0, -1.0) + s(1.0, -1.0) + s(-1.0, 1.0) + s(1.0, 1.0)) + 0.125 * s(0.0, 0.0) + 0.0625 * (s(-2.0, 0.0) + s(2.0, 0.0) + s(0.0, 2.0) + s(0.0, -2.0)) + 0.03125 * (s(-2.0, -2.0) + s(2.0, -2.0) + s(-2.0, 2.0) + s(2.0, 2.0)), 0.0); }`;
+    const UPFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uE; uniform float uK; out vec4 o; vec3 s(float x, float y) { return texture(uT, vUv + uE * vec2(x, y)).rgb; }
+      void main() { o = vec4((4.0 * s(0.0, 0.0) + 2.0 * (s(1.0, 0.0) + s(-1.0, 0.0) + s(0.0, 1.0) + s(0.0, -1.0)) + s(1.0, 1.0) + s(-1.0, 1.0) + s(1.0, -1.0) + s(-1.0, -1.0)) / 16.0 * uK, 0.0); }`;
+    const ENDFS = `#version 300 es
+      precision highp float; in vec2 vUv; uniform sampler2D uT, uBl; uniform float uBr, uGlow, uFrame; out vec4 o;
+      void main() {
+        vec3 c = texture(uT, vUv).rgb + texture(uBl, vUv).rgb * uGlow;
+        float m = max(c.r, max(c.g, c.b)); if (m > 0.0) { float k = 1.0 - exp(-m * 1.15); c = mix(c / m, vec3(1.0), 0.75 * smoothstep(1.8, 9.0, m)) * k; }        // brighter, not paler: only the very brightest turns white
+        c = max(c - 0.008, 0.0) * 1.008 * uBr; float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uFrame, vec2(0.06711056, 0.00583715)))) - 0.5;
+        o = vec4(c + n / 255.0 * smoothstep(0.0, 0.006, max(c.r, max(c.g, c.b))), 1.0);       // dithered (no bands in dark gradients), but black stays exactly black
+      }`;
+
+    function compile(vs, fs) {
+      const p = gl.createProgram();
+      const sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([t, src]) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
+      gl.linkProgram(p); return { p, sh, u: null };
+    }
+    function use(P) {                                        // checked on first use, so all shaders compile in parallel
+      if (!P.u) {
+        P.u = {};
+        if (!gl.getProgramParameter(P.p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(P.p), ...P.sh.map(s => gl.getShaderInfoLog(s))); P.bad = true; }
+        else { const n = gl.getProgramParameter(P.p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P.p, i); P.u[a.name.replace('[0]', '')] = gl.getUniformLocation(P.p, a.name); } }
+      }
+      if (!P.bad) gl.useProgram(P.p);
+      return P.bad ? null : P.u;
+    }
+    const tex = (w, h, f, filter = gl.LINEAR) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, f, w, h);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    const target = (w, h, f) => {
+      const t = tex(w, h, f), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return { t, fb, w, h };
+    };
+    const drop = T => { if (T) { gl.deleteTexture(T.t); gl.deleteFramebuffer(T.fb); } };
+    const bind = (unit, t, u) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); if (u) gl.uniform1i(u, unit); };
+    const into = T => { gl.bindFramebuffer(gl.FRAMEBUFFER, T ? T.fb : null); gl.viewport(0, 0, T ? T.w : cv.width, T ? T.h : cv.height); };
+    const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    let PR, empty, dVao, bVao, tVao, dBuf, bBuf, tBuf, water, scene, mips = [], wsNow = 0;
+    function init() {
+      gl.getExtension('EXT_color_buffer_float');
+      PR = { drops: compile(DVS, DFS), beads: compile(BVS, BFS), trail: compile(TVS, TFS), comp: compile(QVS, CFS), down: compile(QVS, DOWNFS), up: compile(QVS, UPFS), end: compile(QVS, ENDFS) };
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); empty = gl.createVertexArray();
+      dBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, dBuf); gl.bufferData(gl.ARRAY_BUFFER, DMAX * 48, gl.DYNAMIC_DRAW);
+      dVao = gl.createVertexArray(); gl.bindVertexArray(dVao);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 48, 0); gl.vertexAttribDivisor(0, 1);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 48, 16); gl.vertexAttribDivisor(1, 1);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(2, 1);
+      bBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bBuf); gl.bufferData(gl.ARRAY_BUFFER, BMAX * 16, gl.DYNAMIC_DRAW);
+      bVao = gl.createVertexArray(); gl.bindVertexArray(bVao);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0); gl.vertexAttribDivisor(0, 1);
+      tBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tBuf); gl.bufferData(gl.ARRAY_BUFFER, TMAX * 48, gl.DYNAMIC_DRAW);
+      tVao = gl.createVertexArray(); gl.bindVertexArray(tVao);
+      for (let k = 0; k < 3; k++) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 4, gl.FLOAT, false, 48, k * 16); gl.vertexAttribDivisor(k, 1); }
+      gl.bindVertexArray(empty); water = scene = null; mips = [];
+    }
+    init();
+    function size(ws) {                                        // (re)makes the targets that depend on the canvas
+      const w = cv.width, h = cv.height; gl.activeTexture(gl.TEXTURE0); if (scene && scene.w === w && scene.h === h && ws === wsNow) return;
+      drop(scene); drop(water); mips.forEach(drop); mips = []; scene = target(w, h, gl.RGBA16F); wsNow = ws;
+      water = target(Math.max(1, Math.round(w * ws)), Math.max(1, Math.round(h * ws)), gl.RG16F);
+      for (let i = 0, a = w, b = h; i < 6; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); if (i && Math.min(a, b) < 6) break; mips.push(target(a, b, gl.RGBA16F)); }
+    }
+    const G = {
+      ok: true, gl,
+      draw(f) {
+        size(f.ws); let u;
+        // 1. the water
+        into(water); gl.clearColor(-64, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendEquation(gl.MAX);
+        if (f.nd && (u = use(PR.drops))) { gl.bindBuffer(gl.ARRAY_BUFFER, dBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.dbuf, 0, f.nd * 12); gl.bindVertexArray(dVao); gl.uniform2f(u.uT, water.w, water.h); gl.uniform1f(u.uWS, f.ws); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.nd); }
+        if (f.nb && (u = use(PR.beads))) { gl.bindBuffer(gl.ARRAY_BUFFER, bBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.bbuf, 0, f.nb * 4); gl.bindVertexArray(bVao); gl.uniform2f(u.uT, water.w, water.h); gl.uniform2f(u.uOff, f.off[0], f.off[1]); gl.uniform1f(u.uWS, f.ws); gl.uniform1f(u.uSc, f.sc); gl.uniform1f(u.uE, f.E); gl.uniform1f(u.uClk, f.clk); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.nb); }
+        if (f.nt && (u = use(PR.trail))) { gl.bindBuffer(gl.ARRAY_BUFFER, tBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tbuf, 0, f.nt * 12); gl.bindVertexArray(tVao); gl.uniform2f(u.uT, water.w, water.h); gl.uniform2f(u.uOff, f.off[0], f.off[1]); gl.uniform1f(u.uWS, f.ws); gl.uniform1f(u.uSc, f.sc); gl.uniform1f(u.uClk, f.clk); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.nt); }
+        gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND); gl.bindVertexArray(empty);
+        // 2. light through the water
+        into(scene);
+        if ((u = use(PR.comp))) {
+          bind(0, water.t, u.uW); gl.uniform2f(u.uRes, cv.width, cv.height); gl.uniform2f(u.uT, water.w, water.h); gl.uniform1f(u.uWS, f.ws);
+          gl.uniform1i(u.uN, f.nl); gl.uniform4fv(u.uLp, f.lp); gl.uniform4fv(u.uLc, f.lc); gl.uniform4fv(u.uLs, f.ls);
+          gl.uniform1f(u.uK, f.K); gl.uniform1f(u.uKr, f.Kr); gl.uniform1f(u.uEnv, f.env); gl.uniform1f(u.uRim, f.rim); gl.uniform1f(u.uRimW, f.rimW); gl.uniform1f(u.uGlint, f.glint); gl.uniform1f(u.uGlintHi, f.glintHi); gl.uniform1f(u.uPx, f.sc);
+          tri();
+        }
+        // 3. bloom: shrink step by step, then add back up
+        if (f.glow > 0) {
+          for (let i = 0; i < mips.length; i++) { const s = i ? mips[i - 1] : scene, u = use(PR.down); if (!u) break; into(mips[i]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uCut, i ? 0 : 0.25); tri(); }
+          gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+          for (let i = mips.length - 1; i > 0; i--) { const s = mips[i], u = use(PR.up); if (!u) break; into(mips[i - 1]); bind(0, s.t, u.uT); gl.uniform2f(u.uE, 1 / s.w, 1 / s.h); gl.uniform1f(u.uK, 0.6); tri(); }
+          gl.disable(gl.BLEND);
+        }
+        into(null);
+        if ((u = use(PR.end))) { bind(0, scene.t, u.uT); bind(1, mips[0].t, u.uBl); gl.uniform1f(u.uBr, f.br); gl.uniform1f(u.uGlow, f.glow); gl.uniform1f(u.uFrame, f.frame % 64); tri(); }
+      }
+    };
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); G.ok = false; });
+    cv.addEventListener('webglcontextrestored', () => { init(); G.ok = true; });
+    return G;
+  }
+
+  // ---------------- canvas ----------------
+  const cv = document.getElementById('gl');
+  const GL = createGL(cv);
+  if (!GL) console.warn('Neon Rain: WebGL2 with float render targets is not available, the wallpaper stays black.');
+  let ready = false, waterScale = parseFloat(params.get('water') || '1');
+  function resize() {
+    const dpr = window.devicePixelRatio || 1, ow = Wr, oh = Hr;
+    W = cv.width = Math.max(1, Math.round(window.innerWidth * dpr)); H = cv.height = Math.max(1, Math.round(window.innerHeight * dpr));
+    unit = Math.min(W, H); sc = unit / 1080; Wr = W / sc; Hr = H / sc;
+    bmax = Math.min(BMAX, Math.round(3000 * Wr * Hr / (1920 * 1080)));
+    if (ready && (Math.abs(ow - Wr) > 0.5 || Math.abs(oh - Hr) > 0.5)) {        // the drops spread over the new shape
+      for (let i = 0; i < nD; i++) { X[i] *= Wr / ow; Y[i] *= Hr / oh; } for (let i = 0; i < nB; i++) { B[i * 4] *= Wr / ow; B[i * 4 + 1] *= Hr / oh; } for (let i = 0; i < nT; i++) { const o = i * 12; T[o] *= Wr / ow; T[o + 2] *= Wr / ow; T[o + 1] *= Hr / oh; T[o + 3] *= Hr / oh; }
+      for (const L of lights) { L.x = (L.x + cityM) * (Wr + 2 * cityM) / (ow + 2 * cityM) - cityM; L.y *= Hr / oh; }
+      grids(); gridBuild(); beadGrid(); if (nB > bmax) nB = bmax;
+    }
+    if (ready) render();                                       // resizing clears the canvas: redraw at once
+  }
+
+  // ---------------- the slow drift of the whole pane (burn-in) ----------------
+  const off = [0, 0];
+  function frame() { const k = S.wander / 100 * unit * 0.03, t = time; off[0] = k * (0.7 * Math.sin(t * TAU / 613) + 0.3 * Math.sin(t * TAU / 227 + 1)); off[1] = k * (0.7 * Math.sin(t * TAU / 457 + 2) + 0.3 * Math.sin(t * TAU / 191)); }
+
+  // ---------------- render ----------------
+  const dbuf = new Float32Array(DMAX * 12), lp = new Float32Array(LMAX * 4), lc = new Float32Array(LMAX * 4), ls = new Float32Array(LMAX * 4);
+  let frameNo = 0;
+  const landS = t => 1 - 0.4 * (1 - t) * (1 - t) + 0.25 * Math.sin(Math.PI * t) * (1 - 0.7 * t);       // a landing drop spreads, overshoots a little and settles
+  function render() {
+    if (!GL || !GL.ok) return;
+    frame();
+    const rcN = RC();
+    for (let i = 0; i < nD; i++) {
+      const o = i * 12, sag = RUN[i] ? 0 : Math.min(0.5, 0.12 + 0.38 * Math.pow(R[i] / rcN, 1.5)) * smooth(1.0, 2.2, R[i]); dbuf[o + 8] = ST[i]; dbuf[o + 9] = STA[i]; dbuf[o + 10] = PE[i]; dbuf[o + 11] = PEA[i]; dbuf[o] = X[i] * sc + off[0]; dbuf[o + 1] = Y[i] * sc + off[1]; dbuf[o + 2] = R[i] * sc * (LAND[i] < 1 ? landS(LAND[i]) : 1); dbuf[o + 3] = Math.max(EL[i], sag);
+      dbuf[o + 4] = RUN[i] ? DX[i] : DX[i] * 0.3; dbuf[o + 5] = RUN[i] ? DY[i] : Math.sqrt(1 - DX[i] * DX[i] * 0.09); dbuf[o + 6] = WA[i] * Math.cos(WP[i]); dbuf[o + 7] = WAX[i];
+    }
+    // the city: each light breathes with its band, relative to that band's recent level; the palette leans warmer when the music is loud
+    const pk = S.pulse / 100, cb = S.cityBright / 100, warm = 22 * (music.I - 0.35) * Math.min(pk, 1), hues = tone.now || PALETTES[0];
+    let nl = 0;
+    for (let i = 0; i < LMAX; i++) {
+      const L = lights[i]; if (L.lv < 0.003) continue;
+      const ex = music.lx[L.band] * pk, slow = 0.68 + 0.32 * Math.sin(cityT * TAU / L.per + L.ph), o = nl * 4;
+      const x = L.x + 6 * Math.sin(cityT * 0.05 + L.bob), y = L.y + 4 * Math.sin(cityT * 0.037 + L.bob * 1.3);
+      lp[o] = x * sc + off[0]; lp[o + 1] = H - (y * sc + off[1]); lp[o + 2] = L.rad * sc * (1 + 0.18 * ex); lp[o + 3] = L.base * slow * L.lv * cb * (1 + 0.55 * ex) * 3.4;
+      const hue = clamp(hues[L.hue] + L.jit * (S.colorDrift > 0 ? 1 : 0.5) + 6 * Math.sin(cityT * TAU / 131 + i) * S.colorDrift / 100 + warm, 180, 392), c = neon(hue);
+      lc[o] = c[0]; lc[o + 1] = c[1]; lc[o + 2] = c[2]; lc[o + 3] = 0;
+      if (L.kind) { const a = L.kind === 1 ? 0 : Math.PI / 2; ls[o] = Math.cos(a); ls[o + 1] = Math.sin(a); ls[o + 2] = L.len * sc; } else { ls[o] = 1; ls[o + 1] = 0; ls[o + 2] = 0; }
+      ls[o + 3] = 0; nl++;
+    }
+    GL.draw({ ws: waterScale, nd: nD, dbuf, nb: nB, bbuf: B, nt: nT, tbuf: T, off, sc, E, clk: bclk, nl, lp, lc, ls,
+      K: 0.27 * 1080 * sc, Kr: 260 * sc, env: 170 * sc, rim: 0.6 * S.rim / 100, rimW: 1.1 * Math.max(1, sc), glint: 2.2 * S.glint / 100, glintHi: 2.5 * music.hiN * S.mist / 100,
+      glow: 0.25 * S.glow / 100, br: S.brightness / 100, frame: frameNo++ });
+  }
+
+  // ---------------- for development: jump to a moment (buttons in the settings panel, keys 1 to 9) ----------------
+  // The pane is wiped and the minutes before that moment are simulated, with the built-in track's matching part as the music.
+  const SKIPS = ['Dry-ish drizzle', 'Steady rain', 'Downpour', 'A drop about to let go', 'Runner mid-path', 'Merge', 'Big drop splash', 'After a wipe', 'Long silence'];
+  function skipTo(i) {
+    const wasV = virt, wasDemo = demoOn; virt = true; demoOn = false; vclk = time; music.t = -1e9;
+    const part = (t0, t1, s) => { hold = { t0, t1, s: demoT, until: time + s + 25 }; };
+    const run = (s, until) => { const t0 = time; while (time - t0 < s && !(until && until())) step(1 / 30); };
+    clearPane(); hold = null; music.events.length = 0; knock = 0;
+    const steady = s => { part(14.5, 39.5, s); run(s); };
+    const pickStuck = (y0, y1, rmin) => { let b = -1, bs = -1; for (let j = 0; j < nD; j++) if (!RUN[j] && R[j] > rmin && Y[j] > Hr * y0 && Y[j] < Hr * y1 && X[j] > Wr * 0.1 && X[j] < Wr * 0.9) { const s = R[j] + rand(); if (s > bs) { bs = s; b = j; } } return b; };
+    if (i === 0) run(480);
+    else if (i === 1) steady(480);
+    else if (i === 2) { part(14.5, 39.5, 400); run(360); part(40.5, 57.5, 90); run(90); }
+    else if (i === 3) { steady(420); const j = pickStuck(0.12, 0.45, 4); if (j >= 0) { const thr = RC() * PIN[j] * (0.85 + 0.3 * pinField(X[j], Y[j])); R[j] = thr * 0.95; LAND[j] = 1; } run(0.2); }      // the next kick knocks it loose
+    else if (i === 4) { steady(420); const j = pickStuck(0.05, 0.3, 3); if (j >= 0) { R[j] = RC() * 1.25; release(j, 4); const x = X[j]; run(25, () => { for (let k = 0; k < nD; k++) if (RUN[k] && Math.abs(X[k] - x) < 80 && Y[k] > Hr * 0.5) return true; return false; }); } }
+    else if (i === 5) { steady(420); const j = pickStuck(0.1, 0.4, 3); if (j >= 0) { R[j] = RC() * 1.2; release(j, 6); const m0 = runMergedAt; run(20, () => runMergedAt > m0); run(0.08); } }
+    else if (i === 6) { steady(420); bigDrop(false); run(0.12); }
+    else if (i === 7) { steady(420); const y = Hr * (0.4 + 0.2 * rand()); for (let k = 0; k < 24; k++) wipe(Wr * (0.2 + 0.6 * k / 24), y + 30 * Math.sin(k / 5), Wr * (0.2 + 0.6 * (k + 1) / 24), y + 30 * Math.sin((k + 1) / 5)); wipeEnd(); run(1.2); }
+    else if (i === 8) { steady(300); hold = null; music.t = -1e9; run(300); }
+    virt = wasV; demoOn = wasDemo; if (!virt) { music.t = hold ? music.t : -1e9; }
+    if (!wasV && hold) virtHold = true;
+    frame(); render();
+  }
+  let virtHold = false;                                        // after a skip in a browser: keep the matching part of the track playing for a while
+
+  function applySetting(key) {
+    if (key === 'showPanel') updateGear(); if (!ready) return;
+    if (key === 'lights') { /* lights fade in and out by themselves */ }
+  }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Neon Rain <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    html += '<h4>Skip to (for testing; keys 1-9)</h4><div class="skips">' + SKIPS.map((s, i) => `<button data-skip="${i}">${s}</button>`).join('') + '</div>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else if (d.type === 'combo') html += `<div class="row"><label>${d.label}</label><select data-k="${d.key}">${d.options.map((o, i) => `<option value="${i}">${o}</option>`).join('')}</select></div>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel. Try ?audio=demo or ?audio=mic.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('input, select').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => { S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value); refreshLabels(); applySetting(k); save(); });
+    });
+    panel.querySelectorAll('[data-skip]').forEach(b => { b.onclick = () => skipTo(+b.dataset.skip); });
+    document.getElementById('b_reset').onclick = () => { DEFS.forEach(d => { if (d.key && !d.weOnly) { S[d.key] = d.def; applySetting(d.key); } }); syncInputs(); save(); };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly).map(d => `${d.label}: ${d.options ? d.options[S[d.key]] : S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied'; setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() { for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; } refreshLabels(); }
+  function refreshLabels() { for (const d of DEFS) { const el = d.key && document.getElementById('v_' + d.key); if (el) el.textContent = S[d.key] + (d.unit || ''); } }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() { if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; } gear.style.display = 'block'; }
+  window.addEventListener('mousemove', () => {                // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); } });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);       // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        const v = d.type === 'bool' ? !!p[d.we].value : Number(p[d.we].value);      // (a list sends its value as text)
+        if (v !== S[d.key]) { S[d.key] = v; applySetting(d.key); }
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = Math.max(0, (now - last) / 1000); last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    const t1 = statsOn ? performance.now() : 0;
+    render();
+    if (statsOn) stat(now, t1 - t0, performance.now() - t1);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sR = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = sR = 0; sT0 = performance.now(); }
+  function stat(now, js, r) {
+    sFrames++; sJs += js; sR += r;
+    if (now - sT0 < 500) return;
+    let run = 0; for (let i = 0; i < nD; i++) run += RUN[i];
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `sim ${(sJs / sFrames).toFixed(2)} ms, draw calls ${(sR / sFrames).toFixed(2)} ms\n${nD} drops (${run} running), ${nB} beads\n` +
+      `music: ${music.present ? `loud ${music.I.toFixed(2)} bass ${music.bass.toFixed(2)} highs ${music.hiN.toFixed(2)}` : 'none (drizzle)'}`;
+    sFrames = sJs = sR = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { const n = /^(Digit|Numpad)(\d)$/.exec(e.code); if (n && gearAllowed() && !e.ctrlKey && !e.metaKey && !e.altKey) { if (+n[2]) skipTo(+n[2] - 1); } });
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  seedNoise(); resize(); grids(); makeLights(); cityStep(0); frame();
+  buildPanel(); updateGear(); ready = true;
+  // warmup: the pane has been rained on for a while before the first frame
+  { const warm = parseFloat(params.get('warmup') || '120'); const v = virt; virt = true; for (let t = 0; t < warm; t += 1 / 30) step(1 / 30); virt = v; music.t = -1e9; }
+  render();
+  const counts = () => { let run = 0; for (let i = 0; i < nD; i++) run += RUN[i]; return { drops: nD, running: run, beads: nB, trail: nT }; };
+  window.__rain = {
+    step, render, skipTo, S, applySetting, music, stats, log, gl: GL, tap, wipe, wipeEnd, bigDrop, clearPane, release, addDrop,
+    get counts() { return counts(); }, get time() { return time; }, get audio() { return { present: music.present, loud: music.I, bass: music.bass, highs: music.hiN, kicks: music.kicks, bigs: music.bigs, score: music.score }; },
+    virtual(on, demo) { virt = !!on; if (demo !== undefined) demoOn = !!demo; vclk = time; feedAcc = 0; if (!on) music.t = -1e9; },
+    feed(a) { music.onAudio(a); }, set vclk(v) { vclk = v; }, get vclk() { return vclk; }, set demoT(v) { demoT = v; }, get demoT() { return demoT; },
+    set waterScale(v) { waterScale = v; }, drops: () => ({ X, Y, R, RUN, SP, n: nD }), lastBig, ready: (ratio) => { let b = -1, bs = 0; for (let i = 0; i < nD; i++) if (!RUN[i] && R[i] > 0) { const q = R[i] / (RC() * PIN[i] * (0.85 + 0.3 * pinField(X[i], Y[i]))); if (q > bs) { bs = q; b = i; } } return ratio ? bs : b; }, beads: () => ({ B, n: nB }), lights, pin: pinField, RC
+  };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>

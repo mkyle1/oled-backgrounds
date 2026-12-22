@@ -1,0 +1,320 @@
+{
+	"contentrating": "Everyone",
+	"description": "Rain on a window at night. Behind the glass a city full of neon lights, so far out of focus that you never see it: only the raindrops show it, each a tiny lens that bends the blurred lights into a little bright image. Drops gather, hold, then suddenly run down the pane, zig-zagging, swallowing smaller drops and leaving a trail of beads. Listens to music: the rain gets heavier with it, drops let go on the beat, sounds that stand out drop a big drop on the glass, hi-hats bring a fine mist, and the city lights pulse. Drag to wipe the glass, click to tap it. Real-time WebGL, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Relaxing",
+		"Music"
+	],
+	"title": "Neon Rain (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": true,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"rain": {
+				"order": 1,
+				"text": "Amount of rain (%)",
+				"type": "slider",
+				"min": 10,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"follow": {
+				"order": 2,
+				"text": "Rain follows the music (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 70
+			},
+			"dropsize": {
+				"order": 3,
+				"text": "Size of the drops (%)",
+				"type": "slider",
+				"min": 50,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"runoften": {
+				"order": 4,
+				"text": "How often drops run down (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"trail": {
+				"order": 5,
+				"text": "Trail behind a running drop (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"beadlife": {
+				"order": 6,
+				"text": "How long small beads last (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"wind": {
+				"order": 7,
+				"text": "Wind (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"beat": {
+				"order": 8,
+				"text": "Drops run on the beat (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 70
+			},
+			"bigdrops": {
+				"order": 9,
+				"text": "Big drops on sounds that stand out (0 = off) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"mist": {
+				"order": 10,
+				"text": "Fine mist on cymbals and hi-hats (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"pulse": {
+				"order": 11,
+				"text": "City lights pulse with the music (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"palette": {
+				"order": 12,
+				"text": "Colours",
+				"type": "combo",
+				"options": [
+					{
+						"label": "Change by themselves",
+						"value": "0"
+					},
+					{
+						"label": "Cyan to magenta",
+						"value": "1"
+					},
+					{
+						"label": "Ocean blue",
+						"value": "2"
+					},
+					{
+						"label": "Violet",
+						"value": "3"
+					},
+					{
+						"label": "Sunset",
+						"value": "4"
+					},
+					{
+						"label": "Fire and ice",
+						"value": "5"
+					},
+					{
+						"label": "Cyan and pink",
+						"value": "6"
+					},
+					{
+						"label": "Blue and orange",
+						"value": "7"
+					}
+				],
+				"value": "0"
+			},
+			"citybright": {
+				"order": 13,
+				"text": "Brightness of the city lights (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"lights": {
+				"order": 14,
+				"text": "Number of city lights",
+				"type": "slider",
+				"min": 8,
+				"max": 64,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 44
+			},
+			"drift": {
+				"order": 15,
+				"text": "How fast the lights drift (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"colordrift": {
+				"order": 16,
+				"text": "How fast the colours change (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 400,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"rim": {
+				"order": 17,
+				"text": "Brightness of the drop edges (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"glint": {
+				"order": 18,
+				"text": "Glint on top of the drops (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"glow": {
+				"order": 19,
+				"text": "Glow (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"wipe": {
+				"order": 20,
+				"text": "Drag to wipe the glass",
+				"type": "bool",
+				"value": true
+			},
+			"tap": {
+				"order": 21,
+				"text": "Click taps the glass",
+				"type": "bool",
+				"value": true
+			},
+			"wander": {
+				"order": 22,
+				"text": "Slow drift of the pane (burn-in protection) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 70
+			},
+			"brightness": {
+				"order": 23,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 24,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 25,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 26,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}
