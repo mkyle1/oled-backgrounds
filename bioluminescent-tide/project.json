@@ -1,0 +1,296 @@
+{
+	"contentrating": "Everyone",
+	"description": "A dark beach at night, seen from straight above. Sand and sea are pure black; the water is full of glowing plankton that only lights up where it is disturbed. The waves come in on the beat of your music: each one breaks in a line of cold blue light that runs along the crest, its foam sparkles with the hi-hats, it runs up the beach as a thin glowing sheet and leaves stranded points of light on the wet sand as it pulls back. Big drops send in sets of big waves. Move the cursor through the water to stir it, click to splash. The tide moves the surf slowly up and down the screen. Real-time WebGL, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Nature",
+		"Relaxing",
+		"Music"
+	],
+	"title": "Bioluminescent Tide (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": true,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"wavesize": {
+				"order": 1,
+				"text": "Wave size (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"perbar": {
+				"order": 2,
+				"text": "A wave breaks",
+				"type": "combo",
+				"options": [
+					{
+						"label": "Auto (every 3 to 6 s, on the beat)",
+						"value": "0"
+					},
+					{
+						"label": "Every 2 beats",
+						"value": "1"
+					},
+					{
+						"label": "Every bar (4 beats)",
+						"value": "2"
+					},
+					{
+						"label": "Every 2 bars",
+						"value": "3"
+					}
+				],
+				"value": "0"
+			},
+			"runup": {
+				"order": 3,
+				"text": "How far waves run up the beach (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"foamtime": {
+				"order": 4,
+				"text": "How long foam glows (s)",
+				"type": "slider",
+				"min": 1,
+				"max": 6,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 3
+			},
+			"strandtime": {
+				"order": 5,
+				"text": "How long stranded light lasts (s)",
+				"type": "slider",
+				"min": 1,
+				"max": 10,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 4
+			},
+			"sync": {
+				"order": 6,
+				"text": "Waves break on the beat",
+				"type": "bool",
+				"value": true
+			},
+			"basssize": {
+				"order": 7,
+				"text": "Wave size follows the bass (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"sparkle": {
+				"order": 8,
+				"text": "Foam sparkles with the hi-hats (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"splash": {
+				"order": 9,
+				"text": "Splashes on stand-out sounds (0 = off) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"amount": {
+				"order": 10,
+				"text": "Amount of plankton (%)",
+				"type": "slider",
+				"min": 10,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"glow": {
+				"order": 11,
+				"text": "Plankton brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"bloom": {
+				"order": 12,
+				"text": "Soft glow around the light (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"palette": {
+				"order": 13,
+				"text": "Colour",
+				"type": "combo",
+				"options": [
+					{
+						"label": "Cyan-blue (real plankton)",
+						"value": "0"
+					},
+					{
+						"label": "Blue-violet",
+						"value": "1"
+					},
+					{
+						"label": "Aqua-green",
+						"value": "2"
+					},
+					{
+						"label": "Red tide (orange-magenta)",
+						"value": "3"
+					}
+				],
+				"value": "0"
+			},
+			"huemusic": {
+				"order": 14,
+				"text": "Colour follows the music",
+				"type": "bool",
+				"value": true
+			},
+			"tidecycle": {
+				"order": 15,
+				"text": "One tide (up and back down) takes (min)",
+				"type": "slider",
+				"min": 10,
+				"max": 60,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 30
+			},
+			"tideamt": {
+				"order": 16,
+				"text": "How far the tide moves (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 150,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"winding": {
+				"order": 17,
+				"text": "How winding the shore is (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"stir": {
+				"order": 18,
+				"text": "Cursor stirs the water",
+				"type": "bool",
+				"value": true
+			},
+			"stirstrength": {
+				"order": 19,
+				"text": "Stir strength (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"clicksplash": {
+				"order": 20,
+				"text": "Click splashes",
+				"type": "bool",
+				"value": true
+			},
+			"wander": {
+				"order": 21,
+				"text": "Slow drift of the scene (burn-in protection) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"brightness": {
+				"order": 22,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 23,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 24,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 25,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}
