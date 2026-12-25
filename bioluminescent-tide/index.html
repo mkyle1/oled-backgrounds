@@ -47,32 +47,27 @@
   /*DEFS*/
   const DEFS = [
     { g: 'Waves' },
-    { key: 'waveSize',   we: 'wavesize',   label: 'Wave size',                        min: 30, max: 200, step: 1, def: 100, unit: '%' },
-    { key: 'perBar',     we: 'perbar',     label: 'A wave breaks', type: 'combo', def: 0, options: ['Auto (every 3 to 6 s, on the beat)', 'Every 2 beats', 'Every bar (4 beats)', 'Every 2 bars'] },
-    { key: 'runup',      we: 'runup',      label: 'How far waves run up the beach',   min: 20, max: 200, step: 1, def: 100, unit: '%' },
-    { key: 'foamTime',   we: 'foamtime',   label: 'How long foam glows',              min: 1,  max: 6,   step: 0.5, def: 3, unit: ' s' },
-    { key: 'strandTime', we: 'strandtime', label: 'How long stranded light lasts',    min: 1,  max: 10,  step: 0.5, def: 4, unit: ' s' },
+    { key: 'waveSize',   we: 'wavesize',   label: 'Wave size',                        min: 50, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'perBar',     we: 'perbar',     label: 'A swell peaks', type: 'combo', def: 0, options: ['Auto (every 3 to 8 s, on the beat)', 'Every 2 beats', 'Every bar (4 beats)', 'Every 2 bars'] },
+    { key: 'seaState',   we: 'seastate',   label: 'Background swell',                 min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { g: 'Music' },
-    { key: 'sync',       we: 'sync',       label: 'Waves break on the beat', type: 'bool', def: true },
-    { key: 'bassSize',   we: 'basssize',   label: 'Wave size follows the bass',       min: 0,  max: 200, step: 1, def: 100, unit: '%' },
-    { key: 'sparkle',    we: 'sparkle',    label: 'Foam sparkles with the hi-hats',   min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'sync',       we: 'sync',       label: 'Swells peak on the beat', type: 'bool', def: true },
+    { key: 'bassSize',   we: 'basssize',   label: 'Swell size follows the bass',      min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'sparkle',    we: 'sparkle',    label: 'Plankton sparkles with the hi-hats', min: 0, max: 200, step: 1, def: 100, unit: '%' },
     { key: 'splash',     we: 'splash',     label: 'Splashes on stand-out sounds (0 = off)', min: 0, max: 100, step: 1, def: 50, unit: '%' },
     { g: 'Plankton' },
     { key: 'amount',     we: 'amount',     label: 'Amount of plankton',               min: 10, max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'restGlow',   we: 'restglow',   label: 'Resting glow (always on, always moving; 0 = off)', min: 0, max: 100, step: 1, def: 40, unit: '%' },
     { key: 'glow',       we: 'glow',       label: 'Plankton brightness',              min: 20, max: 300, step: 1, def: 100, unit: '%' },
     { key: 'bloom',      we: 'bloom',      label: 'Soft glow around the light',       min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { key: 'palette',    we: 'palette',    label: 'Colour', type: 'combo', def: 0, options: ['Cyan-blue (real plankton)', 'Blue-violet', 'Aqua-green', 'Red tide (orange-magenta)'] },
     { key: 'hueMusic',   we: 'huemusic',   label: 'Colour follows the music', type: 'bool', def: true },
-    { g: 'Beach' },
-    { key: 'tideCycle',  we: 'tidecycle',  label: 'One tide (up and back down) takes', min: 10, max: 60, step: 1, def: 30, unit: ' min' },
-    { key: 'tideAmt',    we: 'tideamt',    label: 'How far the tide moves',           min: 0,  max: 150, step: 1, def: 100, unit: '%' },
-    { key: 'winding',    we: 'winding',    label: 'How winding the shore is',         min: 0,  max: 200, step: 1, def: 100, unit: '%' },
     { g: 'Mouse' },
-    { key: 'stir',       we: 'stir',       label: 'Cursor stirs the water', type: 'bool', def: true },
-    { key: 'stirStrength', we: 'stirstrength', label: 'Stir strength',                min: 20, max: 200, step: 1, def: 100, unit: '%' },
-    { key: 'clickSplash', we: 'clicksplash', label: 'Click splashes', type: 'bool', def: true },
+    { key: 'stir',       we: 'stir',       label: 'Cursor leaves ripples', type: 'bool', def: false },
+    { key: 'stirStrength', we: 'stirstrength', label: 'Ripple strength',              min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'clickSplash', we: 'clicksplash', label: 'Click makes ripples', type: 'bool', def: true },
     { g: 'Display' },
-    { key: 'wander',     we: 'wander',     label: 'Slow drift of the scene (burn-in protection)', min: 0, max: 100, step: 1, def: 60, unit: '%' },
+    { key: 'wander',     we: 'wander',     label: 'Slow turning of wind and current (burn-in protection)', min: 0, max: 100, step: 1, def: 60, unit: '%' },
     { key: 'brightness', we: 'brightness', label: 'Overall brightness',               min: 20, max: 100, step: 1, def: 90, unit: '%' },
     { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',                 min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
     { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
@@ -83,7 +78,7 @@
   const S = {};
   DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
   let fpsLimit = 0;
-  const STORE = 'biotide.settings.v1';
+  const STORE = 'biotide.settings.v3';
   try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
 
@@ -100,52 +95,50 @@
   const mix = (a, b, t) => a + (b - a) * t;
 
   // =====================================================================================================
-  // CORE: music listener, tempo and beat lock, tide and shore, waves, swash. Pure JavaScript without the
-  // page or WebGL, so the test scripts can run exactly this code in Node (they cut it out between the markers).
-  // Units: px on the screen, y down. Sea at the top, beach at the bottom. "unit" = the short side of the screen.
+  // CORE: music listener, tempo and beat lock, the "drive" (what the music asks of the sea), the sea itself (background
+  // swell and wave groups). Pure JavaScript without the page or WebGL, so the test scripts can run exactly this code in
+  // Node (they cut it out between the markers). Units: px on the screen, y down; "unit" = the short side of the screen.
   // =====================================================================================================
   /*CORE*/
   function makeCore(S, env) {
     const TAU = Math.PI * 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
     const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
     const rand = env.rand;
-    const NX = 256, MAXW = 8, ROWS = 1 + MAXW;
-    // Waves travel by the shallow-water law: speed = 2 * A_SPD * sqrt(depth), depth = distance from the shore + H0 (the beach
-    // as a plane). Then sqrt(depth) falls linearly with time, so every column of a crest has a closed form, and
-    // refraction comes for free: where the shore sticks out, the water is shallower, the crest slows and wraps around it.
-    const A_SPD = 0.075, H0 = 0.035, RH0 = Math.sqrt(H0), G_SL = 0.022, RETIME = 0.1, MIN_GAP = 1.8;
-    let W = 1920, H = 1080, unit = 1080, X0 = -192, XW = 2304;
-    const X = new Float64Array(NX), ys = new Float64Array(NX), swS = new Float64Array(NX), swV = new Float64Array(NX), swE = new Float64Array(NX), swN = new Float64Array(NX);
-    const cols = new Float32Array(NX * ROWS * 4);
-    let t = 0, tidePh = 0.12, wid = 0;
-    const ph = [rand() * TAU, rand() * TAU, rand() * TAU, rand() * TAU];
-    const shore = { driftX: 0, driftY: 0, tide: 0, tilt: 0, w: [0, 0, 0] };
-    const waves = [], log = [];
-
-    function resize(w, h) {
-      W = w; H = h; unit = Math.min(W, H); X0 = -0.1 * W; XW = 1.2 * W;
-      for (let i = 0; i < NX; i++) X[i] = X0 + (i + 0.5) / NX * XW;
-    }
+    const NB = 12, MAXP = 8;
+    // Deep water: a crest moves at c = sqrt(G / k), a group of crests at half that, so crests run through their group,
+    // rising at its back and dying at its front. G (in units/s^2) makes a crest 0.2 units long move 0.065 units a second.
+    const G = 0.133, RETIME = 0.1, MIN_GAP = 2.4, RISE = 2.6, FALL = 2.2, LEAD = 3 * RISE;
+    // steepness (the sum of k * a * cos over all waves: the water's upward acceleration in g) where plankton starts to
+    // light up, and the most a swell's crest may reach (crests never break: whitecaps were removed on the owner's wish)
+    const S_GLOW = 0.2, S_MAX = 0.55;
+    let W = 1920, H = 1080, unit = 1080;
+    let t = 0, wid = 0;
+    const ph = [rand() * TAU, rand() * TAU, rand() * TAU, rand() * TAU], wind0 = rand() * TAU;
+    const bg = [], groups = [], log = [], recent = [];
+    function resize(w, h) { W = w; H = h; unit = Math.min(W, H); }
     resize(W, H);
 
-    // ---------------- tide and shore ----------------
-    // The shore is a gentle noise curve (coves and points) whose shape evolves over tens of minutes; the tide moves it up and
-    // down the screen; the slow drift of the scene slides the coves sideways and moves everything a little more (burn-in).
-    function updateShore() {
-      const w = S.wander / 100, T = t;
-      shore.driftX = w * (1.1 * Math.sin(T * TAU / 2650 + ph[0]) + 0.6 * Math.sin(T * TAU / 977 + ph[1]));
-      shore.driftY = w * 0.035 * (Math.sin(T * TAU / 1210 + ph[2]) + 0.6 * Math.sin(T * TAU / 433 + ph[0]));
-      shore.tide = S.tideAmt / 100 * 0.1 * Math.sin(TAU * tidePh);
-      shore.tilt = 0.03 * Math.sin(T * TAU / 1730 + ph[1]) + 0.015 * Math.sin(T * TAU / 611 + ph[2]);
-      shore.w[0] = ph[0] + T / 1900 + 1.3 * Math.sin(T / 1300 + ph[2]);
-      shore.w[1] = ph[1] - T / 1400 + 1.1 * Math.sin(T / 900 + ph[3]);
-      shore.w[2] = ph[2] + T / 1100 + 0.9 * Math.sin(T / 700 + ph[0]);
+    // ---------------- the drive: everything the music may change, in one place ----------------
+    // sea: background sea state (0.3 calm .. 1.5 rough); size: size of the next swells (0.25 .. 1.6); glow: plankton brightness (x); sparkle: momentary flash of a few lit plankton
+    // (0 .. 1, sparkleN changes with every hit); hue: position in the palette (0 .. 1); rest: brightness of the resting glow (x).
+    // Events: place(at, size, o) sends a swell that peaks at time 'at'; env.splash(strength) a splash.
+    // autoDrive() fills it from the music analysis below. An external source sets drive.external = true and writes it
+    // itself; with drive.autoSwells = false it sends the swells itself too.
+    const drive = { sea: 0.3, size: 0.5, glow: 1, sparkle: 0, sparkleN: 0, hue: 0.5, rest: 1, external: false, autoSwells: true };
+    // uniforms for the shaders, filled every step: background waves (dir.x, dir.y, k, a) and (phase, omega); groups
+    // (dir.x, dir.y, k, phase at the centre), (centre x, y, a, omega), (1/sigma_along^2, 1/sigma_across^2)
+    const U = { bg: new Float32Array(NB * 4), bgW: new Float32Array(NB * 4), pk: new Float32Array(MAXP * 4), pkC: new Float32Array(MAXP * 4), pkS: new Float32Array(MAXP * 4), np: 0, cur: [0, 0] };
+
+    // ---------------- wind and background swell ----------------
+    // The wind turns slowly over tens of minutes; background waves come from around it, each living one to three minutes
+    // (fading in and out), so the sea never repeats.
+    const wind = () => wind0 + S.wander / 100 * (0.9 * Math.sin(t * TAU / 1500 + ph[0]) + 0.5 * Math.sin(t * TAU / 530 + ph[1]));
+    function newBg(i, age) {
+      const d = wind() + (rand() - 0.5) * 1.4;
+      bg[i] = { dx: Math.cos(d), dy: Math.sin(d), lam: 0.07 + 0.2 * Math.pow(rand(), 1.5), ph: rand() * TAU, s: 0.6 + 0.8 * rand(), life: 70 + 110 * rand(), age };
     }
-    function shoreAt(x) {
-      const xw = x / unit + shore.driftX, k = S.winding / 100 * 0.06 * unit;      // coves and points 0.6 to 2 screen heights apart
-      return H * (0.74 + shore.tide) + shore.driftY * unit + shore.tilt * (x - W / 2)
-        + k * (0.55 * Math.sin(3.1 * xw + shore.w[0]) + 0.32 * Math.sin(5.3 * xw + shore.w[1]) + 0.13 * Math.sin(9.7 * xw + shore.w[2]));
-    }
+    for (let i = 0; i < NB; i++) { newBg(i, 0); bg[i].age = rand() * bg[i].life; }
+    const omegaOf = lam => Math.sqrt(G * TAU / lam);                 // rad/s (lam in units)
 
     // ---------------- music ----------------
     // Wallpaper Engine calls onAudio ~30 times a second with 128 levels (64 left, 64 right, low to high). Everything is timed with
@@ -286,8 +279,34 @@
       music.mode = !on ? 'none' : music.locked && S.sync ? 'beat' : 'free';
     }
 
-    // ---------------- waves ----------------
-    let lastPlanned = -99, pending = null, setLeft = 0, dropUsed = -99, aOff = 0, forced = [], override = null;
+    // ---------------- the drive from the music (provisional mapping; an external interface may replace it) ----------------
+    function autoDrive(dt) {
+      const m = mode();
+      if (!drive.external) {
+        let sea, glow;
+        if (m === 'none') { sea = 0.3; glow = 0.9; }
+        else {
+          const rel = music.loudBar / Math.max(music.loudLong, 0.01), q = 0.4 + 0.6 * smooth(0.003, 0.05, music.loudLong);
+          sea = (0.4 + 0.45 * Math.min(1.8, rel)) * q;
+          glow = 0.9 + 0.2 * clamp(rel - 0.6, 0, 1);
+        }
+        drive.sea += (sea - drive.sea) * Math.min(1, dt / 3);
+        drive.glow += (glow - drive.glow) * Math.min(1, dt / 2);
+        drive.size = sizeTarget();
+        const hue = S.hueMusic && m !== 'none' ? clamp((music.cent - 0.35) * 1.6 + 0.5, 0.1, 0.9) : 0.5 + 0.15 * Math.sin(t / 97);
+        drive.hue += (hue - drive.hue) * Math.min(1, dt / 2.5);       // audio comes 30 times a second, frames faster: eased
+        const since = env.now() - music.hatT;
+        drive.sparkle = m === 'none' ? 0 : clamp(since / 0.03, 0, 1) * Math.exp(-Math.max(0, since - 0.03) / 0.09) * clamp(music.hat * 6, 0, 1);
+        drive.sparkleN = music.hatN;
+        drive.rest = 1;                                 // (provisional: the resting glow does not follow the music yet)
+      }
+    }
+
+    // ---------------- wave groups (swells) ----------------
+    // A group is a patch of a few crests (about 1.2 wavelengths along, 2.4 to 4 across) that rises for ~6 s, peaks at tPeak
+    // with a crest right at its centre, and fades while it drifts on at the group speed. Its peak is put on a beat. A big
+    // drop makes the next two or three swells bigger ("big").
+    let lastPlanned = -99, pending = null, setLeft = 0, dropUsed = -99, aOff = 0, override = null;
     const beatsPerWave = () => {
       const P = music.P, opt = S.perBar | 0;
       let n = opt === 1 ? 2 : opt === 2 ? 4 : opt === 3 ? 8 : 0;
@@ -306,33 +325,32 @@
       let s;
       if (m === 'beat') s = 0.42 + 0.4 * Math.pow(Math.min(1.9, music.bassBar / Math.max(music.bassLong, 0.02)), 1.2) * (breakdown() ? 0.6 : 1);
       else s = 0.38 + 0.32 * Math.min(1.8, music.loudBar / Math.max(music.loudLong, 0.01));
-      s *= 0.4 + 0.6 * smooth(0.003, 0.05, music.loudLong);                                   // very quiet music: small waves
+      s *= 0.4 + 0.6 * smooth(0.003, 0.05, music.loudLong);                                   // very quiet music: small swells
       return clamp(0.62 + (s - 0.62) * k, 0.25, 1.35);
     }
-    const dbOf = (w, x) => (0.055 + 0.15 * w.size * S.waveSize / 100) * (1 + 0.18 * (0.6 * Math.sin(x / unit * 2.1 + w.p1) + 0.4 * Math.sin(x / unit * 4.7 + w.p2)));
-    function newPending() {
-      pending = { theta: (rand() - 0.5) * 0.15 - shore.tilt * 0.5, kappa: (rand() - 0.5) * 0.14, p1: rand() * TAU, p2: rand() * TAU, p3: rand() * TAU, var: 0.88 + 0.24 * rand(), gap: 6 + 4 * rand(), size: 0.5 };
-      let mx = -1e9;
-      for (let i = 0; i < NX; i++) { const dx = X[i] - W / 2; mx = Math.max(mx, Math.tan(pending.theta) * dx + pending.kappa * dx * dx / unit); }
-      pending.y0 = -0.07 * unit - mx;
-    }
-    // time from tRef until the first visible part of this crest breaks
-    function leadOf(w) {
-      let g = 1e9; const ta = Math.tan(w.theta);
-      for (let i = 0; i < NX; i++) {
-        if (X[i] < 0 || X[i] > W) continue;
-        const dx = X[i] - W / 2, d0 = Math.max(0.001, (ys[i] - (w.y0 + ta * dx + w.kappa * dx * dx / unit)) / unit);
-        g = Math.min(g, (Math.sqrt(d0 + H0) - Math.sqrt(dbOf(w, X[i]) + H0)) / A_SPD);
+    const s0Of = g => Math.min(S_MAX, 0.24 + 0.3 * g.size);
+    const omegaG = g => omegaOf(g.lam), kOf = g => TAU / (g.lam * unit);
+    // where it peaks: far from the last few peaks (so the light spreads over the whole screen)
+    function spot() {
+      let best = null, bd = -1;
+      for (let k = 0; k < 12; k++) {
+        const fx = 0.12 + 0.76 * rand(), fy = 0.12 + 0.76 * rand();
+        let d = 9; for (const r of recent) d = Math.min(d, Math.hypot((fx - r[0]) * W, (fy - r[1]) * H) / unit);
+        if (d > bd) { bd = d; best = [fx, fy]; }
       }
+      recent.push(best); if (recent.length > 4) recent.shift();
+      return best;
+    }
+    function launch(tPeak, size, o = {}) {
+      const [fx, fy] = o.fx !== undefined ? [o.fx, o.fy] : spot(), d = o.dir !== undefined ? o.dir : wind() + (rand() - 0.5) * 0.7;
+      const lam = (0.15 + 0.07 * clamp(size, 0, 1.6)) * S.waveSize / 100 * (0.9 + 0.2 * rand());
+      const g = { id: ++wid, fx, fy, dx: Math.cos(d), dy: Math.sin(d), lam, sL: (1.05 + 0.35 * rand()) * lam, sC: (2.4 + 1.6 * rand()) * lam,
+        size, var: 0.88 + 0.24 * rand(), big: !!o.big, tPeak, plan: tPeak, peaked: false, fixed: !!o.fixed, born: t, s0: 0 };
+      g.s0 = s0Of(g);
+      groups.push(g); lastPlanned = Math.max(lastPlanned, tPeak);
       return g;
     }
-    function launch(p, tRef, plan, size, big) {
-      const w = Object.assign(p, { tRef, plan, size, big: !!big, born: t, tipped: false, tip: 0, reached: new Uint8Array(NX), nReached: 0, doneT: 0, id: ++wid, col: null });
-      waves.push(w); lastPlanned = plan;
-      return w;
-    }
-    // when the next wave should break (n beats after the last one, on the beat; or a natural gap). It is launched once it can
-    // still make it; if that time has passed already (the music just started, the tempo changed), on the next beat it can reach.
+    // when the next swell should peak (n beats after the last one, on the beat; or a natural gap)
     function plannedNext() {
       if (mode() === 'beat') {
         const n = beatsPerWave(), P = music.P;
@@ -344,120 +362,96 @@
       return lastPlanned + pending.gap;
     }
     function schedule(dt) {
-      if (!pending) newPending();
       const m = mode();
-      pending.size = sizeTarget() * pending.var;
-      if (forced.length) {
-        const f = forced[0]; pending.size = f.size;
-        const lead = leadOf(pending);
-        if (t + lead >= f.at) { forced.shift(); launch(pending, f.at - lead, f.at, f.size, f.big).fixed = true; pending = null; }
-      } else if (waves.length < MAXW) {
-        if (setLeft > 0) pending.size *= 1.45;
-        const lead = leadOf(pending), early = t + lead, want = plannedNext();
-        if (early >= want) {
-          let at = early;
-          if (m === 'beat') { at = beatNear(early); if (at < early - 0.1) at = beatAfter(early); }    // (up to 0.1 s late: the crest starts a little lower, still above the screen)
-          launch(pending, at - lead, at, pending.size, setLeft > 0); if (setLeft > 0) setLeft--; pending = null;
+      if (!pending) pending = { gap: m === 'none' ? 7 + 5 * rand() : 5 + 4 * rand() };
+      if (drive.autoSwells && groups.length < MAXP) {
+        const want = plannedNext();
+        if (t + LEAD >= want) {                         // a swell starts from nothing LEAD seconds before its peak
+          let at = Math.max(want, t + LEAD);
+          if (m === 'beat') { const b = beatNear(at); at = b >= t + LEAD - 0.3 ? b : beatAfter(t + LEAD); }
+          const inSet = setLeft > 0; if (inSet) setLeft--;
+          launch(at, drive.size * (inSet ? 1.25 : 1), { big: inSet });
+          pending = null;
         }
       }
-      // a big drop sends in a set: the next two or three waves (also those already on their way) are big
+      // a big drop: the next two or three swells (also those already on their way) grow
       if (music.dropT > dropUsed + 10 && music.locked && m !== 'none' && !override) {
         dropUsed = music.dropT; setLeft = 2 + (rand() < 0.5 ? 1 : 0);
-        for (const w of waves) if (!w.tipped && !w.big && setLeft > 0 && w.tip - t > 1.5) { w.big = true; setLeft--; }
+        for (const g of groups) if (!g.peaked && !g.big && !g.fixed && setLeft > 0 && g.tPeak - t > 2) { g.big = true; setLeft--; }
       }
     }
-    // per frame: every crest's columns (closed form), the planned break kept on the beat, sizes following the music
-    function updateWaves(dt) {
-      const sT = sizeTarget(), m = mode();
-      for (let wi = waves.length - 1; wi >= 0; wi--) {
-        const w = waves[wi];
-        if (!w.col) w.col = new Float32Array(NX * 4);
-        const ta = Math.tan(w.theta), fade = smooth(0, 2, t - w.born);
-        let tip = 1e9;
-        // size: follows the music until shortly before it breaks
-        if (!w.fixed && !w.tipped && w.tip - t > 1.2) w.size += (sT * w.var * (w.big ? 1.45 : 1) - w.size) * (1 - Math.exp(-dt / 1.5));
-        for (let i = 0; i < NX; i++) {
-          const x = X[i], dx = x - W / 2, d0 = Math.max(0.001, (ys[i] - (w.y0 + ta * dx + w.kappa * dx * dx / unit)) / unit);
-          const r0 = Math.sqrt(d0 + H0), r = r0 + A_SPD * (w.tRef - t), rb = Math.sqrt(dbOf(w, x) + H0);
-          const alpha = (rb - r) / A_SPD, o = i * 4;
-          if (x >= 0 && x <= W) tip = Math.min(tip, w.tRef + (r0 - rb) / A_SPD);
-          const str = w.size * (0.78 + 0.22 * Math.sin(x / unit * 3.1 + w.p3)) * fade;
-          if (r <= RH0) {                                                     // this part has reached the shore: its water runs up the beach
-            if (!w.reached[i]) { w.reached[i] = 1; w.nReached++; swashKick(i, str * Math.exp(-Math.max(alpha, 0) / 9)); }
-            w.col[o] = ys[i] + 4; w.col[o + 1] = alpha; w.col[o + 2] = 0; w.col[o + 3] = 0;
-          } else {
-            w.col[o] = ys[i] - (r * r - H0) * unit; w.col[o + 1] = alpha; w.col[o + 2] = str; w.col[o + 3] = 2 * A_SPD * r * unit;
+    function updateGroups(dt) {
+      const m = mode();
+      for (let i = groups.length - 1; i >= 0; i--) {
+        const g = groups[i];
+        if (!g.peaked) {
+          if (!g.fixed && g.tPeak - t > 1.2) g.size += (drive.size * g.var * (g.big ? 1.25 : 1) - g.size) * (1 - Math.exp(-dt / 1.5));    // follows the music until shortly before
+          g.s0 += (s0Of(g) - g.s0) * Math.min(1, dt / 0.8);
+          if (g.tPeak - t > 0.25) {                     // keep the peak on the beat, never faster than RETIME
+            if (m === 'beat' && !g.fixed) g.plan = beatNear(g.plan);
+            const want = g.plan, mxs = (g.tPeak - t > 4 ? 2.5 * RETIME : RETIME) * dt;
+            g.tPeak += clamp(want - g.tPeak, -mxs, mxs);
           }
+          const ev = g.tPeak;
+          if (!g.logged && t >= ev) { g.logged = true; log.push({ t: ev, a: ev + aOff, frame: t + aOff, plan: g.plan, size: g.size, big: !!g.big, mode: m, P: music.P, locked: music.locked }); if (log.length > 2000) log.splice(0, 1000); }
+          if (t >= g.tPeak) g.peaked = true;
         }
-        w.tip = tip;
-        if (!w.tipped && t >= tip) { w.tipped = true; log.push({ t: tip, a: tip + aOff, frame: t + aOff, plan: w.plan, size: w.size, big: w.big, mode: m, P: music.P, locked: music.locked }); if (log.length > 2000) log.splice(0, 1000); }
-        // keep the planned break on the beat: shift the whole crest in time, never faster than RETIME (crest speed +-10%)
-        if (!w.tipped && tip - t > 0.25) {
-          if (m === 'beat' && !w.fixed) w.plan = beatNear(w.plan);
-          const want = w.plan - (tip - w.tRef), mxs = (tip - t > 4 ? 2.5 * RETIME : RETIME) * dt;     // far out (barely visible) it may change pace more
-          w.tRef += clamp(want - w.tRef, -mxs, mxs);
-        }
-        if (w.nReached >= NX) { w.doneT += dt; if (w.doneT > 1) waves.splice(wi, 1); }
-      }
-    }
-
-    // ---------------- swash: a 1D run-up per column ----------------
-    function swashKick(i, str) {
-      // beach cusps (scallops ~0.2 screen heights apart, slowly shifting) and a gentle variation along the shore
-      const xw = X[i] / unit + shore.driftX, cusp = 0.5 + 0.5 * Math.sin(xw * 31 + ph[3] + t / 300);
-      const R = 0.11 * str * S.runup / 100 * (0.8 + 0.3 * (0.5 + 0.5 * Math.sin(xw * 5.3 + ph[3]))) * (0.78 + 0.32 * cusp), u0 = Math.sqrt(2 * G_SL * Math.max(R, 0));
-      if (swS[i] < 0.004) { swS[i] = 0; swV[i] = u0; } else swV[i] = Math.max(swV[i], 0.8 * u0);
-      swE[i] = Math.max(swE[i], Math.min(1.5, str));
-    }
-    function updateSwash(dt) {
-      for (let i = 0; i < NX; i++) {
-        swV[i] -= G_SL * dt; if (swV[i] < 0) swV[i] *= Math.exp(-0.5 * dt);           // gravity; the backwash drains slowly
-        swS[i] += swV[i] * dt;
-        if (swS[i] <= 0) { swS[i] = 0; swV[i] = 0; }
-        swE[i] *= Math.exp(-dt / 2.4);
-      }
-      const k = Math.min(0.25, dt * 6);                                                   // water spreads sideways a little
-      for (let it = 0; it < 2; it++) for (const A of [swS, swV, swE]) {
-        let p = A[0];
-        for (let i = 1; i < NX - 1; i++) { const c = A[i]; A[i] = c + k * (p + A[i + 1] - 2 * c) * 0.5; p = c; }
+        if (t - g.tPeak > 3 * FALL) groups.splice(i, 1);
       }
     }
 
     // ---------------- step and output ----------------
     function step(dt) {
-      t += dt; tidePh = (tidePh + dt / (S.tideCycle * 60)) % 1;
+      t += dt;
       aOff = env.now() - t;
-      updateMusic(dt); updateShore();
-      for (let i = 0; i < NX; i++) ys[i] = shoreAt(X[i]);
-      schedule(dt); updateWaves(dt); updateSwash(dt);
-      fill();
+      updateMusic(dt); autoDrive(dt);
+      for (let i = 0; i < NB; i++) { const b = bg[i]; b.age += dt; b.ph = (b.ph - omegaOf(b.lam) * dt) % TAU; if (b.age >= b.life) newBg(i, 0); }
+      schedule(dt); updateGroups(dt);
+      pack();
     }
-    let maxY = 0;
-    function fill() {
-      let my = 0;
-      for (let i = 0; i < NX; i++) { const o = i * 4; cols[o] = ys[i]; cols[o + 1] = swS[i] * unit; cols[o + 2] = swV[i] * unit; cols[o + 3] = swE[i]; my = Math.max(my, ys[i]); }
-      maxY = my;
-      for (let k = 0; k < MAXW; k++) {
-        const w = waves[k], o = (k + 1) * NX * 4;
-        if (w && w.col) cols.set(w.col, o); else cols.fill(0, o, o + NX * 4);
+    const prof = d => Math.exp(-((d / (d < 0 ? RISE : FALL)) ** 2));
+    function pack() {
+      const sea = drive.sea * S.seaState / 100;
+      for (let i = 0; i < NB; i++) {
+        const b = bg[i], k = TAU / (b.lam * unit), e = Math.sin(Math.PI * clamp(b.age / b.life, 0, 1)) ** 2, o = i * 4;
+        U.bg[o] = b.dx; U.bg[o + 1] = b.dy; U.bg[o + 2] = k; U.bg[o + 3] = sea * 0.05 * b.s * e / k;
+        U.bgW[o] = b.ph; U.bgW[o + 1] = omegaOf(b.lam);
       }
+      let n = 0;
+      for (const g of groups) {
+        if (n >= MAXP) break;
+        const k = kOf(g), w = omegaG(g), cg = 0.5 * w / k, d = t - g.tPeak, o = n * 4, sl = g.sL * unit, sc = g.sC * unit;
+        U.pk[o] = g.dx; U.pk[o + 1] = g.dy; U.pk[o + 2] = k; U.pk[o + 3] = ((-w * d / 2) % TAU + TAU) % TAU;
+        U.pkC[o] = g.fx * W + g.dx * cg * d; U.pkC[o + 1] = g.fy * H + g.dy * cg * d; U.pkC[o + 2] = g.s0 * prof(d) / k; U.pkC[o + 3] = w;
+        U.pkS[o] = 1 / (sl * sl); U.pkS[o + 1] = 1 / (sc * sc);
+        n++;
+      }
+      U.np = n;
+      const cd = wind() + 1.2, cs = S.wander / 100 * 0.006 * unit;      // a slow current, turning with the wind
+      U.cur[0] = Math.cos(cd) * cs; U.cur[1] = Math.sin(cd) * cs;
     }
-    function reset() {
-      waves.length = 0; swS.fill(0); swV.fill(0); swE.fill(0); pending = null; forced = []; setLeft = 0; lastPlanned = -99; dropUsed = music.dropT;
+    // the same sum as the shaders (for tests): steepness and surface velocity at a point
+    function sample(x, y) {
+      let s = 0, ux = 0, uy = 0;
+      for (let i = 0; i < NB; i++) { const o = i * 4, k = U.bg[o + 2], a = U.bg[o + 3], f = k * (U.bg[o] * x + U.bg[o + 1] * y) + U.bgW[o], c = Math.cos(f); s += k * a * c; ux += U.bgW[o + 1] * a * c * U.bg[o]; uy += U.bgW[o + 1] * a * c * U.bg[o + 1]; }
+      for (let i = 0; i < U.np; i++) {
+        const o = i * 4, qx = x - U.pkC[o], qy = y - U.pkC[o + 1], dx = U.pk[o], dy = U.pk[o + 1], al = dx * qx + dy * qy, cr = dx * qy - dy * qx, e2 = al * al * U.pkS[o] + cr * cr * U.pkS[o + 1];
+        if (e2 > 9) continue;
+        const A = U.pkC[o + 2] * Math.exp(-e2), c = Math.cos(U.pk[o + 2] * al + U.pk[o + 3]);
+        s += U.pk[o + 2] * A * c; ux += U.pkC[o + 3] * A * c * dx; uy += U.pkC[o + 3] * A * c * dy;
+      }
+      return { s, ux, uy };
     }
-    // for the skip buttons: a wave that already exists, with its break at time 'at' (it may be already on screen)
-    function place(at, size, big) {
-      for (let i = 0; i < NX; i++) ys[i] = shoreAt(X[i]);
-      newPending(); pending.size = size; const lead = leadOf(pending);
-      const w = launch(pending, at - lead, at, size, big); w.fixed = true; w.born = t - 5; pending = null; return w;
-    }
+    function reset() { groups.length = 0; pending = null; setLeft = 0; lastPlanned = -99; dropUsed = music.dropT; recent.length = 0; }
+    // a swell that peaks at time 'at'; o = { fx, fy (0..1 of the screen), dir (radians) }
+    function place(at, size, o = {}) { const g = launch(at, size, Object.assign({ fixed: true }, o)); g.s0 = s0Of(g); return g; }
+    pack();
     return {
-      NX, MAXW, ROWS, cols, music, onAudio, step, resize, reset, place, shoreAt, log, waves,
-      force(list) { forced = list.slice(); }, set override(m) { override = m; }, get override() { return override; },
-      get t() { return t; }, set t(v) { t = v; }, get tidePh() { return tidePh; }, set tidePh(v) { tidePh = v; },
-      get maxY() { return maxY; }, get X0() { return X0; }, get XW() { return XW; }, get aOff() { return aOff; }, get lastPlanned() { return lastPlanned; }, set lastPlanned(v) { lastPlanned = v; },
+      NB, MAXP, U, music, drive, onAudio, step, resize, reset, place, sample, log, groups, waves: groups, S_GLOW,
+      set override(m) { override = m; }, get override() { return override; },
+      get t() { return t; }, set t(v) { t = v; }, get wind() { return wind(); },
+      get aOff() { return aOff; }, get lastPlanned() { return lastPlanned; }, set lastPlanned(v) { lastPlanned = v; },
       get mode() { return mode(); }, get breakdown() { return breakdown(); }, beatsPerWave, sizeTarget,
-      swash: { s: swS, v: swV, e: swE }, ys, X, shore,
       beatNow() { return music.locked ? gridT0() + music.P * Math.round((t - gridT0()) / music.P) : null; }
     };
   }
@@ -534,17 +528,15 @@
   // Real bioluminescence (dinoflagellates) is 470-490 nm: a cold cyan-blue. The music may move the hue a little within the range.
   const PALETTES = [[190, 212], [224, 256], [160, 178], [332, 382]];
   const neon = h => [5, 3, 1].map(o => { const k = ((h / 60 + o) % 6 + 6) % 6; return 0.02 + 0.98 * (1 - clamp(Math.min(k, 4 - k), 0, 1)); });
-  let hueK = 0.5;
 
-  // ---------------- splashes (stand-out sounds and clicks) and cursor vortices ----------------
-  const MAX_R = 8, MAX_V = 64, rings = [];
-  function addRing(x, y, str, R) { rings.push({ x, y, t: 0, str, R }); while (rings.length > MAX_R) rings.shift(); }
-  const inWater = (x, y) => { const i = clamp(Math.floor((x - core.X0) / core.XW * core.NX), 0, core.NX - 1); return y < core.ys[i] + core.swash.s[i] * unit; };
-  function splashFromMusic(score) {                       // like a fish jumping: somewhere in the surf, between the breakers and the shore
-    for (let k = 0; k < 8; k++) {
-      const x = W * (0.08 + 0.84 * Math.random()), i = clamp(Math.floor((x - core.X0) / core.XW * core.NX), 0, core.NX - 1), y = core.ys[i] - unit * (0.04 + 0.2 * Math.random());
-      if (y > 0.04 * H) { addRing(x, y, 0.55 + 0.35 * score, unit * (0.035 + 0.02 * score)); return; }
-    }
+  // ---------------- ripple rings (stand-out sounds, the cursor, clicks) and the cursor's wake vortices ----------------
+  // ring = { x, y, t, str, lam, cg, tau, life } (lam, cg in units): a ring of ripples spreading from a point. As on the swells,
+  // the crests run out through the widening group at twice its speed and the plankton flashes only on the front of each crest.
+  const MAX_R = 24, MAX_V = 64, rings = [];
+  const RING = { music: { lam: 0.022, cg: 0.035, tau: 1.4, life: 3.2 }, cursor: { lam: 0.015, cg: 0.028, tau: 0.8, life: 2 }, click: { lam: 0.028, cg: 0.042, tau: 1.8, life: 4 } };
+  function addRing(x, y, str, kind) { rings.push(Object.assign({ x, y, t: 0, str }, RING[kind] || RING.music)); while (rings.length > MAX_R) rings.shift(); }
+  function splashFromMusic(score) {                       // a drop falling on the sea: a few ripples spread out from it
+    addRing(W * (0.1 + 0.8 * Math.random()), H * (0.1 + 0.8 * Math.random()), Math.min(1.1, 0.55 + 0.3 * score), 'music');
   }
   const vortices = [], VORT_LIFE = 6;
   const vortG = v => v.G0 * Math.min(1, v.age / 0.15) * Math.exp(-v.age / (v.life * 0.45)) * clamp((v.life - v.age) / (v.life * 0.25), 0, 1);
@@ -565,241 +557,178 @@
     for (let i = vortices.length - 1; i >= 0; i--) if (vortices[i].age >= vortices[i].life) vortices.splice(i, 1);
   }
   const mouse = { x: -1e4, y: -1e4, ex: 0, ey: 0, et: 0, last: -1e9, active: 0 };
+  // a finger drawn through the water: small rings of ripples along its path (at most ~8 a second) and a gentle unlit wake
+  // of vortex pairs that drags the plankton along a little
   function stirWater(dt) {
     const dx = mouse.x - mouse.ex, dy = mouse.y - mouse.ey, d = Math.hypot(dx, dy);
     mouse.et += dt;
-    if (mouse.active < 1 || !inWater(mouse.x, mouse.y)) { mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0; return; }       // on the sand the cursor does nothing
-    if (d < unit * 0.025) return;
-    const speed = d / Math.max(mouse.et, 1 / 120), k = S.stirStrength / 100;
-    if (speed > unit * 0.12) {                            // a hand trailing from a boat leaves small vortex pairs
-      const r = unit * 0.012, Uc = Math.min(speed * 0.35, unit * 0.25) * k;
-      addPair(mouse.x, mouse.y, dx / d, dy / d, r, Uc, r * 0.6, 0.8 * Math.min(1.5, k));
+    if (mouse.active < 1) { mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0; return; }
+    if (d < unit * 0.035 || mouse.et < 0.12) return;
+    const speed = d / mouse.et, k = S.stirStrength / 100;
+    if (speed > unit * 0.08) {
+      addRing(mouse.x, mouse.y, Math.min(1.2, 0.55 + speed / unit * 0.6) * Math.min(1.6, k), 'cursor');
+      const r = unit * 0.012, Uc = Math.min(speed * 0.25, unit * 0.15) * k;
+      addPair(mouse.x, mouse.y, dx / d, dy / d, r, Uc, r * 0.6, 0);
     }
     mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0;
   }
-  function clickSplash(x, y) {
-    if (!S.clickSplash || !inWater(x, y)) return;
-    addRing(x, y, 1, unit * 0.06);
-    for (let i = 0; i < 3; i++) { const a = Math.random() * TAU, r = unit * (0.008 + 0.006 * Math.random()); addPair(x + Math.cos(a) * r, y + Math.sin(a) * r, Math.cos(a), Math.sin(a), r, unit * 0.06, r * 0.7, 1.1); }
+  function clickSplash(x, y, force) {                     // a click: one stronger ring of ripples
+    if (!S.clickSplash && !force) return;
+    addRing(x, y, 1.3 * Math.min(1.4, S.stirStrength / 100), 'click');
   }
 
   // =====================================================================================================
   // WebGL
   // =====================================================================================================
-  const NX = core.NX, MAXW = core.MAXW, ROWS = core.ROWS;
+  const NB = core.NB, MAXP = core.MAXP;
   const COMMON = `
-    uniform sampler2D uCol, uNoise; uniform int uNW; uniform vec2 uRes; uniform float uUnit, uX0, uXW, uTime, uDt;
+    uniform sampler2D uNoise; uniform vec2 uRes, uCur; uniform float uUnit, uTime, uDt;
+    uniform vec4 uBg[${NB}], uBgW[${NB}], uPk[${MAXP}], uPkC[${MAXP}], uPkS[${MAXP}]; uniform int uNP;
     float sq(float x) { return x * x; }
-    vec4 colAt(float x, int row) {                         // per-column data, interpolated between columns
-      float f = clamp((x - uX0) / uXW * ${NX}.0 - 0.5, 0.0, ${NX - 1}.0); int i = int(f);
-      return mix(texelFetch(uCol, ivec2(i, row), 0), texelFetch(uCol, ivec2(min(i + 1, ${NX - 1}), row), 0), f - float(i));
-    }
     float nz(vec2 q) { return texture(uNoise, q).r; }
     vec2 uvOf(vec2 p) { return vec2(p.x / uRes.x, 1.0 - p.y / uRes.y); }
     uint hashu(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
     float hash(float a) { return float(hashu(floatBitsToUint(a))) / 4294967296.0; }
+    // the resting glow of one cell: it fades in and out on its own cycle of 8 to 30 s (whole turns per hour: the clock wraps seamlessly)
+    float restTw(float sd) { float s = 0.5 + 0.5 * sin(uTime * 0.00174533 * floor(120.0 + 340.0 * hash(sd * 2.7 + 0.3)) + sd * 60.0); return s * s; }
     // slow, swirling turbulence (curl of a noise field that drifts), about 1 in size
     vec2 curlN(vec2 p) {
       vec2 q = p / uUnit * 0.9 + vec2(uTime * 0.0111111, -uTime * 0.0069444); float e = 1.0 / 256.0;
       float n0 = texture(uNoise, q).g, nx = texture(uNoise, q + vec2(e, 0.0)).g, ny = texture(uNoise, q + vec2(0.0, e)).g;
       return vec2(ny - n0, n0 - nx) * 30.0;
+    }
+    // The sea at p (a point of the still water): every wave as a Gerstner wave. Returns the steepness (sum of k a cos: the
+    // upward acceleration of the water in g, largest on steep crests), how fast that rises (rise > 0 on the front of a crest),
+    // the surface velocity u (px/s) and the displacement D (px).
+    float sea(vec2 p, out float rise, out vec2 u, out vec2 D) {
+      float s = 0.0; rise = 0.0; u = vec2(0.0); D = vec2(0.0);
+      for (int i = 0; i < ${NB}; i++) {
+        vec4 b = uBg[i]; if (b.w <= 0.0) continue;
+        float f = b.z * dot(b.xy, p) + uBgW[i].x, c = cos(f), sn = sin(f);
+        s += b.z * b.w * c; rise += b.z * b.w * uBgW[i].y * sn; u += uBgW[i].y * b.w * c * b.xy; D -= b.w * sn * b.xy;
+      }
+      for (int i = 0; i < ${MAXP}; i++) {
+        if (i >= uNP) break;
+        vec4 a = uPk[i], g = uPkC[i]; vec2 q = p - g.xy;
+        float al = dot(a.xy, q), cr = a.x * q.y - a.y * q.x, e2 = al * al * uPkS[i].x + cr * cr * uPkS[i].y;
+        if (e2 > 9.0) continue;
+        float A = g.z * exp(-e2), f = a.z * al + a.w, c = cos(f), sn = sin(f);
+        s += a.z * A * c; rise += a.z * A * g.w * sn; u += g.w * A * c * a.xy; D -= A * sn * a.xy;
+      }
+      return s;
     }`;
-  // vortices (cursor, clicks): smoothed point vortices; lit = how deep inside vortex cores a point is
-  // splash rings: uRg = (x, y, radius, strength), uRg2 = (radius growth px/s, width px)
+  // vortices (the cursor's wake): smoothed point vortices, motion only
+  // ripple rings: uRg = (x, y, radius, strength), uRg2 = (unused, width px, k, phase): the plankton flashes on the front of each
+  // ripple crest, as on the swells
   const FLOW = `
     uniform sampler2D uVort; uniform int uNV; uniform vec4 uRg[${MAX_R}], uRg2[${MAX_R}]; uniform int uNR;
-    vec2 vortU(vec2 p, out float lit) {
-      vec2 u = vec2(0.0); lit = 0.0;
+    vec2 vortU(vec2 p) {
+      vec2 u = vec2(0.0);
       for (int i = 0; i < ${MAX_V}; i++) {
         if (i >= uNV) break;
         vec4 v = texelFetch(uVort, ivec2(i, 0), 0); vec2 d = p - v.xy; float q = dot(d, d) + v.w;
         u += v.z * 0.15915494 / q * vec2(-d.y, d.x);
-        float k = v.w / q; lit += k * k * texelFetch(uVort, ivec2(i, 1), 0).x;
       }
       return u;
     }
-    vec2 ringU(vec2 p, out float lit) {
-      vec2 u = vec2(0.0); lit = 0.0;
+    float ringRip(vec2 p) {
+      float rip = 0.0;
       for (int i = 0; i < ${MAX_R}; i++) {
         if (i >= uNR) break;
         vec2 d = p - uRg[i].xy; float l = length(d), b = exp(-sq((l - uRg[i].z) / uRg2[i].y)) * uRg[i].w;
-        u += d / max(l, 1e-3) * uRg2[i].x * 0.7 * b; lit += b;
+        if (b < 0.01) continue;
+        float f = uRg2[i].z * l - uRg2[i].w;
+        rip = max(rip, b * smoothstep(0.35, 0.95, cos(f)) * smoothstep(-0.1, 0.5, sin(f)) * (0.45 + 1.0 * nz(p / uUnit * 3.0 + uRg[i].xy * 0.0013)));   // (uneven along the ring, as real ripples are)
       }
-      return u;
-    }
-    // the water's velocity (px/s) from the waves, the swash and the backwash; wet = 0 on dry sand. Also the light that the
-    // breaking water stirs up here (per second), if wanted.
-    vec2 water(vec2 p, vec4 c0, bool wantInj, out float wet, out float inj, out float swell) {
-      float land = p.y - c0.x, px = uUnit / 1080.0; vec2 u = vec2(0.0); wet = 1.0; inj = 0.0; swell = 0.0;
-      if (land > 0.0) {                                    // the beach: only where the swash covers it
-        if (land < c0.y) {
-          u.y = c0.z * (1.0 - 0.35 * land / max(c0.y, 1.0));
-          if (wantInj) {
-            float edge = exp(-sq((c0.y - land) / (0.01 * uUnit))), up = c0.z > 0.0 ? 1.0 : 0.3;
-            float patchy = smoothstep(0.3, 0.75, nz(p / uUnit * 3.1 + vec2(0.0, uTime * 0.01)));
-            inj = c0.w * (0.25 * patchy + 2.2 * edge * up * (0.5 + patchy));
-          }
-        } else wet = 0.0;
-        return u;
-      }
-      if (c0.z < 0.0) u.y += c0.z * exp(land / (0.03 * uUnit));      // the backwash runs on a little into the sea
-      for (int k = 0; k < ${MAXW}; k++) {
-        if (k >= uNW) break;
-        vec4 w = colAt(p.x, k + 1); float s = w.z;
-        if (s <= 0.0) continue;
-        float e = w.x - p.y, a = w.y, c = w.w, Lw = 0.05 * uUnit * (0.5 + s);    // e: px behind the front of the crest
-        if (a < 0.0) {
-          u.y += c * 0.1 * s * exp(-sq((e - 0.3 * Lw) / Lw));          // under the swell the water moves along with it
-          swell = max(swell, s * exp(-sq((e - 0.2 * Lw) / (0.3 * Lw))) * smoothstep(-8.0, -1.0, a));
-          if (wantInj && a > -9.0) {                                     // faint glints where the swell lifts the plankton
-            float band = exp(-sq((e - 0.25 * Lw) / (0.6 * Lw)));
-            float gate = smoothstep(0.55, 0.85, nz(vec2(p.x / uUnit * 2.2, p.y / uUnit * 1.3) + vec2(float(k) * 0.37, uTime * 0.0041667)));
-            inj += s * band * (0.12 * gate * (0.3 + 0.7 * smoothstep(-6.0, -0.5, a)) + 0.5 * smoothstep(-0.6, 0.0, a) * (0.4 + gate));
-          }
-        } else if (e > -4.0 * px) {
-          float front = smoothstep(-2.5 * px, 0.5 * px, e);
-          u.y += c * 0.55 * min(s, 1.3) * front * exp(-max(e, 0.0) / (1.6 * Lw)) * exp(-a / 5.0);   // the bore drives the broken water shoreward
-          if (wantInj) {
-            float lip = smoothstep(0.0, 0.1, a) * exp(-a / 0.75);
-            float wl = (0.004 + 0.02 * min(a, 1.5)) * uUnit * (0.6 + 0.5 * s);
-            float rag = nz(vec2(p.x / uUnit * 5.0 + float(k) * 0.13, p.y / uUnit * 5.0 - a * 0.05));
-            float patchy = smoothstep(0.32, 0.72, nz(p / uUnit * 2.6 + vec2(float(k) * 0.21, -uTime * 0.0119444)));
-            inj += front * s * (9.0 * lip * exp(-max(e, 0.0) / wl) * (0.45 + 1.1 * rag)          // the lip tipping over
-                              + 1.5 * exp(-a / 2.6) * exp(-max(e, 0.0) / (1.2 * Lw)) * patchy);    // the bore's foam
-          }
-        }
-      }
-      return u;
+      return rip;
     }`;
   const QVS = `#version 300 es
     out vec2 vUv; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
-  // ---- the plankton light field: advected by the water, lit where it breaks, decaying to exactly zero
-  // R = light, G/B = how far the water here has moved since it was lit (in units), so the foam texture moves and tears with it
+  // ---- the light field: A = the brief glow of plankton on a steep crest or a ripple front, carried by the water and decaying
+  // to exactly zero (R, G, B are unused: the whitecap foam that lived there was removed on the owner's wish)
   const LUFS = `#version 300 es
     precision highp float; precision highp sampler2D;
-    in vec2 vUv; uniform sampler2D uL; uniform float uTau, uFloor, uTurb, uStir; out vec4 o;
+    in vec2 vUv; uniform sampler2D uL; uniform float uGlowTau, uFloor, uSG; out vec4 o;
     ${COMMON}
     ${FLOW}
     void main() {
       vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uRes;
-      vec4 c0 = colAt(p.x, 0);
-      float wet, inj, sw; vec2 u = water(p, c0, true, wet, inj, sw);
-      float vl, rl; u += vortU(p, vl) + ringU(p, rl);
-      vec4 here = texture(uL, vUv);
-      u += curlN(p) * uTurb * uUnit * clamp(here.r, 0.0, 1.5);
-      if (wet < 0.5) u = vec2(0.0);
+      vec2 u, Dw; float rs, st = sea(p, rs, u, Dw);
+      float rp = ringRip(p); u += vortU(p) + uCur;
       vec2 q = p - u * uDt, qu = uvOf(q);
       vec4 s = (qu.x < 0.0 || qu.y < 0.0 || qu.x > 1.0 || qu.y > 1.0) ? vec4(0.0) : texture(uL, qu);
-      float L = s.r; vec2 D = s.gb - u * uDt / uUnit;
-      float tau = wet > 0.5 ? uTau : 0.35;                  // light on dry sand goes out fast (the stranded points are particles)
-      L = max(L * exp(-uDt / tau) - uFloor * uDt, 0.0);     // the floor takes it to exactly zero: no faint haze left forever
-      if (wet > 0.5) inj += min(vl, 2.0) * 2.5 * uStir + rl * 4.0;
-      float add = inj * uDt, tot = L + add;
-      // newly lit water starts at a texture offset that drifts slowly (periodic in the hourly clock), so each wave's foam
-      // has its own pattern instead of the same blotches at the same place every time
-      vec2 Dn = 1.5 * vec2(sin(uTime * 0.130900), sin(uTime * 0.097738 + 1.3));
-      D = tot > 1e-5 ? clamp((D * L + Dn * add) / tot, -3.0, 3.0) : Dn;
-      o = vec4(min(tot, 8.0), D, 0.0);
+      float Gl = max(s.a * exp(-uDt / uGlowTau) - uFloor * uDt, 0.0);   // the floor takes it to exactly zero
+      // plankton flashes at the onset of stress: where a steep crest arrives (acceleration high and still rising), brighter the
+      // steeper; behind the crest the light fades, so each crest is a sharp line with a short trail
+      float front = smoothstep(0.0, 0.22, rs);
+      Gl = max(Gl, max(smoothstep(uSG, uSG + 0.3, st) * front, rp));
+      o = vec4(0.0, 0.0, 0.0, min(Gl, 2.0));
     }`;
-  // ---- plankton particles (transform feedback). A = (x, y, glow, stranded light), B = (seed, wet, time dark, age)
+  // ---- plankton particles (transform feedback). A = (rest x, rest y, glow, tiredness), B = (seed, age, drawn x, drawn y).
+  // A cell rides the waves (its drawn place = rest place + the waves' displacement) and drifts with the current and the stirring.
+  // It flashes when a steep crest or a ripple front passes over it, and is a little tired for a few seconds after.
   const PUVS = `#version 300 es
     precision highp float; precision highp sampler2D;
     layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
-    uniform sampler2D uL; uniform float uTurb, uStrandTau, uYMax, uRnd; out vec4 oA, oB;
+    uniform float uRnd, uSG; out vec4 oA, oB;
     ${COMMON}
     ${FLOW}
     void main() {
-      vec2 p = aA.xy; float glow = aA.z, st = aA.w, sd = aB.x, wetF = aB.y, dark = aB.z, age = aB.w, dt = uDt;
-      vec4 c0 = colAt(p.x, 0);
-      float wet, inj, sw; vec2 u = water(p, c0, false, wet, inj, sw);
-      float vl, rl; u += vortU(p, vl) + ringU(p, rl);
-      vec4 lf = texture(uL, uvOf(p));
-      u += curlN(p) * uTurb * uUnit * clamp(lf.r, 0.0, 1.5);
-      float land = p.y - c0.x;
-      if (wet > 0.5) {
-        p += u * dt;
-        float tgt = max(clamp(lf.r * 0.75, 0.0, 2.0), sw * 0.6 * step(hash(sd * 41.3 + 0.9), 0.16)) * smoothstep(0.0, 1.0, age);   // (a few glint as a swell lifts them)
-        glow = max(glow * exp(-dt / 0.45), tgt);
-        if (land > 0.0) wetF = 1.0;                         // covered by the swash
-        st = 0.0;                                           // the next swash washes stranded light away (or relights it)
-      } else {
-        if (wetF > 0.5) {                                   // the backwash has just left it on the sand
-          wetF = 0.0;
-          if (hash(sd * 7.13 + 0.5) < 0.38) st = min(1.4, (0.35 + 1.4 * c0.w + glow) * (0.5 + 0.9 * hash(sd * 3.7 + 0.2)));    // stirred by the water running off it
-          glow = 0.0;
-        }
-        glow *= exp(-dt / 0.25);
-        st = max(st * exp(-dt / uStrandTau) - 0.012 * dt, 0.0);
+      vec2 xr = aA.xy; float glow = aA.z, tired = aA.w, sd = aB.x, age = aB.y, dt = uDt;
+      vec2 u, D; float rs, st = sea(xr, rs, u, D);
+      vec2 pd = xr + D;
+      float rp = ringRip(pd); vec2 us = vortU(pd);
+      float sa = 6.2831853 * hash(sd * 7.7 + 0.1);                       // each cell also swims slowly its own way: none stays on one pixel
+      xr += (uCur + us + curlN(xr) * uUnit * 0.004 + vec2(cos(sa), sin(sa)) * uUnit * (0.0015 + 0.0015 * hash(sd * 5.9))) * dt;
+      float sens = 0.6 + 0.8 * hash(sd * 41.3 + 0.9);                     // each cell has its own threshold
+      float stim = max(smoothstep(uSG, uSG + 0.3, st * sens) * smoothstep(0.0, 0.22, rs), rp * smoothstep(0.3, 0.6, sens * 0.6));
+      float tgt = stim * (1.0 - tired) * smoothstep(0.0, 1.0, age);
+      glow = max(glow * exp(-dt / 0.4), tgt);
+      tired = min(0.7, tired + glow * dt * 0.5) * exp(-dt / 6.0);
+      age += dt;
+      // off one side, back in at the other; now and then a dark cell is moved somewhere else (so none pile up where the stirring pushes them)
+      vec2 lo = -0.06 * uRes, span = 1.12 * uRes;
+      if (any(lessThan(xr, lo)) || any(greaterThan(xr, lo + span))) { xr = lo + mod(xr - lo, span); glow = 0.0; age = 0.0; }
+      if (glow < 0.004 && restTw(sd) < 0.003 && hash(sd * 977.0 + uRnd) < dt * 0.08) {      // (only while it is dark: it fades in at its new place)
+        xr = lo + vec2(hash(sd * 13.1 + uRnd), hash(sd * 29.7 + uRnd * 1.7 + 0.5)) * span; age = 0.0; tired = 0.0;
       }
-      age += dt; dark = glow + st < 0.004 ? dark + dt : 0.0;
-      // dark plankton is moved somewhere else now and then (unseen), so it never piles up where the water pushes it
-      bool outside = p.x < -0.06 * uRes.x || p.x > 1.06 * uRes.x || p.y < -0.06 * uRes.y || p.y > uYMax;
-      if (outside || (dark > 1.5 && hash(sd * 977.0 + uRnd) < dt * 0.5)) {
-        sd = fract(sd * 1.61803 + 0.1234 + uRnd);
-        p = vec2(mix(-0.05, 1.05, hash(sd * 13.1 + 0.3)) * uRes.x, mix(-0.05 * uRes.y, uYMax, hash(sd * 29.7 + 0.7)));
-        glow = 0.0; st = 0.0; wetF = 0.0; dark = 0.0; age = 0.0;
-      }
-      oA = vec4(p, glow, st); oB = vec4(sd, wetF, min(dark, 60.0), min(age, 60.0));
+      oA = vec4(xr, glow, tired); oB = vec4(sd, min(age, 60.0), xr + D);
     }`;
   const NOFS = `#version 300 es
     precision mediump float; out vec4 o; void main() { o = vec4(0.0); }`;
   const PRVS = `#version 300 es
     precision highp float;
     layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
-    uniform vec2 uRes; uniform float uSize, uTime, uPB, uHue, uHatP, uHatN, uSpark; uniform vec3 uC0, uC1; out vec3 vC; out float vR, vS;
+    uniform vec2 uRes; uniform float uSize, uPB, uHatP, uHatN, uSpark, uTime, uRest; uniform vec3 uC0, uC1; out vec3 vC; out float vR, vS;
     uint hashu(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
     float hash(float a) { return float(hashu(floatBitsToUint(a))) / 4294967296.0; }
     void main() {
-      float g = min(aA.z, 2.0), st = aA.w, sd = aB.x;
+      float g = min(aA.z, 2.0), sd = aB.x;
       float vary = 0.35 + 1.3 * hash(sd * 5.3 + 0.1);
-      float tw = 0.5 + 0.5 * sin(uTime * (0.00174533 * floor(1432.4 + 2291.8 * hash(sd * 2.1 + 0.4))) + sd * 60.0);
-      float flash = uHatP * step(hash(sd * 17.0 + uHatN * 0.618), 0.3) * uSpark;      // a random few glint on every hi-hat
-      float b = (pow(g, 1.6) * 1.1 * vary + st * (0.25 + 0.75 * tw) * 2.2) * (1.0 + 2.2 * flash * smoothstep(0.03, 0.2, g + st));
+      float flash = uHatP * step(hash(sd * 17.0 + uHatN * 0.618), 0.3) * uSpark;      // a random few of the lit ones glint on every hi-hat
+      float s = 0.5 + 0.5 * sin(uTime * 0.00174533 * floor(120.0 + 340.0 * hash(sd * 2.7 + 0.3)) + sd * 60.0);     // (as restTw)
+      float b = pow(g, 1.6) * 1.1 * vary * (1.0 + 2.2 * flash * smoothstep(0.03, 0.2, g)) + uRest * s * s * (0.5 + hash(sd * 3.3 + 0.2));
       if (b < 0.004) { vC = vec3(0.0); vR = 0.0; vS = 1.0; gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
       vC = mix(uC0, uC1, hash(sd * 9.1 + 0.6)) * b * uPB;
-      vR = uSize * (0.75 + 0.35 * min(g, 1.0) + 0.6 * min(st, 1.0)); vS = 2.0 * vR + 3.0;
+      vR = uSize * (0.75 + 0.45 * min(g, 1.0)); vS = 2.0 * vR + 3.0;
       gl_PointSize = vS;
-      gl_Position = vec4(aA.x / uRes.x * 2.0 - 1.0, 1.0 - aA.y / uRes.y * 2.0, 0.0, 1.0);
+      gl_Position = vec4(aB.z / uRes.x * 2.0 - 1.0, 1.0 - aB.w / uRes.y * 2.0, 0.0, 1.0);
     }`;
   const PRFS = `#version 300 es
     precision highp float; in vec3 vC; in float vR, vS; out vec4 o;
     void main() { float d = length(gl_PointCoord - 0.5) * vS; o = vec4(vC * max(clamp(vR - d + 0.5, 0.0, 1.0), 0.35 * exp(-0.5 * d * d / (vR * vR))), 1.0); }`;
-  // ---- the picture: foam (light field x a foam texture carried by the water), the crisp front of each breaking crest, the swash's edge
+  // ---- the picture: the glow on the crests and ripple fronts (plankton too small to see one by one: a fine grain)
   const SCFS = `#version 300 es
     precision highp float; precision highp sampler2D;
-    in vec2 vUv; uniform sampler2D uL; uniform float uFoam, uLip; uniform vec3 uC0, uC1; out vec4 o;
+    in vec2 vUv; uniform sampler2D uL; uniform float uGlow; uniform vec3 uC0, uC1; out vec4 o;
     ${COMMON}
     void main() {
-      vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uRes; float px = uUnit / 1080.0;
-      vec4 lf = texture(uL, vUv); float L = lf.r, g = 0.0, n = 0.5;
-      if (L > 0.001) {
-        vec2 pp = p / uUnit + lf.gb, q = vec2(pp.x * 3.2, pp.y * 6.0);   // stretched along the crest
-        n = 0.6 * nz(q) + 0.4 * nz(q * 2.3 + 0.37);
-        float r = 1.0 - abs(2.0 * n - 1.0), fresh = clamp(L * 0.7, 0.0, 1.0);
-        // fresh foam is dense; as it fades it tears into a lace of thin streaks, then into nothing
-        float lace = smoothstep(mix(0.86, 0.42, fresh), mix(0.96, 0.6, fresh), r), dense = smoothstep(0.52, 0.72, n) * fresh;
-        float keep = smoothstep(0.66 - 0.5 * fresh, 0.8 - 0.45 * fresh, nz(q * 0.45 + 0.21));   // fresh foam is everywhere, old foam only in patches that shrink
-        g += L * keep * (0.08 + 0.92 * max(lace, dense)) * uFoam;
-      }
-      vec4 c0 = colAt(p.x, 0); float land = p.y - c0.x;
-      if (land < 0.0) for (int k = 0; k < ${MAXW}; k++) {
-        if (k >= uNW) break;
-        vec4 w = colAt(p.x, k + 1); float a = w.y, s = w.z;
-        if (s <= 0.0 || a < -0.7) continue;                      // still a swell: its glints are the particles
-        float e = w.x - p.y;                                     // px behind the front
-        if (e < -3.0 * px || e > 90.0 * px) continue;
-        if (a > 4.5) continue;
-        float lip = a < 0.0 ? 0.1 * smoothstep(-0.7, 0.0, a) : smoothstep(0.0, 0.07, a) * exp(-a / 0.55) + 0.16 * smoothstep(0.2, 0.9, a) * exp(-a / 1.8);   // the lip tipping over, then the roller of the bore
-        float wd = (1.2 + 8.0 * clamp(a / 1.2, 0.0, 1.0)) * px * (0.6 + 0.5 * s);
-        float rag = nz(vec2(p.x / uUnit * 6.0, a * 0.15 + float(k) * 0.31));
-        float edge = smoothstep(-1.0, 0.6, e + (rag - 0.5) * 3.0 * px);
-        g += uLip * s * lip * edge * exp(-max(e, 0.0) / wd) * (0.5 + 0.9 * rag);
-      }
-      if (c0.y > 1.0 && land > -2.0 && land < c0.y + 2.0) {        // the leading edge of the swash, bright while it runs up
-        float rag = nz(vec2(p.x / uUnit * 4.0, uTime * 0.03)), fine = nz(vec2(p.x / uUnit * 23.0, c0.y / uUnit * 3.0));
-        float d = c0.y - land + (fine - 0.5) * 7.0 * px, up = c0.z > 0.0 ? 0.6 + 0.4 * clamp(c0.z / (0.03 * uUnit), 0.0, 1.0) : 0.25;   // a ragged edge, not a drawn line
-        g += c0.w * (0.8 * uLip * up * smoothstep(-1.0, 0.6, d) * exp(-max(d, 0.0) / (4.0 * px)) * (0.4 + 0.8 * rag)
-                   + 0.06 * up * smoothstep(-1.0, 0.6, d) * step(0.0, land) * smoothstep(0.35, 0.8, nz(p / uUnit * vec2(4.0, 9.0))));   // the thin sheet behind it
+      vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uRes;
+      float Gl = texture(uL, vUv).a, g = 0.0, n = 0.5;
+      if (Gl > 0.002) {
+        vec2 c = p / uUnit + vec2(uTime * 0.0083333, uTime * 0.0055556);      // (whole turns per hour: the hourly clock wraps seamlessly)
+        float gr = 0.25 + 1.5 * nz(c * 11.0) * nz(c * 4.3 + 0.5);
+        g = uGlow * Gl * gr;
       }
       o = vec4(mix(uC0, uC1, clamp(n * 1.4 - 0.2, 0.0, 1.0)) * g, 0.0);
     }`;
@@ -827,7 +756,7 @@
     const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
     if (!gl) return null;
     const G = { ok: true, gl };
-    let PR, cur = 0, pbuf = [], pvao = [], ptf = [], pN = 0, light = [], scene = null, mips = [], quarter = false, colTex, vortTex, noiseTex, empty, LWd = 0, LHd = 0;
+    let PR, cur = 0, pbuf = [], pvao = [], ptf = [], pN = 0, light = [], scene = null, mips = [], quarter = false, vortTex, noiseTex, empty, LWd = 0, LHd = 0;
     const vortData = new Float32Array(MAX_V * 2 * 4);
     function compile(vs, fs, tf) {
       const p = gl.createProgram();
@@ -884,17 +813,17 @@
       gl.getExtension('EXT_color_buffer_float');
       PR = { lu: compile(QVS, LUFS), pu: compile(PUVS, NOFS, ['oA', 'oB']), pr: compile(PRVS, PRFS), sc: compile(QVS, SCFS), down: compile(QVS, DOWNFS), up: compile(QVS, UPFS), end: compile(QVS, ENDFS) };
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-      colTex = tex(NX, ROWS, gl.RGBA32F, gl.NEAREST); vortTex = tex(MAX_V, 2, gl.RGBA32F, gl.NEAREST); noiseTex = makeNoise();
+      vortTex = tex(MAX_V, 2, gl.RGBA32F, gl.NEAREST); noiseTex = makeNoise();
       empty = gl.createVertexArray();
       light = []; scene = null; mips = []; pN = 0; pbuf = []; LWd = LHd = 0;
     }
     init();
-    // particle buffers: (re)made when the count changes or the screen does; positions spread over the sea and the beach
+    // particle buffers: (re)made when the count changes or the screen does; spread over the whole sea
     function particles(n) {
       for (const b of pbuf) gl.deleteBuffer(b); for (const v of pvao) gl.deleteVertexArray(v); for (const t of ptf) gl.deleteTransformFeedback(t);
       pbuf = []; pvao = []; ptf = [];
-      const D = new Float32Array(n * 8), ymax = core.maxY + 0.2 * unit;        // interleaved: A (x, y, glow, stranded), B (seed, wet, dark, age)
-      for (let i = 0; i < n; i++) { D[i * 8] = (-0.05 + 1.1 * rand()) * W; D[i * 8 + 1] = mix(-0.05 * H, ymax, rand()); D[i * 8 + 4] = rand(); D[i * 8 + 7] = 5; }
+      const D = new Float32Array(n * 8);          // interleaved: A (rest x, rest y, glow, tiredness), B (seed, age, drawn x, drawn y)
+      for (let i = 0; i < n; i++) { const o = i * 8; D[o] = D[o + 6] = (-0.06 + 1.12 * rand()) * W; D[o + 1] = D[o + 7] = (-0.06 + 1.12 * rand()) * H; D[o + 4] = rand(); D[o + 5] = 5; }
       for (let k = 0; k < 2; k++) {
         const b = gl.createBuffer(); pbuf.push(b);
         const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, D, gl.DYNAMIC_COPY);
@@ -923,29 +852,32 @@
     };
     function common(u, f) {
       if (!u) return;
-      bind(0, colTex, u.uCol); bind(1, noiseTex, u.uNoise); bind(2, vortTex, u.uVort);
-      gl.uniform1i(u.uNW, f.nw); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uUnit, unit); gl.uniform1f(u.uX0, core.X0); gl.uniform1f(u.uXW, core.XW);
-      gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uDt, f.dt);
+      const U = core.U;
+      bind(1, noiseTex, u.uNoise); if (u.uVort) bind(2, vortTex, u.uVort);
+      gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uUnit, unit); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uDt, f.dt);
+      if (u.uCur) gl.uniform2f(u.uCur, U.cur[0], U.cur[1]);
+      if (u.uBg) { gl.uniform4fv(u.uBg, U.bg); gl.uniform4fv(u.uBgW, U.bgW); }
+      if (u.uPk) { gl.uniform4fv(u.uPk, U.pk); gl.uniform4fv(u.uPkC, U.pkC); gl.uniform4fv(u.uPkS, U.pkS); }
+      if (u.uNP) gl.uniform1i(u.uNP, U.np);
       if (u.uNV) gl.uniform1i(u.uNV, f.nv);
       if (u.uNR !== undefined && u.uNR !== null) { gl.uniform1i(u.uNR, f.nr); if (f.nr) { gl.uniform4fv(u.uRg, f.rg); gl.uniform4fv(u.uRg2, f.rg2); } }
     }
     // one step of the light field and the plankton (no picture)
     G.advance = f => {
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, colTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, ROWS, gl.RGBA, gl.FLOAT, core.cols);
       vortData.fill(0);
-      for (let i = 0; i < f.nv; i++) { const v = vortices[i], o = i * 4, o2 = (MAX_V + i) * 4; vortData[o] = v.x; vortData[o + 1] = v.y; vortData[o + 2] = v.G; vortData[o + 3] = v.rc2; vortData[o2] = v.lit * clamp((v.life - v.age) / 2, 0, 1); }
+      for (let i = 0; i < f.nv; i++) { const v = vortices[i], o = i * 4, o2 = (MAX_V + i) * 4; vortData[o] = v.x; vortData[o + 1] = v.y; vortData[o + 2] = v.G; vortData[o + 3] = v.rc2; }
       gl.bindTexture(gl.TEXTURE_2D, vortTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_V, 2, gl.RGBA, gl.FLOAT, vortData);
       let u;
       if ((u = use(PR.lu))) {
         into(light[1]); common(u, f); bind(3, light[0].t, u.uL);
-        gl.uniform1f(u.uTau, S.foamTime * 0.36); gl.uniform1f(u.uFloor, 0.06); gl.uniform1f(u.uTurb, 0.035); gl.uniform1f(u.uStir, S.stir ? 1 : 0);
+        gl.uniform1f(u.uGlowTau, 0.35); gl.uniform1f(u.uFloor, 0.06); gl.uniform1f(u.uSG, core.S_GLOW);
         tri(); const t = light[0]; light[0] = light[1]; light[1] = t;
       }
       if (pN && (u = use(PR.pu))) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);             // (the light texture it reads must not stay attached to the bound framebuffer)
-        common(u, f); bind(3, light[0].t, u.uL);
-        gl.uniform1f(u.uTurb, 0.035); gl.uniform1f(u.uStrandTau, S.strandTime / 2.6); gl.uniform1f(u.uYMax, core.maxY + (0.11 * 1.6 * S.runup / 100 + 0.06) * unit); gl.uniform1f(u.uRnd, Math.random());
+        common(u, f);
+        gl.uniform1f(u.uSG, core.S_GLOW); gl.uniform1f(u.uRnd, Math.random());
         // the target buffers are bound only for this draw: a buffer bound for feedback may not also be read as vertices
         gl.enable(gl.RASTERIZER_DISCARD); gl.bindVertexArray(pvao[cur]); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, ptf[0]);
         gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, pbuf[1 - cur]);
@@ -957,10 +889,10 @@
     G.draw = f => {
       let u;
       into(scene); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-      if ((u = use(PR.sc))) { common(u, f); bind(3, light[0].t, u.uL); gl.uniform1f(u.uFoam, f.foam); gl.uniform1f(u.uLip, f.lip); gl.uniform3fv(u.uC0, f.c0); gl.uniform3fv(u.uC1, f.c1); tri(); }
+      if ((u = use(PR.sc))) { common(u, f); bind(3, light[0].t, u.uL); gl.uniform1f(u.uGlow, f.glowK); gl.uniform3fv(u.uC0, f.c0); gl.uniform3fv(u.uC1, f.c1); tri(); }
       if (pN && (u = use(PR.pr))) {
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-        gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uSize, f.psize); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uPB, f.pb); gl.uniform1f(u.uHatP, f.hatP); gl.uniform1f(u.uHatN, f.hatN); gl.uniform1f(u.uSpark, f.spark);
+        gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uSize, f.psize); gl.uniform1f(u.uPB, f.pb); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uRest, f.rest); gl.uniform1f(u.uHatP, f.hatP); gl.uniform1f(u.uHatN, f.hatN); gl.uniform1f(u.uSpark, f.spark);
         gl.uniform3fv(u.uC0, f.c0); gl.uniform3fv(u.uC1, f.c1);
         gl.bindVertexArray(pvao[cur]); gl.drawArrays(gl.POINTS, 0, pN); gl.bindVertexArray(empty); gl.disable(gl.BLEND);
       }
@@ -1020,7 +952,7 @@
   }
 
   // ---------------- simulation step and picture ----------------
-  let time = 0, gpuDt = 0, frameNo = 0, hatP = 0;
+  let time = 0, gpuDt = 0, frameNo = 0;
   function step(dt) {
     dt = Math.max(0, dt);
     time = (time + dt) % 3600;                            // GPU clock wraps hourly (float32 time turns coarse after days)
@@ -1029,27 +961,24 @@
     mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
     if (S.stir) stirWater(dt); else { mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0; }
     updateVortices(dt);
-    for (const r of rings) r.t += dt;
-    while (rings.length && rings[0].t > 3.2) rings.shift();
-    // colour: the spectral centroid moves the hue a little within the palette (eased: audio comes at 30 Hz, frames faster)
-    const want = S.hueMusic && music.mode !== 'none' ? clamp((music.cent - 0.35) * 1.6 + 0.5, 0.1, 0.9) : 0.5 + 0.15 * Math.sin(core.t / 97);
-    hueK += (want - hueK) * Math.min(1, dt / 2.5);
-    const now = clockSim ? simAudioT : performance.now() / 1000, sinceHat = now - music.hatT;
-    hatP = music.mode === 'none' ? 0 : clamp(sinceHat / 0.03, 0, 1) * Math.exp(-Math.max(0, sinceHat - 0.03) / 0.09) * clamp(music.hat * 6, 0, 1);
+    for (let i = rings.length - 1; i >= 0; i--) if ((rings[i].t += dt) > rings[i].life) rings.splice(i, 1);
   }
-  const fr = { nw: 0, nv: 0, nr: 0, rg: new Float32Array(MAX_R * 4), rg2: new Float32Array(MAX_R * 4), time: 0, dt: 0, c0: [0, 0, 0], c1: [0, 0, 0] };
+  const fr = { nv: 0, nr: 0, rg: new Float32Array(MAX_R * 4), rg2: new Float32Array(MAX_R * 4), time: 0, dt: 0, c0: [0, 0, 0], c1: [0, 0, 0] };
   function frameData(dt) {
-    fr.nw = Math.min(MAXW, core.waves.length); fr.nv = Math.min(MAX_V, vortices.length); fr.nr = rings.length; fr.time = time; fr.dt = dt;
+    fr.nv = Math.min(MAX_V, vortices.length); fr.nr = rings.length; fr.time = time; fr.dt = dt;
     for (let i = 0; i < rings.length; i++) {
-      const r = rings[i], e = Math.exp(-r.t / 0.7), o = i * 4;
-      fr.rg[o] = r.x; fr.rg[o + 1] = r.y; fr.rg[o + 2] = r.R * (1 - e); fr.rg[o + 3] = r.str * Math.exp(-r.t / 0.9) * Math.min(1, r.t / 0.08);
-      fr.rg2[o] = r.R / 0.7 * e; fr.rg2[o + 1] = unit * (0.004 + 0.006 * (1 - e));
+      const r = rings[i], o = i * 4;
+      // the group spreads at cg and widens; its crests run out through it at twice that speed (as the swells do)
+      const lam = r.lam * unit, k = TAU / lam, cg = r.cg * unit, wd = r.lam / 0.022;
+      fr.rg[o] = r.x; fr.rg[o + 1] = r.y; fr.rg[o + 2] = 0.01 * unit * wd + cg * r.t; fr.rg[o + 3] = 1.2 * r.str * Math.exp(-r.t / r.tau) * Math.min(1, r.t / 0.12);
+      fr.rg2[o] = 0; fr.rg2[o + 1] = unit * wd * (0.012 + 0.012 * r.t); fr.rg2[o + 2] = k; fr.rg2[o + 3] = (k * 2 * cg * r.t) % TAU;
     }
-    const pal = PALETTES[S.palette | 0] || PALETTES[0], h = mix(pal[0], pal[1], hueK), sp = (pal[1] - pal[0]) * 0.22;
+    const dr = core.drive, pal = PALETTES[S.palette | 0] || PALETTES[0], h = mix(pal[0], pal[1], dr.hue), sp = (pal[1] - pal[0]) * 0.22;
     fr.c0 = neon(h - sp); fr.c1 = neon(h + sp);
-    const b = S.glow / 100;
-    fr.foam = 0.7 * b; fr.lip = 2.4 * b; fr.pb = 0.9 * b; fr.psize = Math.max(0.8, 0.85 * unit / 1080);
-    fr.hatP = hatP; fr.hatN = music.hatN; fr.spark = S.sparkle / 100 * clamp(music.hat * 5, 0.3, 1);
+    const b = S.glow / 100 * dr.glow;
+    // ("Plankton brightness" above 100% does not raise the resting glow: the faint field would turn into a haze)
+    fr.glowK = 0.32 * b; fr.pb = 0.9 * b; fr.rest = 0.75 * S.restGlow / 100 * dr.rest / Math.max(1, b); fr.psize = Math.max(0.8, 0.85 * unit / 1080);
+    fr.hatP = dr.sparkle; fr.hatN = dr.sparkleN; fr.spark = S.sparkle / 100;
     fr.br = S.brightness / 100; fr.bloom = S.bloom / 100 * 0.8; fr.frame = frameNo;
     return fr;
   }
@@ -1065,29 +994,28 @@
   }
 
   // ---------------- skip buttons (keys 1-9): each one simulates the seconds before the moment ----------------
-  const SKIPS = ['Calm surf', 'Wave approaching', 'Crest breaking', 'Foam rolling in', 'Swash at its highest', 'Backwash, stranded light', 'Big set', 'High tide', 'Low tide'];
+  const SKIPS = ['Calm sea', 'Swell building', 'Crests peaking', 'Crest passing', 'Big set', 'Rough sea (loud music)', 'Music droplets', 'Cursor wake and click', 'Two swells crossing'];
   function skipTo(i) {
     core.reset(); vortices.length = 0; rings.length = 0;
     if (GL && GL.ok) GL.clear();
-    const run = (until, max = 60) => { for (let n = 0; n < max * 30 && !until(); n++) { step(1 / 30); advanceGPU(); } };
-    const t0 = core.t;
-    if (i === 7) core.tidePh = 0.25; else if (i === 8) core.tidePh = 0.75;
-    if (i === 0) {                                          // calm: no audio, small waves at natural intervals
-      core.override = 'none'; core.lastPlanned = t0 - 4; run(() => core.t - t0 >= 32);
-    } else {
-      core.override = 'free';
-      const big = i === 6, sz = big ? 1.25 : 0.85, T = t0 + 15;
-      core.place(T - 11, 0.7, false); core.place(T - 5.5, big ? 1.2 : 0.75, big); const main = core.place(T, sz, big);
-      core.force([{ at: T + 5.5, size: 0.7 }]);
-      const off = { 1: -3.2, 2: 0.35, 3: 2.4, 6: 0.4, 7: 0.4, 8: 0.4 }[i];
-      if (off !== undefined) run(() => core.t >= T + off);
-      else {                                                // swash at its highest (4), backwash (5): watch the run-up of the main wave
-        run(() => main.nReached > NX * 0.6);
-        let top = 0, peakT = 0; run(() => { let s = 0; for (let k = 0; k < NX; k++) s += core.swash.s[k]; if (s > top) { top = s; peakT = core.t; } return core.t - peakT > 0.25; }, 15);
-        if (i === 5) run(() => core.t - peakT >= 2.6, 10);
-      }
+    const run = secs => { for (let n = Math.round(secs * 30); n > 0; n--) { step(1 / 30); advanceGPU(); } };
+    const dr = core.drive, T = core.t + 9, w = core.wind;
+    dr.external = true; dr.sea = i === 6 ? 1.5 : i === 0 ? 0.3 : 0.6; dr.glow = 1;
+    core.override = i === 0 ? 'none' : 'free';
+    if (i === 0) run(30);
+    else if (i === 1) { core.place(T, 0.75); run(6); }
+    else if (i === 2) { core.place(T, 1.0); run(9); }
+    else if (i === 3) { core.place(T, 1.0); run(10.5); }
+    else if (i === 4) { core.place(T - 3, 1.5, { big: true }); core.place(T, 1.6, { big: true }); core.place(T + 3, 1.5, { big: true }); run(9.4); }
+    else if (i === 5) { core.place(T - 4, 1.1); core.place(T - 1, 1.3); core.place(T + 2, 1.1); run(9.5); }
+    else if (i === 6) { core.place(T, 0.6, { fx: 0.3, fy: 0.4 }); run(7); splashFromMusic(1); run(0.5); splashFromMusic(0.6); run(0.7); }
+    else if (i === 7) {                                     // the cursor drawn along an arc, then a click
+      core.place(T, 0.5, { fx: 0.2, fy: 0.3 }); run(7);
+      for (let n = 0; n < 45; n++) { const a = n / 45; addRing(W * (0.25 + 0.4 * a), H * (0.55 + 0.15 * Math.sin(a * 3)), 0.8, 'cursor'); run(1 / 7.5); }
+      clickSplash(W * 0.75, H * 0.4, true); run(0.9);
     }
-    core.override = null;
+    else { core.place(T, 0.95, { fx: 0.5, fy: 0.5, dir: w }); core.place(T + 0.4, 0.9, { fx: 0.5, fy: 0.5, dir: w + 1.7 }); run(9.2); }
+    core.override = null; dr.external = false;
     render();
   }
 
@@ -1227,18 +1155,19 @@
   if (GL) GL.size();
   buildPanel(); updateGear();
   if (audioParam === 'demo') startDemoLive(); else if (audioParam === 'mic') startMic();
-  // the first minute: a wave that broke a moment ago and one on its way, so there is something to see at once
+  // the first minute: a swell peaking just now and one building, so there is something to see at once
   const warm = parseFloat(params.get('warmup') || '9');
-  core.override = 'free'; core.place(core.t + 4, 0.8, false); core.place(core.t + 13, 0.75, false); core.lastPlanned = core.t + 13;
+  core.override = 'free'; core.place(core.t + 10, 0.7, false); core.place(core.t + 15, 0.75, false);
   for (let t = 0; t < warm; t += 1 / 30) { step(1 / 30); advanceGPU(); }
   core.override = null;
   render();
   window.__tide = {
-    step, render, advanceGPU, skipTo, S, applySetting, core, music, gl: GL, demo, vortices, rings, mouse, addRing, clickSplash,
+    step, render, advanceGPU, skipTo, S, applySetting, core, music, gl: GL, demo, vortices, rings, mouse, addRing, clickSplash, musicSplash: s => splashFromMusic(s),
     simAudio(on, withDemo = true) { clockSim = on; demoOn = on && withDemo; simAudioT = core.t; if (on) { demoT0 = core.t; demoNext = core.t; } },
     get tempo() { return music.locked ? 60 / music.P : null; },
     get phase() { const b = core.beatNow(); return b === null ? null : (((core.t - b) / music.P) % 1 + 1) % 1; },
-    get waves() { return core.waves.map(w => ({ id: w.id, plan: w.plan, tip: w.tip, tipped: w.tipped, size: w.size, big: w.big })); },
+    get waves() { return core.groups.map(g => ({ id: g.id, plan: g.plan, peak: g.tPeak, peaked: g.peaked, size: g.size, big: !!g.big, s0: g.s0 })); },
+    get drive() { return core.drive; }, swell: (at, size, o) => core.place(at, size, o), sample: (x, y) => core.sample(x, y),
     get time() { return time; }
   };
   setStats(true);

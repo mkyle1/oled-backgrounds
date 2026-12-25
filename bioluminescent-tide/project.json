@@ -1,6 +1,6 @@
 {
 	"contentrating": "Everyone",
-	"description": "A dark beach at night, seen from straight above. Sand and sea are pure black; the water is full of glowing plankton that only lights up where it is disturbed. The waves come in on the beat of your music: each one breaks in a line of cold blue light that runs along the crest, its foam sparkles with the hi-hats, it runs up the beach as a thin glowing sheet and leaves stranded points of light on the wet sand as it pulls back. Big drops send in sets of big waves. Move the cursor through the water to stir it, click to splash. The tide moves the surf slowly up and down the screen. Real-time WebGL, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
+	"description": "Deep open water at night, seen from straight above, pure black and full of glowing plankton that only lights up where the water is disturbed. Swells run across the whole screen; where a crest is steep the plankton flashes in a moving line of cold blue light. The swells peak on the beat of your music, the bass sets their size (a big drop sends a set of bigger ones), and stand-out sounds drop rings of ripples on the sea. Hi-hats make the lit plankton sparkle. All the time the plankton glows faintly, every point slowly fading in and out and drifting, so no pixel stays lit. Without music the sea stays calm and dark, never quite still. Click to send a ring of ripples; optionally the cursor leaves a trail of ripples as you move it (off by default). Real-time WebGL, OLED-friendly (true #000 background, nothing stands still), sharp at any resolution including 4K.",
 	"file": "index.html",
 	"preview": "preview.jpg",
 	"tags": [
@@ -24,7 +24,7 @@
 				"order": 1,
 				"text": "Wave size (%)",
 				"type": "slider",
-				"min": 30,
+				"min": 50,
 				"max": 200,
 				"step": 1,
 				"fraction": false,
@@ -33,11 +33,11 @@
 			},
 			"perbar": {
 				"order": 2,
-				"text": "A wave breaks",
+				"text": "A swell peaks",
 				"type": "combo",
 				"options": [
 					{
-						"label": "Auto (every 3 to 6 s, on the beat)",
+						"label": "Auto (every 3 to 8 s, on the beat)",
 						"value": "0"
 					},
 					{
@@ -55,48 +55,26 @@
 				],
 				"value": "0"
 			},
-			"runup": {
+			"seastate": {
 				"order": 3,
-				"text": "How far waves run up the beach (%)",
+				"text": "Background swell (%)",
 				"type": "slider",
-				"min": 20,
+				"min": 0,
 				"max": 200,
 				"step": 1,
 				"fraction": false,
 				"precision": 0,
 				"value": 100
 			},
-			"foamtime": {
-				"order": 4,
-				"text": "How long foam glows (s)",
-				"type": "slider",
-				"min": 1,
-				"max": 6,
-				"step": 0.5,
-				"fraction": true,
-				"precision": 1,
-				"value": 3
-			},
-			"strandtime": {
-				"order": 5,
-				"text": "How long stranded light lasts (s)",
-				"type": "slider",
-				"min": 1,
-				"max": 10,
-				"step": 0.5,
-				"fraction": true,
-				"precision": 1,
-				"value": 4
-			},
 			"sync": {
-				"order": 6,
-				"text": "Waves break on the beat",
+				"order": 4,
+				"text": "Swells peak on the beat",
 				"type": "bool",
 				"value": true
 			},
 			"basssize": {
-				"order": 7,
-				"text": "Wave size follows the bass (%)",
+				"order": 5,
+				"text": "Swell size follows the bass (%)",
 				"type": "slider",
 				"min": 0,
 				"max": 200,
@@ -106,8 +84,8 @@
 				"value": 100
 			},
 			"sparkle": {
-				"order": 8,
-				"text": "Foam sparkles with the hi-hats (%)",
+				"order": 6,
+				"text": "Plankton sparkles with the hi-hats (%)",
 				"type": "slider",
 				"min": 0,
 				"max": 200,
@@ -117,7 +95,7 @@
 				"value": 100
 			},
 			"splash": {
-				"order": 9,
+				"order": 7,
 				"text": "Splashes on stand-out sounds (0 = off) (%)",
 				"type": "slider",
 				"min": 0,
@@ -128,7 +106,7 @@
 				"value": 50
 			},
 			"amount": {
-				"order": 10,
+				"order": 8,
 				"text": "Amount of plankton (%)",
 				"type": "slider",
 				"min": 10,
@@ -138,8 +116,19 @@
 				"precision": 0,
 				"value": 50
 			},
+			"restglow": {
+				"order": 9,
+				"text": "Resting glow (always on, always moving; 0 = off) (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 40
+			},
 			"glow": {
-				"order": 11,
+				"order": 10,
 				"text": "Plankton brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -150,7 +139,7 @@
 				"value": 100
 			},
 			"bloom": {
-				"order": 12,
+				"order": 11,
 				"text": "Soft glow around the light (%)",
 				"type": "slider",
 				"min": 0,
@@ -161,7 +150,7 @@
 				"value": 100
 			},
 			"palette": {
-				"order": 13,
+				"order": 12,
 				"text": "Colour",
 				"type": "combo",
 				"options": [
@@ -185,53 +174,20 @@
 				"value": "0"
 			},
 			"huemusic": {
-				"order": 14,
+				"order": 13,
 				"text": "Colour follows the music",
 				"type": "bool",
 				"value": true
 			},
-			"tidecycle": {
-				"order": 15,
-				"text": "One tide (up and back down) takes (min)",
-				"type": "slider",
-				"min": 10,
-				"max": 60,
-				"step": 1,
-				"fraction": false,
-				"precision": 0,
-				"value": 30
-			},
-			"tideamt": {
-				"order": 16,
-				"text": "How far the tide moves (%)",
-				"type": "slider",
-				"min": 0,
-				"max": 150,
-				"step": 1,
-				"fraction": false,
-				"precision": 0,
-				"value": 100
-			},
-			"winding": {
-				"order": 17,
-				"text": "How winding the shore is (%)",
-				"type": "slider",
-				"min": 0,
-				"max": 200,
-				"step": 1,
-				"fraction": false,
-				"precision": 0,
-				"value": 100
-			},
 			"stir": {
-				"order": 18,
-				"text": "Cursor stirs the water",
+				"order": 14,
+				"text": "Cursor leaves ripples",
 				"type": "bool",
-				"value": true
+				"value": false
 			},
 			"stirstrength": {
-				"order": 19,
-				"text": "Stir strength (%)",
+				"order": 15,
+				"text": "Ripple strength (%)",
 				"type": "slider",
 				"min": 20,
 				"max": 200,
@@ -241,14 +197,14 @@
 				"value": 100
 			},
 			"clicksplash": {
-				"order": 20,
-				"text": "Click splashes",
+				"order": 16,
+				"text": "Click makes ripples",
 				"type": "bool",
 				"value": true
 			},
 			"wander": {
-				"order": 21,
-				"text": "Slow drift of the scene (burn-in protection) (%)",
+				"order": 17,
+				"text": "Slow turning of wind and current (burn-in protection) (%)",
 				"type": "slider",
 				"min": 0,
 				"max": 100,
@@ -258,7 +214,7 @@
 				"value": 60
 			},
 			"brightness": {
-				"order": 22,
+				"order": 18,
 				"text": "Overall brightness (%)",
 				"type": "slider",
 				"min": 20,
@@ -269,7 +225,7 @@
 				"value": 90
 			},
 			"fpscap": {
-				"order": 23,
+				"order": 19,
 				"text": "Frame rate limit (fps)",
 				"type": "slider",
 				"min": 15,
@@ -280,13 +236,13 @@
 				"value": 60
 			},
 			"ownfps": {
-				"order": 24,
+				"order": 20,
 				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
 				"type": "bool",
 				"value": false
 			},
 			"showpanel": {
-				"order": 25,
+				"order": 21,
 				"text": "Show settings button in wallpaper",
 				"type": "bool",
 				"value": false

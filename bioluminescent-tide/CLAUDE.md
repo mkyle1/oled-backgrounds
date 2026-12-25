@@ -1,140 +1,159 @@
 # Bioluminescent Tide (OLED)
 
-A Wallpaper Engine audio visualizer: a dark beach at night, seen from straight above. The sea is at the top, the sand at the bottom, and both are pure black (#000). The light comes from plankton, and only where the water is disturbed: along a breaking crest, in the foam it leaves, at the leading edge of the swash, in points stranded on the wet sand, and around the cursor. Waves break on the beat of the music.
+A Wallpaper Engine audio visualizer: deep open water at night, seen from straight above. The whole screen is sea, pure black (#000), full of plankton that only lights up where the water is disturbed. Swells run across the screen and light the plankton along their steep crests. Everything can react to music.
 
-The original brief is in `PROMPT.md`. Read it before changing behaviour.
+**History.** The first version (brief in `PROMPT.md`) was a beach: waves breaking on a shore, swash and a tide. On 2026-12-22 the owner scrapped the shore concept for this open-water one. `PROMPT.md` therefore describes the old version, but its hard rules, checks and the likes/dislikes below still apply. The beat tracker, demo song, panel, bloom/tonemap and the test hooks were kept from it.
 
-## What was asked for (short)
+## What the owner asked for (2026-12-22)
 
-- **Waves break on the beat.** The wallpaper predicts the beat and launches each wave early enough that its crest breaks on it. A wave breaks every 2, 4, 8 or 16 beats, chosen so they come 3 to 8 s apart. The size follows the bass of the previous bar. A big drop sends a set of 2 or 3 big waves.
-- **Other music cues.** Hi-hats make the foam sparkle. A sound that stands out sends a single splash ring. The hue may follow the spectral centroid, but only within a narrow palette.
-- **Without a beat:** irregular waves every 6 to 10 s, sized by loudness. **Without audio (0.5 s):** small, dim, calm waves, never a still picture.
-- **The surf itself.** The crest lights up along its length and its ends break later. Foam tears into patches and fades in 2 to 4 s. The swash is a thin sheet with a glowing edge. Stranded points fade in 2 to 6 s. The shoreline is never drawn. Coves and points change slowly, and a tide cycle of 20 to 40 min moves the surf zone.
-- **Mouse.** The cursor stirs the water (nothing happens on sand). A click splashes (this is a setting).
-- **Hard rules.** Pure black; dithering must not lift black; the light reaches exactly zero; nothing static; no flashes or cuts. One self-contained WebGL2 `index.html` with no libraries. It must run for days and handle 16:9, 21:9, 32:9 and portrait screens.
-- **Limits.** Burn-in: the most-used 5×5 spot at most 3.7% over 2 h, with more than 85% of pixels switched off. Speed: under 2 ms GPU at 3840×2160 on an RTX 5080, under 0.3 ms CPU per frame, and the same behaviour at 30, 60 and 144 fps.
+- A full screen of deep water with bioluminescent plankton, and waves running over it that light the plankton up.
+- Sometimes a wave crashes, but not as at a shore: only the very top foams when a crest peaks too high. This may be synced with the music. **Later the same day the owner had these crashes removed** ("the rare big waves that have the old water effects, they look bad"): the whitecap foam still looked like the beach version's foam lace. There are no crashes and no foam any more. A big drop sends bigger swells instead.
+- **Mouse (2026-12-22, same request):** the cursor effect must match the new style, and be off by default. It used to stir vortices that lit foam lace. Now the cursor leaves a trail of small ripple rings (setting "Cursor leaves ripples", off by default), and a click sends one stronger ripple ring (on by default).
+- The owner is working on an interface that will say exactly how to react to music. Until then, everything must be *able* to react to music; the exact mapping is provisional (see "The drive" below).
 
 ## What the owner likes and dislikes
 
 From feedback on the other wallpapers:
 
-- **Start small and slow.** First versions have tended to be too large and too fast. Real surf is unhurried, so keep it that way even at 170 BPM.
-- **Effects must not bury the main event.** Foam, splashes and sparkle must never hide the next crest breaking.
+- **Start small and slow.** First versions have tended to be too large and too fast. Real swell is unhurried, so keep it that way even at 170 BPM.
+- **Effects must not bury the main event.** Foam, splashes and sparkle must never hide the next crest.
 - **No "simple sprites".** Nothing may just scale up and fade out. Change has to come from real movement.
 - **No confetti:** no clouds of small dots in random colours.
 - **No electrons:** nothing small racing around.
-- **Physically believable**, even when exaggerated: waves slow in shallow water, wrap around points and break from one end.
+- **Physically believable**, even when exaggerated.
 - When in doubt, leave it out. No sparks, smoke or lens flares.
 
 ## How it works
 
-The file has three pure-JS parts that Node can test, between markers: `/*DEFS*/` (the settings), `/*CORE*/` (`makeCore`: music analysis, wave scheduling, the wave and swash maths) and `/*DEMO*/` (the synthetic test song). The page part follows them: WebGL, panel, Wallpaper Engine hooks and the loop.
+The file has three pure-JS parts that Node can test, between markers: `/*DEFS*/` (the settings), `/*CORE*/` (`makeCore`: music analysis, the drive, the sea) and `/*DEMO*/` (the synthetic test song). The page part follows them: WebGL, panel, Wallpaper Engine hooks and the loop.
 
-### Waves: closed form, not a fluid simulation
+### The sea: Gerstner waves, closed form
 
-The screen is cut into 256 columns, spanning x from −0.1W to 1.1W. Each column has a beach profile that slopes up to the shoreline `ys[i]`. Crests move by the shallow-water law, speed = 2·A·√(depth) with depth = d + H0. With that law √(depth) changes linearly with time, so every column has a closed form:
+Every wave is a Gerstner wave with deep-water dispersion, `ω = √(G·k)`, with G chosen so a crest 0.2 units long moves 0.065 units/s (unit = short side of the screen). The core computes every wave's parameters each step and passes them to the shaders as uniform arrays. The shaders sum them at any point (`sea()` in COMMON). That gives:
 
-- `r = √(d0 + H0) + A·(tRef − t)`, crest y = `ys − (r² − H0)·unit`.
-- A column breaks where the depth falls below k·(wave height), at `d_b(size)`. "Time since break" is `α = (√(d_b+H0) − r)/A`.
+- the **steepness** `S = Σ k·a·cos φ`: the upward acceleration of the water in g, largest on steep crests;
+- its **rise** `Σ k·a·ω·sin φ`, positive on the front of a crest;
+- the surface **velocity** (orbital motion) and the **displacement**.
 
-Refraction comes free: where the shore sticks out the water is shallower, so the crest slows and wraps around the point. The crest also bends into the coves. The middle breaks first and the ends later, as asked. A wave's whole future is known when it launches, so it can be timed exactly. To land the break on the beat, the scheduler solves for `tRef`. Later corrections shift `tRef` by at most 10% of the speed (25% while the break is more than 4 s away), so nothing visibly jumps. Wave size follows the music until 1.2 s before the break.
+There are two kinds of wave:
 
-When a column reaches the shore it kicks the **swash**: per column, run-up `R ∝ size`, with beach cusps (a sine pattern along x), gravity, backwash damping and lateral smoothing. Each frame the core packs everything into a 256×9 float texture: per column the shoreline, swash and backwash, and per wave the crest y, α, strength and speed.
+- **Background swell:** 12 components from around the wind direction, each living 70–180 s and fading in and out, so the sea never repeats. The wind turns slowly over tens of minutes. Their height follows `drive.sea`. On their own they stay below the light threshold, except where they happen to add up (rough sea / loud music).
+- **Wave groups (swells):** up to 8. Each is a patch of a few crests (Gaussian envelope, ~1.2 wavelengths along, 2.4–4 across) that rises for ~6 s, peaks at `tPeak` with a crest exactly at its centre, and fades while drifting on at the group speed. Crests run through the group at twice its speed, rising at its back and dying at its front, as in real deep water. Peaks go to places far from the last few (this spreads the light for burn-in).
 
-### Music (`onAudio`, 128 values at ~30 Hz)
+### Light
 
-- **Levels:** smoothed bass (bar and long-term), loudness, hi-hats (with onsets), spectral centroid and drop detection (only while locked to a beat).
-- **Tempo:** log spectral flux in bands 0 to 11 goes into a ring buffer. Every 0.25 s a phase-histogram comb runs over 60 to 180 BPM (0.5 BPM steps, 48 phase bins). The score is weighted by a log-Gaussian prior around 128 BPM and refined with a parabola. The phase is a circular mean, with half an audio frame of latency compensation.
-- **Lock:** it locks after 4 agreeing estimates (confidence > 0.45). Tempo and phase only adapt when all four quarters of the window have beats in them. A tempo change needs 16 agreeing estimates, or 8 if the new tempo is not a ×2 or ×½ harmonic. A 12 s flywheel keeps the grid through short gaps.
-- **Grid mapping:** the beat grid lives in audio time and is mapped to simulation time with `aOff`. A gap of more than 1 s (pause, track change) restarts the analysis without a burst of waves.
-- **Modes:** `beat` (locked and sync on), `free` (audio, no beat) and `none` (no audio for 0.5 s).
-- **Splashes:** at most one every 1.5 s. Onsets on the beat grid are ignored while locked, so the beat itself never makes splashes.
+Plankton flashes at the onset of stress. So the light comes where the steepness is above `S_GLOW` (0.2) **and still rising**: a sharp line on the front of each steep crest with a short fading trail behind it, which also shows the direction the wave runs. A swell's own steepness is capped at `S_MAX` (0.55). Crests never break (the foam was removed, see above).
 
-### Light: one field, decaying to exactly zero
+- **Light field:** a ping-pong RGBA16F field, at most 540 rows. Only A is used: the brief glow on crests and ripple fronts (τ 0.35 s, plus a floor so it reaches exactly zero). R, G and B held the removed foam and its texture offset. The field is advected semi-Lagrangian by the orbital velocity, the cursor's wake vortices and a slow current.
+- **Plankton:** GPU particles via transform feedback, about 28k at 1080p with Amount 50.
+  - Each has a rest position (which drifts with the current and the stirring) and is drawn at rest position + wave displacement, so it rides the swell in small circles.
+  - It flashes when a steep, rising crest or a ripple front passes (each with its own threshold), fades in 0.4 s, and is a little tired for a few seconds after.
+  - Particles wrap around the edges. Dark ones are now and then moved elsewhere, so none pile up.
+  - **Resting glow** (asked for 2026-12-22, setting "Resting glow", default 40%): every cell also glows faintly all the time, fading in and out on its own 8–30 s cycle. Each cell also swims slowly its own way and drifts with a gentle curl flow (even with the drift setting at 0), so no pixel stays lit. A cell is moved elsewhere only while it is dark, so it fades in at its new place. At the default it is a faint scatter of dim points; it had to be ~8× stronger than first tried to get past the black cut, because the points are under a pixel wide.
+- **Picture:** crest glow with a fine grain that drifts slowly, plus the plankton points. After that: bloom, a hue-preserving tonemap, a black cut and dithering on lit pixels only. Pure black stays 0.
 
-- **Light field:** a ping-pong RGBA16F field at up to 540 rows. R holds the light. G and B hold how far that water has moved since it was lit, so the foam texture moves and tears with the water instead of sliding over it. Each frame it is advected semi-Lagrangian by the water velocity (waves, bore, swash, backwash, cursor vortices, splash rings, some curl turbulence). It then decays exponentially (τ from "How long foam glows"), and a floor `max(L·e^(−dt/τ) − floor·dt, 0)` takes it to exactly zero. Light is injected where the lip tips over (strongest), in the bore's foam, a little under a steep swell, and at the swash edge.
-- **Foam:** the light field times two layers of noise sampled at the advected position. Fresh foam is dense. As it fades it tears into a lace of streaks and then into shrinking patches (`keep` mask), then into nothing. Newly lit water starts at a texture offset that drifts slowly, so each wave has its own foam pattern. Without it the same blotches came back at the same place and showed up in the burn-in average.
-- **Plankton:** GPU particles via transform feedback, about 28k at 1080p with Amount 50. They are moved by the same velocity and glow from the light field. A few glint as a swell lifts them. When the backwash leaves them on the sand, 38% become stranded points, brighter where the swash was stronger, fading with "How long stranded light lasts". Dark particles are quietly moved elsewhere, so they never pile up.
-- **Picture:** foam, then the crisp crest front (the lip, then the roller of the bore, with a ragged edge), then the swash edge and the thin sheet behind it. After that: bloom, a tonemap that keeps the hue (from star-collision), a black cut (`max(c − 0.009, 0)`) and dithering on lit pixels only. Pure black stays 0.
-- **Colour:** palettes (cyan-blue, blue-violet, aqua-green, red tide) map to a hue range. The centroid moves the hue within the range, eased over 2.5 s.
+### The drive: the interface between music and sea
+
+`core.drive` is the one place where music acts on the picture. Everything that may react to music reads it:
+
+| Field | Range | Effect |
+|---|---|---|
+| `sea` | 0.3 calm … 1.5 rough | height of the background swell |
+| `size` | 0.25 … 1.6 | size of the next swells (length and steepness) |
+| `glow` | ×, around 1 | plankton brightness |
+| `sparkle`, `sparkleN` | 0 … 1, counter | momentary glint of a few lit plankton (new random set per hit) |
+| `hue` | 0 … 1 | position inside the palette's narrow hue range |
+| `rest` | ×, around 1 | brightness of the resting glow (fixed at 1 for now) |
+
+Events: `core.place(at, size, {fx, fy, dir, big})` sends a swell that peaks at time `at`. `env.splash(strength)` sends a music "droplet": a ring of 2–3 ripples spreading from a random spot. As on the swells, the ripples run out through their widening group at twice its speed, and plankton flashes only on the front of each ripple crest. They are thin, slightly uneven lines with no foam, gone in about 2.5 s. They used to be foam rings, which the owner found overdone (2026-12-22).
+
+**Ripple rings** are one mechanism for three sources, each with its own size (`RING` in the page code; λ and group speed in units, decay τ, life):
+
+| Source | λ | group speed | τ | life |
+|---|---|---|---|---|
+| music droplet | 0.022 | 0.035 | 1.4 s | 3.2 s |
+| cursor trail (setting off by default) | 0.015 | 0.028 | 0.8 s | 2 s |
+| click | 0.028 | 0.042 | 1.8 s | 4 s |
+
+The cursor drops a ring at most every 0.12 s and 0.035 units of travel, stronger the faster it moves, plus an unlit vortex pair that drags the plankton a little. At most 24 rings at once.
+
+- `autoDrive()` fills the drive from the current analysis (provisional): loudness → sea and glow, bass of the last bar → size, a big drop → a set of 2–3 bigger swells, hi-hats → sparkle, spectral centroid → hue.
+- An external source sets `drive.external = true` and writes the fields itself. With `drive.autoSwells = false` it also sends the swells itself.
+- **When the owner's interface arrives, replace `autoDrive()` (or write `drive` from outside). Nothing else needs to change.**
+
+### Music analysis (kept from the beach version)
+
+- **Tempo:** log spectral flux, a phase-histogram comb over 60–180 BPM with a prior around 128 BPM, lock/candidate logic and a 12 s flywheel. Details are in the code comments.
+- **Grid mapping:** beats are mapped from audio time to simulation time with `aOff`.
+- **Modes:** `beat`, `free` (audio without a beat) and `none` (no audio for 0.5 s).
+- **Scheduler:** a swell starts `LEAD` = 7.8 s before its planned peak, from zero height. While locked, its peak is put on a beat every n beats, chosen so swells come 3–8 s apart. Later corrections shift `tPeak` by at most 0.1 s per second (0.25 while far out), so a crest never visibly jumps.
+- **Big drop:** the next 2 or 3 swells (also those already on their way) grow by 25%. Without a beat, swells come every 5–9 s, and with no audio, small calm swells come every 7–12 s.
 
 ### Clocks, robustness
 
-- The GPU time uniform wraps every hour. Every drift rate that uses it is chosen to fit a whole number of periods into 3600 s (noise tiles at period 1), so the wrap is seamless. The core clock is a JS double, the tide phase wraps at 1 and the wave log is capped.
-- Lost WebGL context: `preventDefault`, then rebuild on restore. There is one animation loop (`start()` does nothing while a frame is requested), and a frame cap that draws on every k-th refresh. Steps are capped at 0.05 s, and GPU substeps at 1/20 s.
-- Audio arrives at 30 Hz and frames at 60 to 144: everything audio-driven is eased.
+- The GPU time wraps every hour. Every drift rate that uses it fits a whole number of periods into 3600 s, so the wrap is seamless.
+- Wave phases are kept in JS doubles and wrapped mod 2π. The wave log is capped.
+- Lost WebGL context is rebuilt on restore. There is one animation loop with a frame cap. Steps are capped at 0.05 s, and GPU substeps at 1/20 s.
 
 ## Testing hooks
 
-- `?seed=N`, `?still=1` (no loop, for scripts), `?audio=demo` (the synthetic song), `?audio=mic`, `?warmup=S`.
-- Keys: **H** for the panel, **F** for stats, **1 to 9** for the skips: calm surf, wave approaching, crest breaking, foam rolling in, swash at its highest, backwash with stranded light, big set, high tide, low tide. Each skip simulates the seconds before the moment.
-- `window.__tide`: `step(dt)`, `render()`, `skipTo(i)`, `simAudio(on)` (demo song on the simulation clock), `tempo`, `phase`, `waves`, `core`, `music`, `S`, `gl` (`read(w,h)`, `particleState()`).
-- The test scripts (Node beat test, headless Chrome screenshots, burn-in, speed, jumps, live checks) were kept in the session scratchpad, not the repo, as the brief asks.
+- `?seed=N`, `?still=1`, `?audio=demo`, `?audio=mic`, `?warmup=S`.
+- Keys: **H** for the panel, **F** for stats, **1 to 9** for the skips: calm sea, swell building, crests peaking, crest passing, big set, rough sea (loud music), music droplets, cursor wake and click, two swells crossing.
+- `window.__tide`: `step(dt)`, `render()`, `skipTo(i)`, `simAudio(on)`, `drive`, `swell(at, size, o)`, `sample(x, y)` (the shader's wave sum in JS), `tempo`, `phase`, `waves`, `core`, `gl`.
+- The test scripts were kept in the session scratchpad, not the repo.
 
-## What did not work (and what was done instead)
+## What did not work
 
-- **Planned break sliding forward:** in beat mode no wave ever launched, because the planned break moved ahead every frame. Now `plannedNext()` is computed without the launch lead, and a wave launches once it can still make that break.
-- **Drop detection in ambient music** fired at random. Drops now count only while locked to a beat.
-- **80 → 170 BPM treated as a harmonic** (ratio 0.47 is close to ½). Now the harmonic tolerances are tight, and 16 agreeing estimates override them.
-- **Stale lock** in piano-over-silence, and tempo drift at the start of a breakdown. Fixed with a flux threshold, beat strength in the confidence, a window-coverage requirement and a shorter flywheel (20 → 12 s).
-- **Too many splashes:** 491 in two passes of the demo, now about 25 per pass. Fixed with a higher threshold, 1.5 s spacing and ignoring onsets on the grid.
-- **Particles never updated:** `drawArrays` with transform feedback gave INVALID_OPERATION, because the light texture was still attached to the bound framebuffer while being sampled. The framebuffer is now unbound before the particle pass, and the buffers are interleaved with feedback bound only during the update.
-- **GLSL `patch`** is a reserved word.
-- **Looks that were dropped:**
-  - Foam as plain noise looked like camouflage blobs: replaced by lace plus a patch mask.
-  - The shore was too straight: higher-frequency coves.
-  - The surf zone was too thin: larger break depth.
-  - The swash was too faint: more run-up and a ragged, thicker edge with cusps.
-  - Stranded points were invisible: now set when the water leaves them, scaled by the swash energy.
-  - An analytic "glint along the swell" in the scene shader made soft rectangular blocks in open water. It was removed (the particles glint instead).
-  - Fixed foam texture coordinates made the same blotches every wave: replaced by the drifting offset.
+- **Beach version (scrapped by the owner, not for technical reasons).** Kept from it: the beat tracker, the scheduler idea (launch early, retime slowly), the light field with an advected foam texture, and its fixes:
+  - unbind the framebuffer before the transform-feedback pass;
+  - the drifting texture offset against repeated foam blotches;
+  - wrap-safe drift rates.
+- **Crest glow from steepness alone** made wide fuzzy bands. Gating it on the rising steepness (the front of the crest) gave crisp lines.
+- **The first whitecaps** were one big smooth swirl of foam. They became finer and torn after limiting them to the rising front, using higher-frequency breakup noise and less turbulence.
+- **Crashes only on drops:** in normal music no crest ever broke. A small base chance during music was added (plus bass accents).
+- **Whitecaps (crashes)** were removed on the owner's wish on 2026-12-22: even after they were made finer, the foam lace still looked like the old beach water. If crashes come back, they need a look of their own in the crest-glow style, not foam lace.
+- **Cursor vortices lighting foam** (kept from the beach version) did not match the open-sea look either; replaced by ripple rings.
 
-## Measurements (2026-12-21, RTX 5080, headless Chrome with ANGLE D3D11)
+## Measurements (2026-12-22, RTX 5080, headless Chrome with ANGLE D3D11)
 
-**Beat sync** (Node, real `onAudio` fed the demo song at 30 Hz, 2 passes, 60 fps). Error = crest break − true beat.
+**Beat sync** (Node, the real core fed the demo song at 30 Hz, 60 fps):
+- Lock times: 120 BPM 5.2 s, after the drop 4.5 s, 80 BPM 6.6 s, 80 BPM without hi-hats 0.2 s (kept), 170 BPM 6.2 s. The tempo at the end of each part is within 0.1 BPM.
+- Once locked, peaks are mostly within ±10 ms of the beat. The first 1–2 swells after a tempo change are up to ~275 ms off.
+- After the crashes were removed (same day): beat errors unchanged, the big drop sent 2 bigger swells (sizes 1.01 and 1.32), 24 splashes, max core step 0.35 ms.
+- The pause and 30/60/144 fps behaviour comes from the beat tracker and scheduler kept from the beach version, measured then (no burst; same timing at all frame rates).
 
-| Part | Lock time | Tempo at end (true) | Break error |
-|---|---|---|---|
-| 120 BPM | 5.2 s | 119.96 (120) | median 6 ms, all ≤15 ms |
-| big drop, 120 BPM | 4.5 s after the breakdown | 119.97 | first 2 waves 76 / −147 ms, then ≤7 ms; 2–3 big waves |
-| 80 BPM | 6.6 s | 79.93 (80) | first wave after the change −248 ms, then ≤14 ms |
-| 80 BPM, no hi-hats | 0.2 s (kept) | 79.97 | first two −247 / −86 ms, then ≤13 ms |
-| 170 BPM | 6.2 s | 170.09 (170) | first −123 / 51 ms, then ≤9 ms |
+(The burn-in, speed and jump measurements below were taken before the crashes and the foam were removed. The removal only takes light away; the ripple rings add a loop over at most 24 rings per pixel of the light field, and it only runs over rings that exist.)
 
-- In the **breakdown** the lock and grid hold (errors 3–34 ms), and the wave rate halves (4 s, then 8 s).
-- **Piano over silence:** the 12 s flywheel keeps the old grid (a wave every 5.6 s), then free mode.
-- **Ambient (no beat):** free mode, intervals 6.9–9.8 s. **No audio:** calm mode.
-- **Frame rate:** at 30, 60 and 144 fps the break times agree to within a few ms.
-- **Pauses** (6 s, 1.5 s, 40 s without audio): no burst. The shortest interval was 2.9 s, as in the steady state.
-- Waves right after a tempo change land up to ~250 ms off: the scheduler only knows the new tempo once it has locked. From the 2nd or 3rd wave on they are within ~15 ms.
-
-**Burn-in:** 2 h of the demo song looping, a sample every 2 s, rendered at 1920×1080 and averaged to 480×270, linear light, brightest channel.
+**Burn-in** (2 h of the demo song looping, a sample every 2 s, 1920×1080 averaged to 480×270, linear light, brightest channel):
 
 | Most-used 5×5 spot | Brightest pixel | Steepest 8-px step | Pixels switched off | Mean light |
 |---|---|---|---|---|
-| 1.30% | 1.40% | 0.68% | 93.5% | 0.17% |
+| 0.30% | 0.34% | 0.21% | 93.7% | 0.11% |
 
-The averaged image is a smooth horizontal band over the surf zone. Before the drifting foam offset it was blotchy (spot 1.96%, step 1.58%). Earlier, brighter versions: 3.22% spot, 82.7% off.
+Without the resting glow it was 0.28% / 0.30% / 0.19% / 96.4% off / 0.09%.
+
+**Resting glow movement** (drift setting 0, no swells): in 20 s the drawn plankton points moved a median of 41 px; 99% moved more than 7 px. The few that move less sit where the flow cancels their own swimming, and they still fade in and out every 8–30 s.
 
 **Speed at 3840×2160** (GPU from timer queries, 300 frames per state):
 
 | State | GPU mean / p95 / max | CPU step + render |
 |---|---|---|
-| calm | 0.24 / 0.35 / 2.9 ms | 0.08 ms |
-| steady beat | 0.24 / 0.26 / 1.7 ms | 0.10 ms |
-| big set | 0.24 / 0.24 / 2.7 ms | 0.09 ms |
+| calm | 0.26 / 0.52 / 1.3 ms | 0.15 ms |
+| steady beat | 0.26 / 0.48 / 1.4 ms | 0.04 ms |
+| big set | 0.26 / 0.40 / 1.9 ms | 0.04 ms |
 
-Frames synced with a 1-pixel `readPixels` take 0.6–0.7 ms in total (an upper bound). The rare GPU maxima are single frames.
+(with the resting glow; CPU from the run before it)
 
-**Jumps:** 640 s of the demo song at 960×540, 60 fps, every frame read back. The largest frame-to-frame change relative to the 60 frames around it was ×2.8, and only at almost no light (mean change 0.01/255). The largest absolute change (1.3/255, at the big-drop break) is ×1.1 its neighbours. The largest mean-brightness change in one frame was 0.31/255.
+**Live checks** (all passed):
+- WE audio listener: locked within 10 s; audio stopping leads to calm mode; when it returns the beat relocks with no burst.
+- WE list values arriving as text.
+- Pause and 5× resume give one loop.
+- Lost context is restored.
+- Panel, keys 1 to 9, cursor ripples (none with the setting off; with it on a sweep left 10 rings, all gone 3 s later), click ring.
+- All settings at min and max: no NaN.
 
-**Live checks in headless Chrome** (all passed):
-- WE audio listener: tempo 120.0 locked within 10 s. When the audio stopped, mode went to `none` within 1.5 s and the tempo was dropped after 3 s. When the audio came back mid-song, it was free mode first and then relocked at 8 s, with waves 3.9–4.0 s apart and no burst.
-- WE properties: list values arriving as text become numbers. The fps counter hides in WE.
-- `setPaused(true)` stops the clock, and 5× `setPaused(false)` still gives one loop.
-- Lost context: restored and drawing again.
-- Panel (H), keys 1 to 9, cursor vortices only over water (0 over sand), click ring.
-- Every setting at its minimum and at its maximum: no NaN, 17 saturated pixels at max.
-- Screens: 2560×1080, 3840×1080, 1080×1920 and 3840×2160 look right.
+**Screens:** 1080×1920 and 3840×1080 look right.
 
-**Not tested:** real audio inside Wallpaper Engine (only a stand-in for `wallpaperRegisterAudioListener` fed with the demo song), real music beyond the synthetic song, and days of uptime (only the clock wrap logic was reasoned through, plus a 2 h simulated run).
+**Jumps:** 640 s of the demo song at 960×540, 60 fps, every frame read back. The largest frame-to-frame change relative to the 60 frames around it was ×1.8, and only at almost no light. The largest absolute change (0.66/255) is ×1.1 its neighbours.
+
+**Not tested:** real audio inside Wallpaper Engine, real music beyond the synthetic song, days of uptime.
