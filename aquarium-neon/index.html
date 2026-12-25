@@ -1,0 +1,2603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Aquarium</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+  #gear { position: fixed; right: 18px; bottom: 18px; width: 40px; height: 40px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18); background: rgba(20,20,20,.7); color: #bbb; font: 20px/38px system-ui, sans-serif;
+    text-align: center; cursor: pointer; opacity: 0; transition: opacity .6s; user-select: none; z-index: 3; }
+  #gear.show { opacity: 1; }
+  #panel { position: fixed; right: 18px; bottom: 70px; width: 300px; max-height: calc(100vh - 100px); overflow-y: auto;
+    background: rgba(12,12,12,.88); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px 10px;
+    color: #ddd; font: 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; backdrop-filter: blur(6px); z-index: 4; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .04em; color: #fff; display: flex; justify-content: space-between; }
+  #panel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #888; }
+  .row { margin: 0 0 9px; }
+  .row label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #ccc; }
+  .row label span { color: #b9f; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { width: 100%; accent-color: #96e; margin: 0; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 4px 0 9px; color: #ccc; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btns button { flex: 1; background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 6px; cursor: pointer; font: inherit; }
+  .btns button:hover { background: #2c2c2c; }
+  .hint { color: #666; font-size: 11px; margin-top: 8px; }
+  #fps { position: fixed; left: 10px; top: 8px; z-index: 5; display: none; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, Consolas, monospace; color: #9e9; background: rgba(0,0,0,.6); padding: 3px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="gear" title="Settings (H)">⚙</div>
+<div id="panel"></div>
+<div id="fps"></div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------- settings: one list drives the panel AND the Wallpaper Engine properties ----------------
+  /*DEFS*/
+  const DEFS = [
+    { g: 'Jellyfish' },
+    { key: 'jellyCount',  we: 'jellycount',  label: 'Number of jellyfish',  min: 1,  max: 32,  step: 1, def: 7 },
+    { key: 'moonShare',   we: 'moonshare',   label: 'Share of moon jellies', min: 0, max: 100, step: 1, def: 40, unit: '%' },
+    { key: 'jellySize',   we: 'jellysize',   label: 'Jellyfish size',       min: 30, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'swimSpeed',   we: 'swimspeed',   label: 'Swim speed',           min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'pulseRate',   we: 'pulserate',   label: 'Pulse rate',           min: 30, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'tentacleLen', we: 'tentaclelen', label: 'Tentacle length',      min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'hue',         we: 'hue',         label: 'Colour (hue)',         min: 0,  max: 360, step: 1, def: 205, unit: '°' },
+    { key: 'hueVar',      we: 'huevar',      label: 'Colour variety',       min: 0,  max: 100, step: 1, def: 20, unit: '%' },
+    { key: 'hueDrift',    we: 'huedrift',    label: 'Colour drift',         min: 0,  max: 100, step: 1, def: 10, unit: '%' },
+    { key: 'jellyBright', we: 'jellybright', label: 'Jellyfish brightness', min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'glow',        we: 'glow',        label: 'Glow',                 min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Clownfish' },
+    { key: 'fishCount', we: 'fishcount', label: 'Number of clownfish', min: 0,  max: 12,  step: 1, def: 3 },
+    { key: 'fishSize',  we: 'fishsize',  label: 'Clownfish size',      min: 40, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'fishSpeed', we: 'fishspeed', label: 'Clownfish speed',     min: 20, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'fishWake',  we: 'fishwake',  label: 'Clownfish wake',      min: 0,  max: 200, step: 1, def: 100, unit: '%' },
+    { key: 'fishGlow',  we: 'fishglow',  label: 'Neon glow of all fish', min: 0, max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Cleaner fish' },
+    { key: 'plecoCount',  we: 'plecocount',  label: 'Number of cleaner fish',  min: 0,  max: 3,   step: 1, def: 2 },
+    { key: 'plecoSize',   we: 'plecosize',   label: 'Cleaner fish size',       min: 40, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'plecoBright', we: 'plecobright', label: 'Cleaner fish brightness', min: 20, max: 200, step: 1, def: 100, unit: '%' },
+    { g: 'Great white shark' },
+    { key: 'shark',      we: 'shark',      label: 'Great white shark passes by', type: 'bool', def: true },
+    { key: 'sharkEvery', we: 'sharkevery', label: 'Shark comes about every', min: 20, max: 600, step: 5, def: 90, unit: ' s' },
+    { key: 'sharkSize',  we: 'sharksize',  label: 'Shark size',            min: 40, max: 150, step: 1, def: 100, unit: '%' },
+    // an action, not a setting: a button in the panel; in Wallpaper Engine (no buttons there) a checkbox, every click sends it
+    { key: 'sharkNow',   we: 'sharknow',   label: 'Send the shark now (click to toggle)', type: 'bool', def: false, action: true },
+    { g: 'Vortices' },
+    { key: 'vortexStrength',  we: 'vortexstrength',  label: 'Vortex strength',   min: 0, max: 250, step: 1, def: 100, unit: '%' },
+    { key: 'vortexLife',      we: 'vortexlife',      label: 'Vortex life',       min: 2, max: 15,  step: 0.5, def: 6, unit: ' s' },
+    { key: 'vortexParticles', we: 'vortexparticles', label: 'Vortex particles',  min: 0, max: 100, step: 1, def: 50, unit: '%' },
+    { key: 'vortexBright',    we: 'vortexbright',    label: 'Vortex brightness', min: 0, max: 300, step: 1, def: 100, unit: '%' },
+    { key: 'stir',            we: 'stir',            label: 'Cursor stirs the water', type: 'bool', def: true },
+    { key: 'current',         we: 'current',         label: 'Water current',     min: 0, max: 100, step: 1, def: 40, unit: '%' },
+    { g: 'Particles' },
+    { key: 'particles',       we: 'particles',       label: 'Floating particles',  type: 'bool', def: true },
+    { key: 'particleDensity', we: 'particledensity', label: 'Particle density',    min: 5, max: 100, step: 1, def: 30, unit: '%' },
+    { key: 'particleBright',  we: 'particlebright',  label: 'Particle brightness', min: 20, max: 300, step: 1, def: 130, unit: '%' },
+    { key: 'particleMix',     we: 'particlemix',     label: 'Particle wander',     min: 0, max: 100, step: 0.5, def: 12.5, unit: '%' },
+    { g: 'Display' },
+    { key: 'brightness', we: 'brightness', label: 'Overall brightness', min: 20, max: 100, step: 1, def: 90, unit: '%' },
+    { key: 'fpsCap',     we: 'fpscap',     label: 'Frame rate limit',   min: 15, max: 240, step: 1, def: 60, unit: ' fps' },
+    { key: 'ownFps',     we: 'ownfps',     label: 'Ignore Wallpaper Engine FPS limit (use the limit above)', type: 'bool', def: false, weOnly: true },
+    { key: 'showPanel',  we: 'showpanel',  label: 'Show settings button in wallpaper', type: 'bool', def: false, weOnly: true }
+  ];
+  /*END*/
+
+  const MAX_J = DEFS.find(d => d.key === 'jellyCount').max;
+  const MAX_F = 64;                                     // fish the buffers hold (all kinds together; the sliders may allow fewer)
+  const MAX_P = DEFS.find(d => d.key === 'plecoCount').max;   // plecos
+  const MAX_B = MAX_J + 2 * MAX_F + 4;                  // bodies that push and light particles: jellies + 2 per fish (the shark: 6)
+  const S = {};
+  DEFS.forEach(d => { if (d.key) S[d.key] = d.def; });
+  let fpsLimit = 0;
+  const STORE = 'neonaquarium.settings.v1';   // own key: the copy in ../aquarium keeps its settings
+  try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
+
+  const params = new URLSearchParams(location.search);
+  let seed = parseInt(params.get('seed') || '0', 10) || (Math.random() * 1e9) | 0;
+  function rand() { // mulberry32
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  const TAU = Math.PI * 2;
+  let ribsDirty = true;                                 // a jelly was (re)built: send its tentacles' fixed values to the GPU again
+  const wrapAngle = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const mod360 = h => ((h % 360) + 360) % 360;
+  const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+
+  const MAX_V = 512;      // vortices at once (one texel column each)
+  const E_MAX = 32768;    // particles released into vortices (ring buffer on the GPU); 32 jellies + 60 fish keep ~29,000 alive
+  const JT_W = 9;         // jelly pose texture: texels per jelly (Jelly.pack)
+  const NT = 24, NA = 4, NP = 24;   // tentacles and oral arms per jelly, points along each (arms: 16, moon jelly arms: 8)
+  const FINST = 16;       // fish instance: x, y, length, depth | yaw, turn, beat, beat phase | roll on screen, pectoral phase, fin ripple, kind | hue, bright, depth half-range, -
+  const KTEX_W = 32;      // width of the fish kinds texture (two rows per kind, see KINDS)
+  const BSTRIDE = 16;     // bell vertex: x, y, X, Y, P0 (radius, height, tilt, moon), P1 (hue, contraction, bright, seed), P2 (profile k, margin flare, jelly thickness at the top, at the margin)
+
+  // jelly motion constants, also used by the shaders
+  const HN = 96, HDT = 1 / 30;
+  // sway frequencies (rad/s) rounded to whole turns per hour (off by < 0.02): the GPU clock (partTime) wraps hourly
+  const HOURLY = TAU / 3600, hourly = (w, k = 1) => Math.round(w / (k * HOURLY)) * k * HOURLY;
+  const TIP_DRIFT = 1;                                  // experiment: tentacle ends drift with the water (0 = off)
+
+  // ---------------- geometry buffers (reused every frame) ----------------
+  class Geo {
+    constructor(stride) { this.s = stride; this.v = new Float32Array(stride * 4096); this.i = new Uint32Array(8192); this.n = this.ni = 0; }
+    reset() { this.n = this.ni = 0; }
+    ensure(nv, ni) {
+      if ((this.n + nv) * this.s > this.v.length) { const v = new Float32Array(Math.max((this.n + nv) * this.s, this.v.length * 2)); v.set(this.v.subarray(0, this.n * this.s)); this.v = v; }
+      if (this.ni + ni > this.i.length) { const i = new Uint32Array(Math.max(this.ni + ni, this.i.length * 2)); i.set(this.i.subarray(0, this.ni)); this.i = i; }
+    }
+  }
+
+  // ---------------- fish kinds: data, not code ----------------
+  // One entry per kind. gpu: its row in the kinds texture (4 floats each, read by the fish shaders; the order is the
+  // texel index K_* there), sup/thick/flat: the body mesh's cross-section, swim: how it moves (Fish.update). All in
+  // body coordinates: t = 0 snout .. 1 tail-fin tip, y up, in fish lengths. A new kind = a new entry here (its markings
+  // are limited to what the shader knows: up to three bands, two-tone body, fins with dark margins).
+  const FN = 25, FM = 16, FLAG = 0.8;                   // spine samples, segments round the body, how far the head leads a turn
+  const KINDS = [
+    { name: 'clownfish', hue: 22, hueVar: 8, size: 0.075, thick: 0.36,
+      gpu: [
+        [0.78, 0.46, 0.6, 0.06],                        // 0 outline: end of the body, height, taper exponent, height of the stalk
+        [0.74, 0.98, 0.07, 0.21],                       // 1 tail fin: from t, to t, half height at its root, how much it widens
+        [0.2, 0.47, 0.085, 0.2],                        // 2 dorsal fin, front lobe: from t, to t, height, how spiny its edge is
+        [0.46, 0.75, 0.105, 0],                         // 3 dorsal fin, rear lobe
+        [0.5, 0.74, 0.1, 0],                            // 4 anal fin
+        [0.27, 0.42, 0.075, 0],                         // 5 pelvic fin
+        [0.215, 0.034, 0.035, 0],                       // 6-8 white bands: centre t, half width (0 = none), bow, forward wedge
+        [0.53, 0.04, 0, 0.075],
+        [0.765, 0.022, 0, 0],
+        [0.095, 0.06, 0.04, 0.17],                      // 9 eye: t, y, radius; t of the gill cover's edge
+        [9, 0.52, -5, 0.38],                            // 10 body: hue offset and lightness of the belly, of the back
+        [4, 0.45, 8, 0],                                // 11 fins: hue offset, lightness; hue offset of the pectorals; markings (0 clownfish, 1 pleco)
+        [0.35, 0.45, -0.43, -0.05],                     // 12 pectorals: spread angle, how far they paddle, how far down they point, y of the root
+        [0.17, 0.07, 0.5, 0]                            // 13 pectorals: length, half width; how pointed the snout is (0.4 blocky, 0.5 round, 1 a wedge)
+      ],
+      swim: { beatRate: 1.2, beatGain: 3.3, thrust: 2.4, burst: [0.5, 0.6], glide: [0.7, 1.1], hover: [1.5, 2.5], hoverChance: 0.28,
+              turn: [0.85, 0.25], dragTurn: 2.6, dragHover: 2.5, drag: 1.1 } },
+    // pleco (cleaner fish): flat belly, wide body, its own markings and fin shapes in the shader (neonPleco)
+    { name: 'pleco', hue: 32, hueVar: 8, size: 0.09, thick: 1.15, belly: 0.095, lift: 0.1, chin: 0.04,
+      gpu: [
+        [0.78, 0.225, 0.85, 0.035], [0.75, 0.985, 0.04, 0.085],
+        [0.34, 0.65, 0.18, 0.48],                       // 2 dorsal sail: from t, to t, height, where along it the peak is (0..1)
+        [0.69, 0.75, 0.04, 0.75],                       // 3 adipose fin, same
+        [0.6, 0.69, 0.04, 0.75],                        // 4 anal fin, same
+        [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0],
+        [0.165, 0.035, 0.02, 0.28],                     // 9 eye: high on the head
+        [0, 0.15, -4, 0.1],                             // 10 body: hue offset and lightness of the belly, of the back
+        [2, 0.13, 0, 1],
+        [0.75, 0.08, -0.12, -0.05], [0.22, 0.075, 0.42, 0]
+      ],
+      swim: { beatRate: 0.6, beatGain: 2.6, graze: [9, 12], dash: [2.5, 3], dig: [1.8, 1.8], turn: [2.4, 0.8] } },
+    // great white shark: stout torpedo body with a pointed conical snout; its fins are drawn in the shader (sharkFins)
+    { name: 'great white', hue: 252, hueVar: 0, size: 0.75, thick: 0.8,
+      gpu: [
+        [0.9, 0.537, 1.4, 0.02],                        // 0 outline (fitted to the user's reference photo, within 0.004 L)
+        [0.86, 0.98, 0.024, 0],                         // 1 tail: where the stalk ends (the lobes are in sharkFins)
+        [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0],
+        [0.086, 0.004, 0.009, 0.265],                   // 9 eye: t, y, radius; t of the first gill slit
+        [0, 0, 0, 0],
+        [0, 0, 0, 2],                                   // 11 markings: 2 = shark
+        [0.55, 0.05, -0.55, -0.065],                    // 12 pectorals: spread, paddle, down, root y
+        [0.24, 0.045, 1.0, 0]                           // 13 pectorals: length, half width; snout exponent (1: a pointed cone)
+      ],
+      swim: { beatRate: 0.42, beatGain: 0.6, turn: [3, 1] } }
+  ];
+  // side profile of a kind's body mesh at t: [half height, half thickness, height of the centre line]. The centre line is
+  // 0 except for kinds with a flat belly (belly: how far below the middle it lies; lift: how much it rises toward the
+  // tail, chin: toward the snout): there it follows the body's height, so the underside is straight. The tube does not stop at the tail's root:
+  // past there its height flares into the tail fin's outline while its thickness runs out, so the stalk flattens
+  // smoothly into the fin (user: the tail looked stuck on). Fish are flat-sided (laterally compressed).
+  function kindProfile(K, t) {
+    const [te, amp, ex, stalk] = K.gpu[0], [t0, t1, h0, h1] = K.gpu[1], u0 = t0 - 0.02, u1 = t0 + 0.135;
+    const b = clamp(t / te, 0, 1), h = amp * Math.pow(b, K.gpu[13][2]) * Math.pow(1 - b, ex) + stalk * b * b * b;   // as bodyH in FFS
+    const fin = 0.92 * (h0 + h1 * clamp((t - t0) / (t1 - t0), 0, 1));
+    return [t < u0 ? h : h + (fin - h) * smooth(u0, u1, t), K.thick * h * (1 - smooth(t0 - 0.06, u1, t)) + 0.004,
+      K.belly ? h - K.belly + K.lift * smooth(0.35, 0.95, t) + K.chin * (1 - smooth(0, 0.1, t)) : 0];
+  }
+  // how far a flat-bellied kind reaches above its belly line at each t, fins included (lengths; PTOP samples, t PT0..PT1, PMID at
+  // both ends: the tips of the wedges that part the particles, half up the body, some over the fish and some under it): the outline the particles flow round (plecos() in FIELD). Matches the fins in neonPleco.
+  const PTOP = 57, PT0 = -0.15, PT1 = 1.2, PMID = 0.085;
+  function topOutline(K) {
+    const [d0, d1, dh, dp] = K.gpu[2], [a0, a1, ah, ap] = K.gpu[3], [f0, f1, r0, r1] = K.gpu[1], out = new Float32Array(PTOP);
+    const fin = (t, a, b, h, p) => {
+      const u = (t - a) / (b - a); if (u < 0 || u > 1) return 0;
+      const w = u / p, q = (u - p) / (1 - p);
+      return h * (u < p ? w * (1.25 - 0.25 * w) : 1 - 0.45 * q - 0.27 * q * q);
+    };
+    for (let i = 1; i < PTOP - 1; i++) {
+      const t = PT0 + (PT1 - PT0) * i / (PTOP - 1); if (t <= 0 || t >= K.gpu[1][1]) continue;
+      const [h, , yc] = kindProfile(K, t);
+      const tail = t > f0 ? yc + r0 + r1 * (t - f0) / (f1 - f0) : -1;
+      out[i] = K.belly + Math.max(yc + h + fin(t, d0, d1, dh, dp) + fin(t, a0, a1, ah, ap), tail);
+    }
+    // triangles fill the pockets in front of and behind the back fin, and run from the snout and the tail to the
+    // wedge tips (a blunt end is a wall): the upper convex hull. Otherwise the current traps particles there.
+    out[0] = out[PTOP - 1] = PMID;
+    const hull = [];
+    for (let i = 0; i < PTOP; i++) {
+      for (let n = hull.length; n > 1; n--) {
+        const a = hull[n - 2], b = hull[n - 1];
+        if ((out[b] - out[a]) * (i - a) > (out[i] - out[a]) * (b - a)) break;
+        hull.pop();
+      }
+      hull.push(i);
+    }
+    for (let n = 1; n < hull.length; n++) {
+      const a = hull[n - 1], b = hull[n];
+      for (let i = a + 1; i < b; i++) out[i] = out[a] + (out[b] - out[a]) * (i - a) / (b - a);
+    }
+    return out;
+  }
+  function kindsTexture() {                             // per kind: row 2k = gpu parameters, row 2k + 1 = the profile at the spine samples
+    const d = new Float32Array(KTEX_W * 2 * KINDS.length * 4);
+    KINDS.forEach((K, k) => {
+      K.gpu.forEach((v, i) => d.set(v, (2 * k * KTEX_W + i) * 4));
+      // blunt heads need finer rings at the snout: the first ones are moved forward by d (4th value; 0 for other kinds)
+      for (let i = 0; i < FN; i++) {
+        const t = i / (FN - 1), tw = K.belly && t < 0.25 ? 0.25 * Math.pow(t / 0.25, 1.9) : t;
+        d.set([...kindProfile(K, tw), t - tw], ((2 * k + 1) * KTEX_W + i) * 4);
+      }
+    });
+    return d;
+  }
+  const TOP = topOutline(KINDS[1]);
+  // the fish mesh, shared by every fish of every kind and drawn instanced: only abstract coordinates; the vertex shader
+  // builds the position from the instance's pose and its kind's profile. Vertex: (spine sample, a, b, part), (c, d, e):
+  //   part 0 body: a, b = point on the superellipse cross-section (flatter sides than an ellipse), c, d = its normal's weights,
+  //          e = 1: the cap at the tail's root
+  //   part 1 fins' mid-plane: a = y;   part 2 pectoral: a = along, b = across, e = side
+  // Order: fin plane, body, pectorals (the body's soft edge blends over the fins).
+  const NB = Math.round(0.875 * (FN - 1)) + 1;          // rings of the body tube (it flattens out into the tail fin by t 0.875)
+  function fishMesh() {
+    const V = [], I = [], vert = (...a) => V.push(...a) / 7 - 1, quad = (a, b, c, d) => I.push(a, b, c, b, d, c);
+    const i0 = 4, SUP = 2.6, e = 2 / SUP, pw = (v, q) => Math.sign(v) * Math.pow(Math.abs(v), q);
+    for (let i = i0; i < FN; i++) { vert(i, 0.45, 0, 1, 0, 0, 0); vert(i, -0.45, 0, 1, 0, 0, 0); }
+    for (let i = 0; i < FN - i0 - 1; i++) quad(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 3);
+    const b = V.length / 7;
+    for (let i = 0; i < NB; i++) for (let j = 0; j < FM; j++) {
+      const c = Math.cos(j / FM * TAU), s = Math.sin(j / FM * TAU);
+      vert(i, pw(c, e), pw(s, e), 0, pw(c, 2 - e), pw(s, 2 - e), 0);
+    }
+    for (let i = 0; i < NB - 1; i++) for (let j = 0; j < FM; j++) { const a = b + i * FM + j, c = b + i * FM + (j + 1) % FM; quad(a, c, a + FM, c + FM); }
+    const cap = vert(NB - 1, 0, 0, 0, 0, 0, 1);
+    for (let j = 0; j < FM; j++) I.push(cap, b + (NB - 1) * FM + j, b + (NB - 1) * FM + (j + 1) % FM);
+    for (const side of [1, -1]) {
+      const q = V.length / 7;
+      for (const [u, v] of [[0, -1], [1, -1], [0, 1], [1, 1]]) vert(7, u, v, 2, 0, 0, side);   // rooted at spine sample 7 (t 0.29)
+      quad(q, q + 1, q + 2, q + 3);
+    }
+    return { v: new Float32Array(V), i: new Uint16Array(I) };
+  }
+
+  // =====================================================================================================
+  // WebGL2 renderer: particles (GPU simulated), tentacles / oral arms (lines), bells (ray-traced per pixel)
+  // =====================================================================================================
+  function createGL(cv) {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: true, stencil: false });
+    if (!gl) return null;
+
+    const LIB = `
+      vec3 hsl(float h, float s, float l) {
+        vec3 k = mod(vec3(0.0, 8.0, 4.0) + h / 30.0, 12.0);
+        return l - s * min(l, 1.0 - l) * clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
+      }`;
+    const TOCLIP = `vec4(p.x / uRes.x * 2.0 - 1.0, 1.0 - p.y / uRes.y * 2.0, 0.0, 1.0)`;
+
+    // ---- the water: vortices (from a float texture) + jelly bodies + a slow current. Shared by both particle
+    // update shaders; the JS side (flowAt, vortex dynamics, tentacles) uses the same formulas. A vortex is a
+    // smoothed point vortex (Scully core): u = G / 2pi * perp(d) / (|d|^2 + rc^2).
+    const FIELD = `
+      uniform sampler2D uVort; uniform int uNV;
+      uniform vec4 uJ[${MAX_B}]; uniform vec4 uJV[${MAX_B}]; uniform int uNJ;
+      uniform vec4 uPl[${3 * MAX_P}]; uniform int uNP; uniform float uTop[${PTOP}];
+      uniform float uDt, uTime, uUnit; uniform vec3 uCur;   // current: (width, height, top speed)
+      // slow wandering current + a gentle loop around the whole tank (up the left, along the top, down the right,
+      // back along the bottom): the stream function sin(pi x / W) sin(pi y / H), so it's divergence-free
+      vec2 flowAt(vec2 p) {
+        vec2 q = p / uUnit, c = 3.14159265 * p / uCur.xy;
+        return vec2(sin(q.y * 2.3 + uTime * 0.05), cos(q.x * 1.9 - uTime * 0.04) * 0.6 + 0.25) * 0.004 * uUnit
+             + uCur.z * vec2(sin(c.x) * cos(c.y), -uCur.y / uCur.x * cos(c.x) * sin(c.y));
+      }
+      // velocity induced by all vortices; lit = how deep inside vortex cores this point is; hv = their hue
+      vec2 vortices(vec2 p, out float lit, out vec2 hv) {
+        vec2 u = vec2(0.0); lit = 0.0; hv = vec2(0.0);
+        for (int i = 0; i < uNV; i++) {
+          vec4 v = texelFetch(uVort, ivec2(i, 0), 0);
+          vec2 d = p - v.xy; float q = dot(d, d) + v.w;
+          u += v.z * 0.15915494 / q * vec2(-d.y, d.x);
+          vec4 e = texelFetch(uVort, ivec2(i, 1), 0);       // hue cos, hue sin, intensity
+          float k = v.w / q; k = k * k * e.z;
+          lit += k; hv += e.xy * k;
+        }
+        return u;
+      }
+      // jellyfish bells and fish bodies push particles out of the way and light them up a little
+      vec2 bodies(vec2 p, vec2 v, inout float lit, inout vec2 hv) {
+        for (int j = 0; j < uNJ; j++) {
+          vec4 J = uJ[j]; vec2 d = p - J.xy; float r = length(d), R = J.z;
+          if (r > R * 1.8) continue;
+          float g = smoothstep(R * 1.8, R * 0.4, r) * uJV[j].w;
+          lit += g; hv += vec2(cos(radians(J.w)), sin(radians(J.w))) * g;
+          if (r < R) {
+            float f = 1.0 - r / R;
+            v += ((d / max(r, 1e-3)) * R * 1.2 + uJV[j].xy - v) * min(1.0, f * uDt * 6.0);
+          }
+        }
+        return v;
+      }
+      // plecos: particles flow round their outline, fins included, pockets filled (uTop: height over the belly line along
+      // the body), with a wedge at either end: above its tip they go over the fish, below it under the belly (along the
+      // sides of the screen that's just out of frame), and behind the fish they are led back in. Each keeps its own small
+      // distance (seed), so they don't line up. Moves p out of the body, no further (a lasting push would keep a hole round
+      // a fish that sits still), and lights the particles that touch it.
+      // uPl, 3 per fish: (x, y, cos, sin of its roll), (L, facing, bend, hue), (velocity)
+      vec4 edgesAt(float t) {                             // top: height, slope; underside: height, slope
+        float f = clamp((t - (${PT0})) * ${((PTOP - 1) / (PT1 - PT0)).toFixed(6)}, 0.0, ${PTOP - 1}.0); int i = min(int(f), ${PTOP - 2});
+        const float F = ${(PMID / -PT0).toFixed(6)}, B = ${(PMID / (PT1 - 1)).toFixed(6)};
+        return vec4(mix(uTop[i], uTop[i + 1], f - float(i)), (uTop[i + 1] - uTop[i]) * ${((PTOP - 1) / (PT1 - PT0)).toFixed(6)},
+          t < 0.0 ? vec2(min(-t * F, ${PMID}), -F) : t > 1.0 ? vec2(min((t - 1.0) * B, ${PMID}), B) : vec2(0.0));
+      }
+      vec2 plecos(vec2 p, float seed, inout vec2 v, inout float lit, inout vec2 hv) {
+        for (int j = 0; j < uNP; j++) {
+          vec4 A = uPl[3 * j], B = uPl[3 * j + 1]; vec2 d = (p - A.xy) / B.x;
+          if (dot(d, d) > 1.2) continue;
+          d.y = -d.y;
+          vec2 q = vec2(d.x * A.z + d.y * A.w, d.y * A.z - d.x * A.w); float a = 0.0;   // into the fish's frame: along, up
+          if (B.z > 1e-3) { float r = 1.0 / B.z; a = atan(q.x, r - q.y); q = vec2(a * r, r - length(vec2(q.x, r - q.y))); }   // and unbent
+          q.y += ${KINDS[1].belly.toFixed(4)};
+          if (q.y > 0.5 || q.y < -0.4) continue;
+          float w = max(abs(B.y), 0.4);                   // shorter while it turns round
+          float tr = 0.42 - q.x / w, tl = 0.42 + q.x / w, fr = smoothstep(-0.3, 0.3, B.y);
+          vec4 E = mix(edgesAt(tl) * vec4(1.0, 1.0 / w, 1.0, 1.0 / w), edgesAt(tr) * vec4(1.0, -1.0 / w, 1.0, -1.0 / w), fr);
+          float c = cos(a) * A.z - sin(a) * A.w, s = sin(a) * A.z + cos(a) * A.w;   // direction of the body here
+          vec2 along = vec2(c, -s), up = vec2(-s, -c);    // on screen
+          float jit = 0.04 * seed * clamp((E.x - E.z) * 10.0, 0.0, 1.0), px = 1.0 / B.x;
+          // behind the fish (downstream): up again to a height of its own, as fast as half the current
+          float t = mix(tl, tr, fr), va = dot(flowAt(p), along), out_ = t < 0.0 || t > 1.0 ? sign(q.x) : 0.0;
+          float back = min(0.16 * fract(seed * 7.0), E.x - E.z < 0.004 ? 1.0 : E.z - jit);
+          if (out_ * va > 0.0 && q.y < back) p += up * min((back - q.y) * B.x, 0.5 * abs(va) * uDt);
+          else if (out_ == 0.0 && q.y < 0.0 && (any(lessThan(p, vec2(-5.0))) || any(greaterThan(p, uCur.xy + 5.0)))) p += up * min(-q.y, 2.0 * uDt) * B.x;   // under the belly: not so far out of frame that it wraps round the screen
+          if (E.x - E.z < 0.004) continue;                // beyond the tips
+          vec2 n1 = normalize(vec2(-E.y, 1.0)), n2 = normalize(vec2(E.w, -1.0));   // outward from the top, from the underside
+          float d1 = (q.y - E.x) * n1.y - jit, d2 = (q.y - E.z) * n2.y - min(jit, 4.0 * px), dist = max(d1, d2);   // > 0 outside
+          if (dist > 0.06) continue;
+          float g = 0.3 * smoothstep(0.06, 0.0, dist);
+          lit += g; hv += vec2(cos(radians(B.w)), sin(radians(B.w))) * g;
+          if (dist > 0.0) continue;
+          vec2 n = d1 > d2 ? n1 : n2;
+          p += (along * n.x + up * n.y) * B.x * min(-dist, 2.0 * uDt);
+          v += (uPl[3 * j + 2].xy - v) * min(1.0, 4.0 * uDt);
+        }
+        return p;
+      }`;
+
+    // ambient particles: A = (x, y, vx, vy), B = (glow, hue cos, hue sin, seed)
+    const AUVS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform float uMix, uVL; uniform vec2 uRes;
+      ${FIELD}
+      float hash(float n) { return fract(sin(n) * 43758.5453); }
+      float vnoise(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
+      out vec4 oA; out vec4 oB;
+      void main() {
+        vec2 p = aA.xy, v = aA.zw, hv = aB.yz; float glow = aB.x, seed = aB.w, dt = uDt;
+        float lit; vec2 hl; vec2 u = vortices(p, lit, hl);
+        lit *= uVL;
+        v = bodies(p, v, lit, hl); p = plecos(p, fract(seed * 61.0), v, lit, hl);
+        float tgt = clamp(lit * 1.4, 0.0, 1.0);
+        glow = max(glow * exp(-0.9 * dt), mix(glow, tgt, min(1.0, dt * 8.0)));
+        if (dot(hl, hl) > 1e-10) hv = mix(hv, normalize(hl), min(1.0, tgt * dt * 6.0));
+        v *= exp(-1.6 * dt);
+        float ang = 12.566 * vnoise(seed * 997.0 + uTime * 0.25);
+        p += (v + u + flowAt(p) + vec2(cos(ang), sin(ang)) * uMix) * dt;
+        vec2 span = uRes + 16.0;
+        p = mod(p + 8.0, span) - 8.0;                          // wrap around, just off screen
+        oA = vec4(p, v); oB = vec4(glow, hv / max(length(hv), 1e-4), seed);
+      }`;
+    // released particles: A = (x, y, vx, vy), B = (age, life, floor(hue) + seed, lit). age >= life: dead.
+    // hue 360..719: a grain of sand (hue - 360): duller, sinks slowly and settles on the floor
+    const EUVS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform float uVL; uniform vec2 uRes;
+      ${FIELD}
+      out vec4 oA; out vec4 oB;
+      void main() {
+        if (aB.x >= aB.y) { oA = aA; oB = aB; return; }
+        vec2 p = aA.xy, v = aA.zw; float dt = uDt;
+        float lit; vec2 hl; vec2 u = vortices(p, lit, hl);
+        v = bodies(p, v, lit, hl);                             // not plecos(): sinking sand would be squeezed into a bright line on their backs
+        v *= exp(-1.6 * dt);
+        p += (u + v + flowAt(p)) * dt;
+        if (aB.z >= 360.0) { p.y += (0.007 + 0.01 * fract(aB.z)) * min(uRes.x, uRes.y) * dt; if (aA.y < uRes.y) p.y = min(p.y, uRes.y - 1.5 - 0.006 * fract(aB.z * 7.0) * min(uRes.x, uRes.y)); }
+        float l = mix(aB.w, clamp(lit * 1.5, 0.0, 1.0), min(1.0, dt * 6.0));
+        oA = vec4(p, v); oB = vec4(aB.x + dt, aB.y, aB.z, l);
+      }`;
+    const NOFS = `#version 300 es
+      precision mediump float; out vec4 o; void main() { o = vec4(0.0); }`;
+    const ARVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform vec2 uRes; uniform float uSize, uTime, uBright, uPB; out vec3 vC; out float vR, vS;
+      ${LIB}
+      void main() {
+        float g = min(aB.x, 1.0), seed = aB.w;
+        float tw = 0.75 + 0.25 * sin(uTime * (0.5 + fract(seed * 7.0) * 0.6) + seed * 40.0);
+        vC = hsl(degrees(atan(aB.z, aB.y)), 0.18 + 0.65 * g, 0.07 * tw + 0.45 * g) * uBright * uPB;
+        vR = uSize * (1.0 + 0.5 * g); vS = 2.0 * vR + 3.0;
+        gl_PointSize = vS;
+        vec2 p = aA.xy; gl_Position = ${TOCLIP};
+      }`;
+    const ERVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec4 aA; layout(location = 1) in vec4 aB;
+      uniform vec2 uRes; uniform float uSize, uTime, uBright, uVB; out vec3 vC; out float vR, vS;
+      ${LIB}
+      void main() {
+        float age = aB.x, life = aB.y;
+        if (age >= life) { vC = vec3(0.0); vR = 0.0; vS = 1.0; gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
+        float hue = floor(aB.z), sd = fract(aB.z), lit = clamp(aB.w, 0.0, 1.0);
+        float a = smoothstep(0.0, 0.35, age) * pow(1.0 - age / life, 1.3);
+        float tw = 0.8 + 0.2 * sin(uTime * (2.0 + 2.0 * sd) + sd * 50.0);
+        vC = (hue < 360.0 ? hsl(hue, 0.55 + 0.3 * lit, 0.3 + 0.35 * lit) : hsl(hue, 0.38, (0.2 + 0.2 * sd) + 0.2 * lit)) * a * tw * uBright * uVB;
+        vR = uSize * (1.1 + 0.5 * lit); vS = 2.0 * vR + 3.0;
+        gl_PointSize = vS;
+        vec2 p = aA.xy; gl_Position = ${TOCLIP};
+      }`;
+    const PFS = `#version 300 es
+      precision highp float; in vec3 vC; in float vR, vS; out vec4 o;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * vS;
+        o = vec4(vC * max(clamp(vR - d + 0.5, 0.0, 1.0), 0.4 * exp(-0.5 * d * d / (vR * vR))), 1.0);
+      }`;
+
+    // ---- lines: tentacles, oral arms, marginal fringe, all built on the GPU. JS sends JT_W texels of pose per jelly
+    // (uJT, Jelly.pack) and its history (uHist); what is fixed for each tentacle / arm (length, lags, phases) sits in uRib.
+    //  1. chain pass: a fragment shader walks each tentacle (row) from its root to point i (column) and writes the
+    //     position into uChain, a float texture;
+    //  2. ribbon pass: no vertex buffers; the vertex shader reads neighbouring points, runs a Catmull-Rom curve through
+    //     them and widens it. All tentacles are one instanced draw, all arms another, all fringe hairs a third.
+    // Rows: tentacle k of jelly j = j * NT + k, arm k = ARM0 + j * NA + k. Length 0 = not there (moon jellies have no
+    // tentacles). See Jelly (the 'tentacles and oral arms' comment) for what the motion means.
+    const ARM0 = MAX_J * NT, glf = x => { const t = String(+x.toPrecision(9)); return /[.e]/.test(t) ? t : t + '.0'; };
+    const JLIB = `
+      precision highp float; precision highp sampler2D;
+      uniform sampler2D uJT, uRib; uniform float uT, uWob;
+      const float PI = 3.14159265;
+      vec4 J(int j, int i) { return texelFetch(uJT, ivec2(i, j), 0); }
+      float sm(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+      // bell frame (x across, y up the axis, z toward the viewer at tilt 0) -> screen
+      vec2 proj(int j, vec3 q) {
+        vec4 a = J(j, 0), b = J(j, 1);
+        return a.xy + a.zw * q.x + b.xy * (q.y * b.z - q.z * b.w);
+      }`;
+    const CHLIB = `#version 300 es
+      ${JLIB}
+      uniform sampler2D uHist; out vec4 o;
+      // a history value lag seconds ago (row 2j: trailing direction, 2j + 1: margin contraction). Sampled every HDT;
+      // younger than the newest sample it blends from the current value, so the roots move smoothly every frame
+      float hist(int row, float lag, float cur, float hT) {
+        if (lag < hT) return cur + (texelFetch(uHist, ivec2(0, row), 0).x - cur) * (lag / hT);
+        float f = min((lag - hT) * ${glf(1 / HDT)}, ${glf(HN - 1.001)}); int i = int(f);
+        return mix(texelFetch(uHist, ivec2(i, row), 0).x, texelFetch(uHist, ivec2(i + 1, row), 0).x, f - float(i));
+      }`;
+    const FULLVS = `#version 300 es
+      void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
+    const TCFS = `${CHLIB}
+      void main() {                                       // ---- sea nettle tentacle ----
+        int i = int(gl_FragCoord.x), row = int(gl_FragCoord.y), j = row / ${NT};
+        vec4 r0 = texelFetch(uRib, ivec2(0, row), 0), r1 = texelFetch(uRib, ivec2(1, row), 0);   // phi, len, lag, ph | tau, dv, fw, fk
+        o = vec4(0.0); if (r0.y <= 0.0) return;
+        float fa0 = texelFetch(uRib, ivec2(2, row), 0).x, phi = r0.x, ph = r0.w, Xr = cos(phi), DS = ${glf(1 / (NP - 1))}, s = float(i) * DS;
+        vec4 d2 = J(j, 2), d3 = J(j, 3), d4 = J(j, 4), d5 = J(j, 5), d6 = J(j, 6);
+        float a = d2.x, ae = d2.y, cm = d3.x, trail = d3.z, hT = d3.w, sd = d4.x;
+        // the root, on the wavy margin: rimR / rimY as in the bell shader
+        float lap = 0.5 - 0.5 * cos(phi * 24.0 - sd * 2.0 * PI);
+        float rr = ae * (1.0 + d2.w + 0.04 * sin(phi * 3.0 + sd * 17.0 + uWob * 3.0) + 0.025 * sin(phi * 5.0 - sd * 9.0 - uWob * 5.0)
+                 + 0.012 * sin(phi * 11.0 + sd * 5.0 + uWob * 8.0) + 0.02 * lap);
+        float ry = ae * (0.045 * sin(phi * 2.0 + sd * 11.0 + uWob * 3.0) + 0.028 * sin(phi * 4.0 - sd * 7.0 - uWob * 4.0) - 0.035 * lap);
+        vec2 p = proj(j, vec3(rr * Xr, ry, rr * sin(phi)));
+        // the straight hanging line, following the trailing direction, with a small sway
+        float seg = r0.y * DS, w1 = uT * ${glf(hourly(1.6))} + ph;
+        for (int k = 1; k <= i; k++) {
+          float q = float(k) * DS, ang = hist(2 * j, q * r0.z, trail, hT) + 0.03 * q * sin(w1 - 9.0 * q);
+          p += vec2(cos(ang), sin(ang)) * seg;
+        }
+        if (i > 0) {                                      // sideways offsets
+          float u = 1.0 - clamp(s / (0.35 + 0.2 * (1.0 - cm)), 0.0, 1.0), soft = 1.0 - u * u * u;   // curve in from the rim
+          float shk = sm(0.0, 0.1, s) * exp(-s * 3.8), lag = s * r1.x;                              // the pump's shockwave
+          float shock = clamp((hist(2 * j + 1, lag, cm, hT) - hist(2 * j + 1, lag + 0.1, cm, hT)) * d5.w, 0.0, 1.2);
+          float ex = exp(-d5.x * 1.2) * sm(0.0, 0.25, d5.x) + exp(-d5.y * 1.2) * sm(0.0, 0.25, d5.y);   // livelier after a pump
+          float live = (0.7 + 0.5 * ex) * a * 0.008 * fa0, flt = sm(0.0, 0.06, s) * (1.0 - 0.6 * s);
+          float fl = sin(uT * r1.z + ph - r1.w * s) * (0.4 + 0.6 * sqrt(max(0.0, 1.0 - Xr * Xr))) + sin(uT * r1.z * 1.7 + ph * 2.0 - r1.w * 1.6 * s) * 0.5;
+          p += J(j, 0).zw * (Xr * (d6.w * soft + d6.z * shock * shk) + flt * fl * live)
+             + d6.xy * ${glf(TIP_DRIFT)} * r1.y * pow(sm(0.8, 1.0, s), 1.5);                         // the loose ends drift with the water
+        }
+        o = vec4(p, 0.0, 1.0);
+      }`;
+    const ACFS = `${CHLIB}
+      void main() {                                       // ---- oral arm ----
+        int i = int(gl_FragCoord.x), row = int(gl_FragCoord.y), j = (row - ${ARM0}) / ${NA};
+        vec4 r0 = texelFetch(uRib, ivec2(0, row), 0), d2 = J(j, 2), d3 = J(j, 3), d5 = J(j, 5);
+        bool moon = J(j, 4).w > 0.5; int n = moon ? 8 : 16;
+        o = vec4(0.0); if (r0.y <= 0.0 || i >= n) return;
+        float Xr = cos(r0.x), ph = r0.w, DS = 1.0 / float(n - 1), seg = r0.y * DS, sw = J(j, 7)[(row - ${ARM0}) % ${NA}];
+        float splay = moon ? 0.5 : 0.2, sway = moon ? 0.2 : 0.14, q = d5.x, q2 = d5.y;
+        vec2 p = proj(j, vec3(d2.y * 0.12 * Xr, d2.z * 0.05, d2.y * 0.12 * sin(r0.x)));
+        // the ripple of this pulse (q) and of the one before (q2): enters at the root, runs down at ~0.85 lengths/s
+        float A = 0.3 * d5.z, r1 = A * exp(-q * 1.3), r2 = A * exp(-q2 * 1.3);
+        for (int k = 1; k <= i; k++) {
+          float s = float(k) * DS;
+          float ang = hist(2 * j, s * r0.z, d3.z, d3.w) - Xr * splay * (1.0 - s) * (1.0 - s) + sway * s * sin(uT * ${glf(hourly(1.1))} - s * 7.0 + ph)
+            + s * (r1 * sm(0.0, 0.2, q * 0.85 - s) * sin(q * 5.0 - s * 6.0 + ph * 0.3) + r2 * sm(0.0, 0.2, q2 * 0.85 - s) * sin(q2 * 5.0 - s * 6.0 + ph * 0.3))
+            + sw * pow(s, 1.3);
+          p += vec2(cos(ang), sin(ang)) * seg;
+        }
+        o = vec4(p, 0.0, 1.0);
+      }`;
+    // ribbons. vD = signed px from the centre line, vHW = half-width there
+    const LOUT = `
+      uniform vec2 uRes; out float vD, vHW, vA, vAlong, vKind; out vec3 vC;
+      ${LIB}
+      // widen the curve at P (neighbours A, B) to half-width w (pad: room for per-pixel edge detail)
+      void emit(vec2 P, vec2 A, vec2 B, float w, float pad, float alpha, vec3 hslc, float along, float kind) {
+        vec2 t = B - A; float l = length(t); t = l > 0.0 ? t / l : vec2(0.0);
+        float e = (max(w, 0.6) * pad + 1.0) * ((gl_VertexID & 1) == 0 ? 1.0 : -1.0);
+        vD = e; vHW = w; vA = alpha; vAlong = along; vKind = kind; vC = hsl(hslc.x, hslc.y, hslc.z);
+        vec2 p = P + vec2(-t.y, t.x) * e; gl_Position = ${TOCLIP};
+      }
+      void none() { vD = vHW = vA = vAlong = vKind = 0.0; vC = vec3(0.0); gl_Position = vec4(2.0, 2.0, 0.0, 1.0); }`;
+    const RVS = `#version 300 es
+      ${JLIB}
+      uniform sampler2D uChain; uniform int uK, uArm;       // uK: curve samples per segment
+      ${LOUT}
+      int ROW, N_;
+      vec2 at(int i) { return texelFetch(uChain, ivec2(clamp(i, 0, N_ - 1), ROW), 0).xy; }
+      vec2 curve(int m) {                                 // Catmull-Rom through the chain, sample m
+        m = clamp(m, 0, (N_ - 1) * uK);
+        int i = m / uK; float t = float(m - i * uK) / float(uK), t2 = t * t, t3 = t2 * t;
+        if (m == i * uK) return at(i);
+        return 0.5 * ((-t + 2.0 * t2 - t3) * at(i - 1) + (2.0 - 5.0 * t2 + 3.0 * t3) * at(i) + (t + 4.0 * t2 - 3.0 * t3) * at(i + 1) + (t3 - t2) * at(i + 2));
+      }
+      void main() {
+        bool arm = uArm == 1; int j = gl_InstanceID / (arm ? ${NA} : ${NT});
+        ROW = gl_InstanceID + (arm ? ${ARM0} : 0);
+        vec4 r0 = texelFetch(uRib, ivec2(0, ROW), 0), d4 = J(j, 4);   // phi, len, lag, ph | seed, hue, brightness, moon
+        if (r0.y <= 0.0) { none(); return; }
+        bool moon = d4.w > 0.5; N_ = arm ? (moon ? 8 : 16) : ${NP};
+        int M = (N_ - 1) * uK, m = min(gl_VertexID >> 1, M);   // shorter ones: the rest collapses into the tip
+        float s = float(m) / float(M), a = J(j, 2).x, hue = d4.y, br = d4.z;
+        vec2 P = curve(m), A = curve(m - 1), B = curve(m + 1);
+        if (!arm) {                                       // a thick pink bulb at the root, then a thin lavender line fading to the tip
+          float pink = sm(0.07, 0.02, s), tw = max(0.35, a * 0.006), tb = max(0.7, a * 0.015), back = sin(r0.x) * J(j, 1).z < 0.0 ? 0.6 : 1.0;
+          emit(P, A, B, tw * (1.0 - 0.55 * s) + (tb - tw) * pink, 1.0, (0.5 + 0.4 * pink) * pow(1.0 - s, 0.7) * br * back,
+               vec3(hue + 55.0 + 55.0 * pink, 0.45 + 0.15 * pink, 0.72 + 0.06 * pink), 0.0, 0.0);
+        } else {                                          // a broad translucent curtain, narrow at the mouth, widest a third down,
+          // tapering to a point; it twists slowly (width |cos|); crinkled edges and creases are drawn per pixel (kind 1)
+          float tw = 0.55 + 0.45 * abs(cos(s * PI * (moon ? 1.5 : 2.2) + uT * ${glf(hourly(0.5))} + r0.w));
+          float w = (a * (moon ? 0.07 : 0.31) * sm(0.0, 0.3, s) * pow(1.0 - s, 0.8) + a * 0.03 * (1.0 - s)) * tw;
+          emit(P, A, B, w, 1.22, (moon ? 0.5 : 0.75) * pow(1.0 - s, 0.5) * sm(0.0, 0.08, s + 0.02) * br * (1.3 - 0.3 * tw),
+               moon ? vec3(hue + 10.0, 0.25, 0.85) : vec3(hue + 5.0, 0.65, 0.62), s * r0.y / (a * 0.035), 1.0);
+        }
+      }`;
+    const HAIRS = 96;                                   // moon jelly: the fine fringe of short tentacles all round the margin
+    const HVS = `#version 300 es
+      ${JLIB}
+      ${LOUT}
+      void main() {
+        int j = gl_InstanceID / ${HAIRS}, k = gl_InstanceID % ${HAIRS}, i = gl_VertexID >> 1;
+        vec4 d2 = J(j, 2), d4 = J(j, 4);
+        if (d4.w < 0.5) { none(); return; }
+        float phi = float(k) * ${glf(TAU / HAIRS)}, c = cos(phi), s = sin(phi), a = d2.x, ae = d2.y;
+        float sway = 0.15 * sin(uT * ${glf(hourly(1.3))} + float(k) * 1.7), spread = 0.3 + 0.35 * J(j, 3).y;
+        float len = a * 0.14 * (0.75 + 0.5 * float((k * 7919) % 13) / 13.0);
+        vec3 d = normalize(vec3(c * spread - sway * s, -0.95, s * spread + sway * c));
+        vec2 q[3];
+        for (int n = 0; n < 3; n++) {
+          float f = float(n) * 0.5 * len, b = f * f / len * 0.2;
+          q[n] = proj(j, vec3(ae * c, 0.0, ae * s) + d * f + vec3(c, 0.0, s) * b);
+        }
+        emit(q[i], q[max(i - 1, 0)], q[min(i + 1, 2)], max(0.35, a * 0.004), 1.0, 0.45 * (1.0 - 0.35 * float(i)) * d4.z * (s * J(j, 1).z < 0.0 ? 0.6 : 1.0),
+             vec3(d4.y + 80.0, 0.3, 0.82), 0.0, 0.0);
+      }`;
+    const LFS = `#version 300 es
+      precision highp float;
+      in float vD, vHW, vA, vAlong, vKind; in vec3 vC;
+      uniform float uBright; out vec4 o;
+      void main() {
+        float d = abs(vD), hw = max(vHW, 0.6);
+        float cov = clamp(hw + 0.5 - d, 0.0, 1.0) * min(1.0, vHW / 0.6);
+        vec3 c = vC;
+        if (vKind > 0.5) {                              // oral arm: a translucent curtain with crinkled, bright edges
+          float side = vD < 0.0 ? -1.0 : 1.0;
+          float edge = hw * (1.0 + 0.07 * sin(vAlong * 0.9 + side * 2.0) + 0.035 * sin(vAlong * 2.1 + side));   // crinkle
+          cov = clamp(edge + 0.5 - d, 0.0, 1.0);
+          float e = clamp(d / edge, 0.0, 1.0);
+          float crease = pow(0.5 + 0.5 * sin(vAlong * 0.35 + e * 3.0 * side), 6.0);   // folds running along it
+          c *= 0.22 + 1.3 * pow(e, 5.0) + 0.3 * crease * (1.0 - e);
+        }
+        o = vec4(c * vA * cov * uBright, 1.0);
+      }`;
+
+    // ---- bells: one quad per jellyfish, ray-traced per pixel; both surfaces a view ray crosses are shaded
+    // (see-through), with a Fresnel-like rim glow, plus a soft halo. The bell is tipped toward the viewer by
+    // 'tilt' about its side axis; the view ray in the bell's frame is q(t) = (X, Y ct + t st, -Y st + t ct).
+    //  - moon jelly: an ellipsoid cap (analytic); four horseshoe gonads on a plane.
+    //  - sea nettle (modelled on the reference video): a surface of revolution whose profile changes with the
+    //    pulse (relaxed: a flat cap with the margin flared out into a lip; contracted: a tall helmet with the
+    //    margin tucked in), found by ray marching. Radial canals, a bright margin ring with pink tentacle bulbs,
+    //    and inside four bright wavy filaments and four pink horseshoe gonads, drawn as 3D curves projected
+    //    onto the screen (crisp at any size).
+    const BVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec2 aP; layout(location = 1) in vec2 aL;
+      layout(location = 2) in vec4 aP0; layout(location = 3) in vec4 aP1; layout(location = 4) in vec4 aP2;
+      uniform vec2 uRes;
+      out vec2 vL; flat out vec4 vP0; flat out vec4 vP1; flat out vec4 vP2;
+      void main() { vL = aL; vP0 = aP0; vP1 = aP1; vP2 = aP2; vec2 p = aP; gl_Position = ${TOCLIP}; }`;
+    const BFS = `#version 300 es
+      precision highp float;
+      in vec2 vL; flat in vec4 vP0; flat in vec4 vP1; flat in vec4 vP2;
+      uniform float uBright, uGlow, uWob; out vec4 o;
+      float ALPHA_ = 0.0;   // how much the bell hides what is behind it (premultiplied blending, drawn far to near)
+      ${LIB}
+      // ================= moon jelly =================
+      vec3 moonShell(vec3 q, float a, float h, float hue, vec3 V) {
+        vec3 n = normalize(vec3(q.x / (a * a), q.y / (h * h), q.z / (a * a)));
+        float fr = 1.0 - abs(dot(n, V)); fr *= fr;
+        float s = clamp(q.y / h, 0.0, 1.0), phi = atan(q.z, q.x);
+        float canal = pow(0.5 + 0.5 * cos(phi * 24.0), 24.0) * (1.0 - s) * 0.16;
+        float rim = exp(-s * s / 0.004);
+        return hsl(hue, 0.45, 0.55 + 0.3 * fr) * (0.045 + 0.55 * fr + canal) + hsl(hue + 80.0, 0.4, 0.75) * rim * 0.6;
+      }
+      vec3 moonBell(float X, float Y, float a, float h, float ct, float st, float hue, float sd) {
+        float ast = abs(st);
+        float ia = 1.0 / (a * a), ih = 1.0 / (h * h);
+        float A = st * st * ih + ct * ct * ia, B = 2.0 * Y * ct * st * (ih - ia);
+        float C = X * X * ia + Y * Y * (ct * ct * ih + st * st * ia) - 1.0;
+        float disc = B * B - 4.0 * A * C;
+        float sil = clamp(disc / max(fwidth(disc), 1e-12), 0.0, 1.0);   // ~px inside the silhouette: anti-aliasing
+        float sq = sqrt(max(disc, 0.0));
+        float tb = (-B - sq) / (2.0 * A), tf = (-B + sq) / (2.0 * A);
+        vec3 qb = vec3(X, Y * ct + tb * st, -Y * st + tb * ct), qf = vec3(X, Y * ct + tf * st, -Y * st + tf * ct);
+        vec3 V = vec3(0.0, st, ct);
+        float mb = clamp(qb.y / max(fwidth(qb.y), 1e-3) + 0.5, 0.0, 1.0);
+        float mf = clamp(qf.y / max(fwidth(qf.y), 1e-3) + 0.5, 0.0, 1.0);
+        if (sil <= 0.0 || max(mb, mf) <= 0.0) return vec3(0.0);   // beside the cap: done (after the derivatives)
+        vec3 col = (moonShell(qb, a, h, hue, V) * mb * 0.3 + moonShell(qf, a, h, hue, V) * mf) * sil;
+        ALPHA_ = 0.35 * sil * max(mb, mf);
+        float yg = 0.3 * h, sst = ast < 1e-3 ? 1e-3 : st;
+        float t = (yg - Y * ct) / sst;
+        vec2 pq = vec2(X, -Y * st + t * ct);
+        float r = length(pq), rin = a * 0.95, g = 0.0;
+        for (int k = 0; k < 4; k++) {
+          float an = 0.785398 + float(k) * 1.570796 + sd;
+          vec2 cc = 0.28 * a * vec2(cos(an), sin(an)), dd = pq - cc; float l = length(dd);
+          float ring = exp(-pow((l - 0.13 * a) / (0.03 * a), 2.0));
+          float inner = dot(dd, -cc) / (max(l, 1e-3) * 0.28 * a);
+          g += ring * (0.45 + 0.55 * clamp(inner * 0.5 + 0.5, 0.0, 1.0)) + 0.2 * exp(-pow(l / (0.12 * a), 2.0));
+        }
+        float core = 0.8 * exp(-pow(r / (0.1 * a), 2.0)) * (0.75 + 0.25 * sin(atan(pq.y, pq.x) * 7.0 + sd * 20.0));
+        float vis = smoothstep(0.12, 0.4, ast) * smoothstep(rin, rin * 0.92, r);
+        col += (hsl(hue + 110.0, 0.5, 0.8) * g * 0.6 + hsl(hue, 0.3, 0.85) * core * 0.5) * vis;
+        return col;
+      }
+      // ================= sea nettle =================
+      // The bell is a shell of jelly: an outer surface (exumbrella) and an inner one (subumbrella, the cavity
+      // under the bell, open below the margin). The jelly is thick at the top (TT_ px) and thin at the margin
+      // (TM_ px), where its cut face forms the bright rim ring.
+      float R_, H_, K_, FL_, TT_, TM_, SD_, TW_, WR_, WY_;
+      // The margin is not a clean circle: its radius (rimR, fraction of R) and height (rimY, fraction of R) wander
+      // around it in slow travelling waves, and between the tentacle roots it bulges into soft lappets that hang a
+      // little lower. Wave rates are whole multiples of TW_ (a 60 s clock), so the hourly time wrap is seamless.
+      // Same functions in JS (Jelly.rimR / rimY) for the tentacle roots.
+      float rimR(float phi) {
+        float lap = 0.5 - 0.5 * cos(phi * 24.0 - SD_ * 6.283);
+        return 0.04 * sin(phi * 3.0 + SD_ * 17.0 + TW_ * 3.0) + 0.025 * sin(phi * 5.0 - SD_ * 9.0 - TW_ * 5.0)
+             + 0.012 * sin(phi * 11.0 + SD_ * 5.0 + TW_ * 8.0) + 0.02 * lap;
+      }
+      float rimY(float phi) {
+        float lap = 0.5 - 0.5 * cos(phi * 24.0 - SD_ * 6.283);
+        return 0.045 * sin(phi * 2.0 + SD_ * 11.0 + TW_ * 3.0) + 0.028 * sin(phi * 4.0 - SD_ * 7.0 - TW_ * 4.0) - 0.035 * lap;
+      }
+      void rimAt(vec3 q) { float phi = atan(q.z, q.x); WR_ = rimR(phi); WY_ = rimY(phi) * R_; }
+      // radius at height y; the margin sits at y = WY_ and the wobble fades out toward the apex
+      // returns (radius, d radius / d y); the slope is clamped (infinite at the apex)
+      vec2 prof(float y, float R, float H) {
+        float w = 1.0 / (H - WY_), u = (y - WY_) * w;
+        if (u <= 0.0) return vec2(R * (1.0 + FL_ + WR_), 0.0);
+        if (u >= 1.0) return vec2(0.0);
+        float p = pow(u, K_), A = sqrt(max(1.0 - p, 1e-6)), e9 = FL_ * exp(-u * 9.0), e4 = WR_ * exp(-u * 4.0), B = 1.0 + e9 + e4;
+        return vec2(R * A * B, clamp(R * w * (-0.5 * K_ * p / (u * A) * B - A * (9.0 * e9 + 4.0 * e4)), -4.0, 4.0));
+      }
+      float outerD(vec3 q) {                            // pseudo-distance (px) to the outside, closed at the margin
+        vec2 r = prof(q.y, R_, H_);
+        return max((length(q.xz) - r.x) / sqrt(1.0 + r.y * r.y), max(WY_ - q.y, q.y - H_));
+      }
+      float innerD(vec3 q) {                            // pseudo-distance to the cavity (open downward)
+        float Hi = H_ - TT_; vec2 r = prof(q.y, R_ - TM_, Hi);
+        return max((length(q.xz) - r.x) / sqrt(1.0 + r.y * r.y), q.y - Hi);
+      }
+      float sdf(vec3 q) { rimAt(q); return max(outerD(q), -innerD(q)); }   // < 0 inside the jelly
+      // where sdf crosses zero between lo and hi (values flo, fhi of opposite sign): false position, two refinements
+      float refine(vec3 O, vec3 D, vec4 c) {              // c = (lo, hi, flo, fhi)
+        for (int k = 0; k < 2; k++) {
+          float m = mix(c.x, c.y, clamp(c.z / (c.z - c.w), 0.05, 0.95)), fm = sdf(O + D * m);
+          if ((fm > 0.0) == (c.z > 0.0)) { c.x = m; c.z = fm; } else { c.y = m; c.w = fm; }
+        }
+        return mix(c.x, c.y, c.z / (c.z - c.w));
+      }
+      // a point where the view ray crosses a surface: shaded as the outer surface, the inner one or the rim face
+      vec3 nettleSurf(vec3 q, vec3 V, float hue, float sd) {
+        float rho = length(q.xz), phi = atan(q.z, q.x);
+        rimAt(q); float ym = q.y - WY_;                  // height above the (wavy) margin
+        float ring = exp(-pow(ym / (0.02 * H_ + 1.2), 2.0));
+        float bulb = pow(0.5 + 0.5 * cos(phi * 24.0 - sd * 6.283), 10.0) * exp(-pow(ym / (0.05 * H_ + 2.0), 2.0));
+        vec3 rim = hsl(hue - 15.0, 0.85, 0.7) * ring * 0.9 + hsl(hue + 110.0, 0.6, 0.78) * bulb * 0.8;
+        bool inner = abs(innerD(q)) < abs(outerD(q));
+        float Ri = R_ - TM_, Hi = H_ - TT_, R = inner ? Ri : R_, H = inner ? Hi : H_;
+        float dr = prof(q.y, R, H).y;
+        vec3 n = rho > 1e-3 ? normalize(vec3(q.x / rho, -dr, q.z / rho)) : vec3(0.0, 1.0, 0.0);
+        float fr = 1.0 - abs(dot(n, V)), u = clamp(ym / (H - WY_), 0.0, 1.0);
+        if (inner) {                                    // subumbrella: fainter, with fine circular muscle bands
+          // warmer than the outside and clearly banded: seen directly (from below) it reads as the inside
+          float band = pow(0.5 + 0.5 * cos(u * 70.0), 6.0) * smoothstep(0.95, 0.25, u) * (1.0 - fr) * 0.32;
+          return hsl(hue + 25.0, 0.55, 0.6) * (0.06 + 0.45 * pow(fr, 3.0)) + hsl(hue + 30.0, 0.45, 0.8) * band + rim * 0.6;
+        }
+        float wob = 0.015 * sin(u * 9.0 + phi * 5.0 + sd * 20.0);
+        float can = pow(0.5 + 0.5 * cos((phi + wob) * 40.0), 40.0) * smoothstep(0.98, 0.45, u) * (1.0 - fr) * 0.35;
+        return hsl(hue - 8.0, 0.7, 0.6) * (0.06 + 0.8 * pow(fr, 2.5)) + hsl(hue - 12.0, 0.5, 0.85) * can + rim;
+      }
+      // inside the cavity: four bright wavy filaments and four pink horseshoe gonads under the thick top, drawn as
+      // 3D curves projected onto the screen (crisp at any size)
+      vec3 nettleInside(float X, float Y, float ct, float st, float hue, float sd) {
+        vec3 c = vec3(0.0);
+        float w = max(1.0, R_ * 0.011), Hi = H_ - TT_;
+        for (int k = 0; k < 4; k++) {
+          float fk = float(k), ph = fk * 1.5708 + 0.785 + sd * 6.283;
+          float y = Y / ct, yy = 0.0, a = 0.0, rr = 0.0;
+          for (int it = 0; it < 3; it++) {              // the filament's height at this screen row
+            yy = clamp(y, 0.15 * H_, Hi * 0.95); float uu = yy / H_;
+            a = ph + 0.35 * sin(uu * 6.0 + fk); rr = 0.2 * R_ + 0.05 * R_ * sin(uu * 9.0 + fk * 2.0);
+            y = (Y + rr * sin(a) * st) / ct;
+          }
+          vec2 P = vec2(rr * cos(a), yy * ct - rr * sin(a) * st);
+          float d = length(vec2(X, Y) - P), uu = yy / Hi;
+          float lit = (0.45 + 0.55 * smoothstep(0.2, 0.7, uu)) * (sin(a) * st * ct < 0.0 ? 0.7 : 1.0);
+          c += hsl(hue - 15.0, 0.9, 0.68) * (exp(-d * d / (w * w)) * 0.9 + exp(-d * d / (16.0 * w * w)) * 0.12) * lit;
+          float yg = Hi * 0.9, rg = 0.16 * R_;          // gonad: a horseshoe open toward the margin, seen as an ellipse
+          vec2 cc = 0.3 * R_ * vec2(cos(ph), sin(ph));
+          vec2 Cs = vec2(cc.x, yg * ct - cc.y * st);
+          float ry = rg * max(abs(st), 0.2);
+          vec2 e = vec2((X - Cs.x) / rg, (Y - Cs.y) / ry); float le = length(e);
+          vec2 dir = vec2(e.x, -e.y * sign(st + 1e-6)) / max(le, 1e-3);
+          float open = smoothstep(0.95, 0.55, dot(dir, vec2(cos(ph), sin(ph))));
+          c += hsl(hue + 110.0, 0.45, 0.78) * (exp(-pow((le - 1.0) / 0.4, 2.0)) * open * 0.4 + 0.22 * exp(-le * le));
+        }
+        return c;
+      }
+      vec3 nettleBell(float X, float Y, float ct, float st, float hue, float sd) {
+        vec3 O = vec3(X, Y * ct, -Y * st), D = vec3(0.0, st, ct), V = D;
+        float rm = R_ * (1.0 + max(FL_, 0.0) + 0.1);     // + room for the wavy margin
+        vec3 oc = O - vec3(0.0, H_ * 0.5, 0.0);
+        float rb = sqrt(rm * rm + H_ * H_ * 0.25) + 0.1 * R_ + 2.0;
+        float b = dot(oc, D), dsc = b * b - dot(oc, oc) + rb * rb;
+        if (dsc <= 0.0) return vec3(0.0);
+        float s0 = sqrt(dsc), t0 = -b - s0, t1 = -b + s0;
+        // march: first entry / first exit / last entry / last exit, the closest approach, and the length of
+        // ray inside the jelly (thick jelly glows more: the top, the rim seen edge-on)
+        // Steps are as long as the distance to the jelly allows (open water, the cavity), never shorter than dt (1/64 of
+        // the way, at least a pixel: small bells need fewer). Each crossing is kept as its bracket (t, t, sdf, sdf).
+        const int N = 64;
+        float dt = max((t1 - t0) / float(N), 1.0), t = t0, fp = sdf(O + D * t0), mn = fp, tmn = t0, L = 0.0;
+        float e1 = -1e9, x1 = -1e9, eL = -1e9, xL = -1e9; vec4 ce, cx, cel, cxl;
+        for (int i = 1; i <= N && t < t1; i++) {
+          float ds = min(max(dt, 0.8 * abs(fp)), t1 - t + 1e-3), tn = t + ds, f = sdf(O + D * tn);
+          if (f < mn) { mn = f; tmn = tn; }
+          if (fp > 0.0 && f <= 0.0) { cel = vec4(t, tn, fp, f); eL = tn; if (e1 < -1e8) { e1 = tn; ce = cel; } }
+          if (fp <= 0.0 && f > 0.0) { cxl = vec4(t, tn, fp, f); xL = tn; if (x1 < -1e8) { x1 = tn; cx = cxl; } }
+          float lo = min(f, fp), hi = max(f, fp);
+          L += ds * (hi <= 0.0 ? 1.0 : lo >= 0.0 ? 0.0 : lo / (lo - hi));
+          fp = f; t = tn;
+        }
+        float cov = clamp(0.5 - mn, 0.0, 1.0);             // anti-aliased silhouette
+        vec3 col = hsl(hue, 0.85, 0.6) * exp(-max(mn, 0.0) / (0.025 * R_ + 1.5)) * 0.22 * uGlow;   // glowing edge
+        if (cov <= 0.0) return col;
+        col += hsl(hue - 5.0, 0.6, 0.62) * min(L / R_, 1.2) * 0.3 * cov;   // the jelly itself
+        ALPHA_ = cov * (0.3 + 0.3 * min(L / R_, 1.0));    // thicker jelly hides more of what is behind it
+        bool two = e1 > -1e8 && xL > -1e8 && eL > x1 + dt * 0.5;   // through jelly, cavity, jelly again
+        if (e1 < -1e8 || xL < -1e8) {                     // grazing: no clean crossing between samples
+          col += nettleSurf(O + D * tmn, V, hue, sd) * cov;
+        } else {
+          col += nettleSurf(O + D * refine(O, D, ce), V, hue, sd) * 0.12 * cov;   // far side, seen through the jelly
+          col += nettleSurf(O + D * refine(O, D, cxl), V, hue, sd) * cov;
+          if (two) {
+            col += nettleSurf(O + D * refine(O, D, cx), V, hue, sd) * 0.2 * cov;
+            col += nettleSurf(O + D * refine(O, D, cel), V, hue, sd) * 0.7 * cov;
+          }
+        }
+        col += nettleInside(X, Y, ct, st, hue, sd) * cov * (two ? 0.7 : 1.0);
+        return col;
+      }
+      void main() {
+        float a = vP0.x, h = vP0.y, tilt = vP0.z, moon = vP0.w;
+        float hue = vP1.x, br = vP1.z, sd = vP1.w;
+        float X = vL.x, Y = vL.y, ct = cos(tilt), st = sin(tilt), ast = abs(st);
+        float rm = a * (1.0 + max(vP2.y, 0.0));
+        // soft halo (compact support, so it fades to exactly 0 at the quad's edge)
+        float yc = 0.5 * (h * ct - rm * ast), rx = 1.6 * rm, ry = 0.5 * (h * ct + rm * ast) + 0.6 * rm;
+        vec2 hq = vec2(X / rx, (Y - yc) / ry); float hr = max(0.0, 1.0 - dot(hq, hq));
+        vec3 col = hsl(hue, 0.75, 0.45) * hr * hr * hr * 0.1 * uGlow;
+        if (moon > 0.5) col += moonBell(X, Y, a, h, ct, st, hue, sd);
+        else { R_ = a; H_ = h; K_ = vP2.x; FL_ = vP2.y; TT_ = min(vP2.z, h * 0.6); TM_ = vP2.w; SD_ = sd; TW_ = uWob; col += nettleBell(X, Y, ct, st, hue, sd); }
+        o = vec4(col * br * uBright, ALPHA_ * min(br, 1.0));
+      }`;
+
+    // ---- fish: one shared 3D mesh, drawn instanced (16 floats per fish per frame, FINST). The vertex shader bends it
+    // round the fish's spine: body tube, the fins' mid-plane, two pectoral fins, so the tail beat is a real side-to-side
+    // wave of the body and a turn is a real U-turn: the head leads, the bend runs down the body, and for a moment the
+    // fish is folded, head already facing the new way, tail still the old. Depth-tested. Shape, markings and colours come
+    // from the kinds texture (KINDS). Markings and fin outlines are drawn per pixel from body coordinates (t: 0 snout ..
+    // 1 tail-fin tip, y up, in fish lengths), so they stay crisp at any size; the body's silhouette is anti-aliased
+    // from the interpolated surface normal (n.z -> 0 at the edge), so it is round, not faceted.
+    const FVS = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      layout(location = 0) in vec4 aV; layout(location = 1) in vec3 aW;                         // the mesh, see fishMesh()
+      layout(location = 2) in vec4 aI0; layout(location = 3) in vec4 aI1; layout(location = 4) in vec4 aI2; layout(location = 5) in vec4 aI3;
+      uniform vec2 uRes; uniform sampler2D uKinds;
+      out vec2 vT; out vec3 vN; flat out vec4 vE; flat out int vKind;
+      const int N = ${FN - 1}; const float DS = 1.0 / float(N);
+      // heading of the spine at s (0 head .. 1 tail), as Fish.psiAt: yaw + the turn (the head leads) + the tail beat
+      float psi(float s) {
+        float u = clamp(abs(aI1.y) - ${FLAG.toFixed(3)} * s, 0.0, 1.0);
+        return aI1.x + 3.14159265 * sign(aI1.y) * u * u * (3.0 - 2.0 * u)
+             + (0.12 + 0.5 * aI1.z) * pow(s, 1.6) * sin(aI1.w - 6.0 * s) - 0.04 * aI1.z * sin(aI1.w + 1.0) * (1.0 - s);
+      }
+      void main() {
+        int i = int(aV.x + 0.5), part = int(aV.w + 0.5), kind = int(aI2.w + 0.5);
+        float L = aI0.z, t = float(i) * DS;
+        // walk the spine from the snout back (x right, z toward the viewer), centred on t = 0.42
+        vec2 q = vec2(0.0), at = vec2(0.0), c0 = vec2(0.0), c1 = vec2(0.0); float prev = psi(0.0), ps = prev;
+        const int IC = int(0.42 * float(N)); int last = max(i, IC + 1);
+        for (int k = 1; k <= last; k++) {
+          float a = psi(float(k) * DS), m = 0.5 * (a + prev);
+          q -= vec2(cos(m), sin(m)) * DS; prev = a;
+          if (k == i) { at = q; ps = a; }
+          if (k == IC) c0 = q;
+          if (k == IC + 1) c1 = q;
+        }
+        at -= mix(c0, c1, 0.42 * float(N) - float(IC));
+        vec4 pf = texelFetch(uKinds, ivec2(i, 2 * kind + 1), 0);   // the body's half height, half thickness, centre line here; moved forward by
+        at += vec2(cos(ps), sin(ps)) * pf.w; t -= pf.w;
+        vec3 P = vec3(at.x, 0.0, at.y), n, side = vec3(-sin(ps), 0.0, cos(ps));   // in lengths
+        if (part == 0) {
+          P += side * pf.y * aV.y; P.y = pf.x * aV.z; vT = vec2(t, P.y); P.y += pf.z;
+          n = aW.z > 0.5 ? vec3(-cos(ps), 0.0, -sin(ps)) : i == 0 ? vec3(cos(ps), 0.0, sin(ps))
+            : normalize(side * aW.x / max(pf.y, 0.01) + vec3(0.0, aW.y / max(pf.x, 0.02), 0.0));
+        } else if (part == 1) {
+          P.y = aV.y + pf.z; vT = vec2(t, aV.y); n = side;
+        } else {                                          // pectoral fin: behind the gill, paddling out and back
+          vec4 p0 = texelFetch(uKinds, ivec2(12, 2 * kind), 0), p1 = texelFetch(uKinds, ivec2(13, 2 * kind), 0);
+          float a = p0.x + p0.y * sin(aI2.y + (aW.z < 0.0 ? 0.4 : 0.0)), ca = cos(a) * 0.9, sa = sin(a) * 0.9;
+          vec3 o = side * aW.z, A = normalize(vec3(-cos(ps) * ca, p0.z, -sin(ps) * ca) + o * sa);
+          vec3 B = normalize(vec3(0.0, 1.0, 0.0) - A.y * A);   // up, made perpendicular to A
+          n = cross(A, B);
+          P += o * pf.y * 0.85 + vec3(0.0, p0.w + pf.z, 0.0) + A * aV.y * p1.x + B * aV.z * p1.y;
+          vT = aV.yz;
+        }
+        // bent in the screen plane, following a round corner (aI3.w: curvature, as Fish.toScreen)
+        if (abs(aI3.w) > 1e-4) {
+          float b = aI3.w * P.x, sb = sin(b), cb = cos(b);
+          P.xy = vec2(sb / aI3.w - P.y * sb, (1.0 - cb) / aI3.w + P.y * cb);
+          n.xy = vec2(n.x * cb - n.y * sb, n.x * sb + n.y * cb);
+        }
+        // pitch in the screen plane; nearer parts slightly larger (as Fish.toScreen)
+        float rc = cos(aI2.x), rs = sin(aI2.x), k = L * (1.0 + 0.12 * P.z);
+        vec2 p = aI0.xy + vec2(P.x * rc - P.y * rs, -(P.x * rs + P.y * rc)) * k;
+        vN = vec3(n.x * rc - n.y * rs, n.x * rs + n.y * rc, n.z);
+        vE = vec4(aV.w, aI3.x, aI3.y, aI2.z); vKind = kind;
+        gl_Position = ${TOCLIP}; gl_Position.z = (aI0.w - clamp(P.z / 1.3, -1.0, 1.0) * aI3.z) * 2.0 - 1.0;
+      }`;
+    const FFS = `#version 300 es
+      precision highp float;
+      precision highp sampler2D;
+      in vec2 vT; in vec3 vN; flat in vec4 vE; flat in int vKind;
+      uniform float uBright; uniform sampler2D uKinds; uniform int uPass; out vec4 o;
+      ${LIB}
+      vec4 K(int i) { return texelFetch(uKinds, ivec2(i, 2 * vKind), 0); }   // the kind's parameters (KINDS gpu[i])
+      vec3 EM = vec3(0.0);                              // emitted light (neon): added on top of the fill and fed to the bloom
+      float LP_;                                        // fish lengths per pixel here (from y, which yaw does not shorten)
+      // a neon tube at signed distance d (lengths) from its centre line, half width w: 1 in the core (anti-aliased,
+      // never thinner than ~1.5 px) plus a soft falloff where the mesh reaches; the bloom pass adds the wide halo
+      float tube(float d, float w) {
+        float ad = abs(d), wp = max(w, 0.75 * LP_);
+        return clamp((wp - ad) / LP_ + 0.5, 0.0, 1.0) * min(1.0, 1.4 * w / wp + 0.3) + 0.22 * exp(-ad / (2.5 * wp));
+      }
+      float tubeCore(float d, float w) { float wp = max(w, 0.75 * LP_); return clamp((0.45 * wp - abs(d)) / LP_ + 0.5, 0.0, 1.0); }
+      void glow(vec3 c, float d, float w, float k) {    // adds a tube of colour c: white-hot core, saturated sides
+        EM += k * (c * tube(d, w) + vec3(0.55) * tubeCore(d, w));
+      }
+      float bump(float t, float a, float b) { float u = clamp((t - a) / (b - a), 0.0, 1.0); return pow(sin(3.14159 * u), 0.7); }
+      float bodyH(float t) { vec4 k = K(0); float b = clamp(t / k.x, 0.0, 1.0); float e = K(13).z; return k.y * (e == 0.5 ? sqrt(b) : pow(b, e)) * pow(1.0 - b, k.z) + k.w * b * b * b; }
+      float cov(float d) { return clamp(0.5 - d / max(fwidth(d), 1e-5), 0.0, 1.0); }   // d: signed, > 0 outside
+      // value noise and a little fbm, in body coordinates (the pattern sticks to the fish); SD_ makes each fish different
+      float SD_;
+      float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vn(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      float fbm(vec2 p) { p += SD_ * 17.0; return (0.5 * vn(p) + 0.25 * vn(p * 2.03 + 3.1) + 0.125 * vn(p * 4.01 + 7.7)) / 0.875; }
+      // irregular round spots, one per cell of a jittered grid: coverage 0..1 (r: radius in cells)
+      float spots(vec2 p, float r) {
+        vec2 c = floor(p); float d = 9.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 q = c + vec2(i, j); float a = h21(q + SD_ * 31.0), b = h21(q + 5.3 + SD_ * 17.0);
+          float c2 = h21(q + 11.9);
+          if (c2 > 0.3) d = min(d, length(p - q - 0.5 - 0.6 * (vec2(a, b) - 0.5)) - r * (0.2 + c2));   // some cells stay empty
+        }
+        d += 0.12 * (vn(p * 3.0) - 0.5);
+        float w = max(length(vec2(dFdx(p.x), dFdy(p.x))), 0.08);
+        return smoothstep(w, -w, d);
+      }
+      // a fin on the back (or, with y flipped, the belly): a height over every t of its base, so it is attached all the way.
+      // f = from t, to t, height, where the peak is; the front edge rises to the peak, the top slopes down to the rear corner
+      float backFin(float t, float y, float h, vec4 f, float rag) {
+        float up = y - h, u = clamp((t - f.x) / (f.y - f.x), 0.0, 1.0), w = u / f.w, q = (u - f.w) / (1.0 - f.w);
+        float top = f.z * (u < f.w ? w * (1.25 - 0.25 * w) : 1.0 - 0.45 * q - 0.27 * q * q);
+        return max(max(up - top, -0.03 - up), max(f.x - t, t - f.y)) + rag;
+      }
+      // ======== the neon look: a dim colour fill under glowing tubes (outline, bands, fin rays), drawn per pixel from
+      // body coordinates. Colours run warmer toward the tail (orange to pink), bands glow a cool cyan-white. Fine detail
+      // (rays, gill, mouth, plate seams) fades out on small fish, where it would run together (DET_)
+      float DET_;
+      // the clownfish's fins in the mid-plane as one signed distance (> 0 outside), clean edges
+      float clownFins(float t, float y, float rip, out float inBody) {
+        vec4 tf = K(1), d1 = K(2), d2 = K(3), an = K(4), pv = K(5);
+        float u = clamp((t - tf.x) / (tf.y - tf.x), 0.0, 1.0);
+        float hf = (tf.z + tf.w * u) * sqrt(max(1.0 - pow(u, 5.0), 0.0)) * (1.0 + 0.05 * sin(u * 8.0 - rip));
+        float h = bodyH(t);
+        float dT = max(abs(y) - hf, max(tf.x - t, t - tf.y));
+        float dd = d1.z * bump(t, d1.x, d1.y) * (1.0 - 0.5 * d1.w + 0.5 * d1.w * abs(sin(t * 55.0))) + d2.z * bump(t, d2.x, d2.y);
+        dd *= 1.0 + 0.07 * sin(t * 30.0 - rip * 1.3);
+        float dD = max(max(y - h - dd, h - 0.03 - y), max(d1.x - t, t - d2.y));
+        float dA = max(max(-y - h - an.z * bump(t, an.x, an.y) * (1.0 + 0.06 * sin(t * 28.0 - rip)), h - 0.03 + y), max(an.x - t, t - an.y));
+        float dP = max(max(-y - h - pv.z * bump(t, pv.x, pv.y), h - 0.03 + y), max(pv.x - t, t - pv.y));
+        inBody = t < tf.x ? 1.0 - smoothstep(h - 0.004, h + 0.012, abs(y)) : 0.0;   // behind the body: no outline there
+        return min(min(dT, dD), min(dA, dP));
+      }
+      vec4 neonClown(float part, float hue, float rip, float t, float y, vec3 n) {
+        vec4 ey = K(9), tf = K(1);
+        float sh = -26.0 * smoothstep(0.25, 1.0, part > 1.5 ? 0.3 : t);   // orange head, pinker tail
+        vec3 org = hsl(hue + sh, 1.0, 0.52), hot = hsl(hue - 10.0 + 1.4 * sh, 1.0, 0.5), wht = vec3(0.45, 0.88, 1.0);
+        float w = 0.0065;
+        if (part > 1.5) {                               // pectoral: an outlined paddle, a few rays
+          float d = (length(vec2((t - 0.5) / 0.5, y)) - 1.0) * 0.07;
+          float ray = tube(sin(atan(y, t + 0.2) * 5.0) * 0.07 * length(vec2(t, y * 0.4)), w * 0.4) * step(d, 0.0);
+          glow(org, d + w, w * 0.7, 0.5 * (0.4 + 0.6 * DET_)); EM += org * ray * 0.15 * DET_;
+          return vec4(org * 0.18, cov(d) * 0.75 * smoothstep(0.04, 0.22, abs(n.z)));
+        }
+        if (part > 0.5) {                               // fins in the mid-plane: outline, rays fanning from the body
+          float ib, d = clownFins(t, y, rip, ib), inside = cov(d);
+          float rays = tube(sin(atan(y, t - 0.55) * 16.0) * 0.05 * length(vec2(t - 0.55, y)), w * 0.35) * inside;
+          glow(org, d + w, w, 1.0 - ib);
+          EM += hot * rays * 0.22 * (1.0 - ib) * DET_;
+          vec3 c = mix(hot * 0.22, org * 0.08, clamp(-d * 12.0, 0.0, 1.0));
+          return vec4(c, inside * 0.75 * smoothstep(0.04, 0.22, abs(n.z)));
+        }
+        float h = bodyH(t), yr = clamp(y / max(h, 1e-3), -1.0, 1.0);
+        float tail = smoothstep(tf.x + 0.04, tf.x + 0.1, t);   // past the stalk the fin plane draws the tail
+        float dE = n.z / max(fwidth(n.z), 1e-4) * LP_;         // distance in from the silhouette, in lengths
+        vec3 c = mix(hot * 0.1, org * 0.22, smoothstep(-0.9, 0.7, yr));
+        glow(org, dE - w * 1.3, w, 1.0 - tail);                // the outline
+        for (int i = 0; i < 3; i++) {                          // bands: a cool glowing fill between two tubes
+          vec4 b = K(6 + i); if (b.y <= 0.0) continue;
+          float tc = b.x + b.z * (1.0 - yr * yr) - b.w * max(0.0, 1.0 - abs(yr) * 1.6), d = abs(t - tc) - b.y;
+          float on = smoothstep(0.0, 2.5 * w, dE), cv = clamp(0.5 - d / LP_, 0.0, 1.0);
+          c = mix(c, wht * 0.12, cv); EM += wht * cv * 0.28 * on;
+          glow(wht, d + 0.6 * w, w * 0.8, on * mix(0.45, 0.8, DET_));
+        }
+        float gill = t - (ey.w + 0.03 * (1.0 - yr * yr));      // the gill cover: a short arc
+        glow(org, gill, w * 0.55, 0.55 * DET_ * smoothstep(0.85, 0.45, abs(yr)) * step(abs(t - 0.3), 0.3));
+        glow(org, max(abs(y + 0.035), abs(t - 0.025) - 0.018), w * 0.4, 0.5 * DET_);   // mouth
+        float er = length(vec2(t, y) - ey.xy);                 // eye: one plain glowing dot
+        EM += wht * 0.9 * clamp((ey.z * 0.5 - er) / LP_ + 0.5, 0.0, 1.0);
+        return vec4(c, smoothstep(0.0, 1.5 * max(fwidth(n.z), 1e-4), n.z) * (1.0 - tail) * 0.94);
+      }
+      // the cleaner fish stays dim (it lives on the screen's edges): amber outline running to coral at the tail,
+      // sparse glowing spots
+      vec4 neonPleco(float part, float hue, float rip, float t, float y, vec3 n) {
+        vec4 ey = K(9), tf = K(1);
+        float sh = -22.0 * smoothstep(0.35, 1.0, part > 1.5 ? 0.3 : t);
+        vec3 amb = hsl(hue + 8.0 + sh, 1.0, 0.5), gold = hsl(hue + 18.0, 1.0, 0.62);
+        float w = 0.0055;
+        if (part > 1.5) {
+          float d = (length(vec2((t - 0.5) / 0.5, y * (1.15 - 0.3 * t))) - 1.0) * 0.075;
+          float ray = tube(sin(atan(y, t + 0.2) * 6.0) * 0.07 * length(vec2(t, y * 0.4)), w * 0.4) * step(d, 0.0);
+          glow(amb, d + w, w * 0.7, 0.3); EM += amb * ray * 0.1 * DET_;
+          return vec4(amb * 0.08, cov(d) * 0.85 * smoothstep(0.04, 0.22, abs(n.z)));
+        }
+        float h = bodyH(t);
+        if (part > 0.5) {
+          float u = clamp((t - tf.x) / (tf.y - tf.x), 0.0, 1.0), hf = (tf.z + tf.w * u) * (1.0 + 0.04 * sin(u * 7.0 - rip)), v = y / hf;
+          float end = tf.y - 0.085 * (1.0 - pow(min(abs(v), 1.0), 1.6)) - 0.035 * max(v, 0.0);   // forked, the lower lobe longer
+          float d = max(abs(y) - hf, max(tf.x - t, t - end));
+          d = min(d, min(backFin(t, y, h, K(2), 0.0), min(backFin(t, y, h, K(3), 0.0), backFin(t, -y, h, K(4), 0.0))));
+          float inside = cov(d);
+          float ib = t < tf.x ? 1.0 - smoothstep(h - 0.004, h + 0.012, abs(y)) : 0.0;
+          float rays = t < tf.x ? tube(sin((t - 0.55 * (y - h)) * 70.0) * 0.012, w * 0.35) : tube(sin(atan(y, t - 0.6) * 8.0) * 0.04 * length(vec2(t - 0.6, y)), w * 0.35);
+          glow(amb, d + w, w, 0.42 * (1.0 - ib));
+          EM += amb * rays * inside * (1.0 - ib) * 0.12 * DET_;
+          return vec4(amb * 0.06, inside * 0.8 * smoothstep(0.04, 0.22, abs(n.z)));
+        }
+        float yr = clamp(y / max(h, 1e-3), -1.0, 1.0), tail = smoothstep(tf.x + 0.04, tf.x + 0.1, t);
+        float dE = n.z / max(fwidth(n.z), 1e-4) * LP_;
+        vec3 c = hsl(hue, 0.7, 0.06);
+        glow(amb, dE - w * 1.3, w, 0.42 * (1.0 - tail));
+        float on = smoothstep(0.0, 3.0 * w, dE) * (1.0 - tail);
+        float sp = spots(vec2(t, y) * 17.0, 0.15);      // coarse: finer spots shimmered on a small, slowly moving fish
+        EM += gold * sp * on * 0.24 * (0.5 + 0.5 * DET_);
+        vec2 pl = vec2(t * 30.0 + 0.8 * abs(fract(yr * 2.0) - 0.5), yr * 2.0);   // armour plates: faint seams
+        EM += amb * tube((fract(pl.x) - 0.5) / 30.0, w * 0.25) * smoothstep(0.26, 0.32, t) * smoothstep(tf.x, tf.x - 0.06, t) * on * 0.1 * DET_;
+        glow(amb, t - ey.w - 0.045 * (1.0 - yr * yr), w * 0.5, 0.4 * DET_ * smoothstep(1.0, 0.4, abs(yr)) * step(abs(t - 0.3), 0.3));
+        float er = length(vec2(t, y) - ey.xy);                 // eye: one plain dot
+        EM += gold * 0.55 * clamp((ey.z * 0.5 - er) / LP_ + 0.5, 0.0, 1.0);
+        return vec4(c, smoothstep(0.0, 1.5 * max(fwidth(n.z), 1e-4), n.z) * (1.0 - tail) * 0.95);
+      }
+      // ---- great white shark: violet-blue shading to magenta toward the tail, double-lined fins (neon-sign style),
+      // gill slits and eye in cyan-white. Huge, so its fill stays very dim: mostly a dark silhouette with glowing edges
+      // the shark's fins in the mid-plane. Every fin is a "blade": its leading and trailing edges are curves rising from
+      // a base line to the tip (t = edge(v), v = height fraction), so edges are smooth and the tip is sharp; corners and
+      // curvature measured on the user's reference photo (t from the snout, y from the centre line, in lengths)
+      vec3 blade(vec2 p, float y0, float t0, float t1, vec2 A, float pl, float pt, float cap) {
+        float H = A.y - y0, v = (p.y - y0) / H;
+        if (v >= 1.0) return vec3(length(p - A), 1.0, 0.5);
+        float vc = max(v, 0.0), vs = max(vc, 0.02);
+        float lead = t0 + (A.x - t0) * pow(vc, pl), trail = t1 + (A.x - t1) * pow(vc, pt);
+        float sl = (A.x - t0) * pl * pow(vs, pl - 1.0) / H, st = (A.x - t1) * pt * pow(vs, pt - 1.0) / H;
+        float dl = (lead - p.x) / sqrt(1.0 + sl * sl), dt = (p.x - trail) / sqrt(1.0 + st * st);
+        float d = max(max(dl, dt), (y0 - cap) - p.y);
+        return vec3(d, vc, clamp((p.x - lead) / max(trail - lead, 1e-4), 0.0, 1.0));   // distance, height fraction, across (0 leading .. 1 trailing)
+      }
+      const vec2 SHARK_FADE = vec2(0.79, 0.865);        // where the shark's body tube hands over to the fin-plane stalk
+      float smin(float a, float b, float k) { float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
+      vec3 fpick(vec3 a, vec3 b) { return a.x < b.x ? a : b; }
+      // all fins as one: (distance, v, u); lead = 1 where the nearest edge is a leading edge
+      vec3 sharkFins(float t, float y, float rip, out float inBody) {
+        float wv = 0.004 * sin(t * 18.0 - rip);
+        vec2 p = vec2(t, y), q = vec2(t, -y);
+        vec3 f = blade(p, 0.08, 0.4, 0.548, vec2(0.506 + wv, 0.227), 1.5, 0.45, 0.04);              // first dorsal
+        f = fpick(f, blade(p, 0.025, 0.758, 0.797, vec2(0.79 + wv, 0.058), 1.3, 0.5, 0.02));          // second dorsal
+        f = fpick(f, blade(q, 0.018, 0.772, 0.812, vec2(0.808 + wv, 0.046), 1.3, 0.5, 0.02));         // anal
+        f = fpick(f, blade(q, 0.05, 0.625, 0.688, vec2(0.7 + wv, 0.092), 1.3, 0.6, 0.03));            // pelvic
+        // tail: two curved lobes (the upper a little longer) blended into the stalk
+        vec3 up = blade(p, 0.0, 0.855, 0.882, vec2(1.0, 0.167), 1.31, 0.72, 0.02);
+        vec3 lo = blade(q, 0.0, 0.855, 0.882, vec2(0.982, 0.154), 1.19, 0.76, 0.02);
+        // the stalk: the body's own outline carried on in the fin plane from t 0.74 (the body tube fades out over
+        // SHARK_FADE, its end cap was a hard vertical edge), flowing into both lobes through wide smooth fillets
+        float hs = bodyH(min(t, 0.9)), stalk = max(abs(y) - hs, max(0.74 - t, t - 0.9));
+        vec3 tl = fpick(fpick(up, lo), vec3(stalk, 0.0, 0.4)); tl.x = smin(smin(up.x, lo.x, 0.012), stalk, 0.022);
+        f = fpick(f, tl);
+        float h = bodyH(t);
+        inBody = t < 0.875 ? (1.0 - smoothstep(h - 0.004, h + 0.006, abs(y))) * (1.0 - smoothstep(SHARK_FADE.x, SHARK_FADE.y, t)) : 0.0;
+        return f;
+      }
+      float sdSeg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
+      float side2(vec2 p, vec2 a, vec2 b) { vec2 e = normalize(b - a); return (p.x - a.x) * e.y - (p.y - a.y) * e.x; }   // > 0 right of a->b
+      // the mouth, after the user's close-up photo: part of the one body, static. A slim gap low on the head, slightly
+      // open at the front and closed at the corner C; the upper jaw's edge runs C -> U, the lower jaw's C -> L. U and L lie
+      // on the body's underside, so the gap opens there and the outline gets the small notch the photo shows. Inside:
+      // dark, teeth hanging from the upper jaw, smaller ones on the lower, a dim rose strip of gum along both edges.
+      const vec2 MC = vec2(0.175, -0.04), MU = vec2(0.093, -0.045), ML = vec2(0.122, -0.058);   // the snout overhangs: it starts under the eye
+      float mouthOpen(vec2 p, out float below, out float above) {   // signed: > 0 inside the gap
+        float k = clamp((MC.x - p.x) / (MC.x - MU.x), 0.0, 1.0);
+        below = side2(p, MU, MC) - 0.003 * sin(3.14159 * k);          // the upper lip sags a little
+        above = -side2(p, ML, MC);
+        return min(min(below, p.x < ML.x ? 1.0 : above), MC.x - p.x);
+      }
+      // returns (coverage of the gap, teeth, opacity of the inside) and the inside's colour; adds teeth and jaw edges to EM
+      vec3 sharkMouth(vec2 p, vec3 col, float w, out vec3 inner) {
+        float below, above, o = mouthOpen(p, below, above), gap = clamp(0.5 + o / LP_, 0.0, 1.0);
+        vec2 eu = normalize(MC - MU), el = normalize(MC - ML);
+        float lu = length(MC - MU), ll = length(MC - ML), su = dot(p - MU, eu) / lu, sl = dot(p - ML, el) / ll;
+        float sp = 0.0085, ku = fract(su * lu / sp), kl = fract(sl * ll / sp + 0.5);
+        float hu = 0.0085 * smoothstep(0.03, 0.18, su) * smoothstep(1.0, 0.65, su), hl = 0.0055 * smoothstep(0.08, 0.3, sl) * smoothstep(1.0, 0.7, sl);
+        float tu = max(below - hu * (1.0 - abs(2.0 * ku - 1.0)), -below), tl = max(above - hl * (1.0 - abs(2.0 * kl - 1.0)), -above);
+        float teeth = max(cov(tu) * step(1e-4, hu), cov(tl) * step(1e-4, hl)) * gap;
+        EM *= 1.0 - gap;                                // nothing of the body's own light in the gap
+        EM += vec3(0.85, 0.92, 1.0) * teeth * 0.55;
+        float gum = smoothstep(0.004, 0.0015, min(below, above));
+        inner = mix(vec3(0.012, 0.0, 0.006), vec3(0.12, 0.02, 0.05), gum);
+        float k = clamp((MC.x - p.x) / (MC.x - MU.x), 0.0, 1.0);
+        glow(col, min(abs(side2(p, MU, MC) - 0.003 * sin(3.14159 * k)) + max(p.x - MC.x, 0.0) + max(MU.x - p.x, 0.0), sdSeg(p, ML, MC)), w * 0.8, 0.75);   // the jaws' edges, like the outline
+        return vec3(gap, teeth, mix(0.55, 0.95, smoothstep(MU.x + 0.02, MC.x - 0.02, p.x)));
+      }
+      vec4 neonShark(float part, float hue, float rip, float t, float y, vec3 n) {
+        float w = 0.0017, sh = 48.0 * smoothstep(0.3, 1.0, part > 1.5 ? 0.3 : t);
+        vec3 col = hsl(hue + sh, 1.0, 0.58), wht = vec3(0.6, 0.92, 1.0);
+        vec3 finC = hsl(hue + sh, 0.7, 0.13);
+        const vec3 LS = vec3(0.25, 0.85, 0.46);         // light from above, a little in front
+        float lit = clamp(dot(n, LS) * 0.6 + 0.45, 0.0, 1.0), fr = pow(1.0 - clamp(abs(n.z), 0.0, 1.0), 3.0);
+        if (part > 1.5) {                               // pectoral: a long sickle; dark tip, streaks, brighter leading edge
+          float yc = 0.55 * t * t, hw = 0.9 * pow(max(1.0 - t, 0.0), 0.65) * (1.0 - 0.25 * t), a = (y - yc) / max(hw, 1e-3);   // swept back, a convex leading edge
+          float d = max((abs(y - yc) - hw) * 0.045, (t - 1.0) * 0.24);   // no edge at the root: it grows out of the body
+          float root = smoothstep(0.0, 0.14, t), inside = cov(d) * root, lead = step(a, 0.0);
+          vec3 c = finC * (0.7 + 0.6 * lit) * (1.0 - 0.6 * smoothstep(0.7, 1.0, t)) * (1.0 + 0.25 * (1.0 - abs(a)));
+          glow(col, d + w, w, mix(0.5, 0.95, lead) * smoothstep(0.03, 0.16, t));
+          EM += col * inside * 0.07 * pow(0.5 + 0.5 * cos(a * 18.0), 6.0) * (1.0 - t);   // faint streaks along the fin
+          EM += col * fr * inside * 0.3;
+          return vec4(c, inside * mix(0.92, 0.75, smoothstep(0.0, 1.0, a)) * smoothstep(0.04, 0.22, abs(n.z)));
+        }
+        if (part > 0.5) {
+          float ib; vec3 f = sharkFins(t, y, rip, ib);
+          float d = f.x, inside = cov(d), edge = clamp(-d / 0.012, 0.0, 1.0);
+          // the nearest edge: leading (u small) bright and thick, trailing thin and frayed
+          float lead = 1.0 - smoothstep(0.3, 0.7, f.z);
+          vec3 c = finC * (0.75 + 0.5 * lit) * (0.55 + 0.45 * edge) * (1.0 - 0.35 * f.y * f.z);
+          glow(col, d + w * 1.2, w * mix(0.7, 1.1, lead), mix(0.55, 1.0, lead) * (1.0 - ib));
+          EM += col * inside * (1.0 - ib) * 0.06 * pow(0.5 + 0.5 * cos(f.z * 34.0), 8.0) * (1.0 - f.y);   // streaks from base to tip
+          EM += col * inside * (1.0 - ib) * 0.12 * (1.0 - edge) * lead;              // a soft glow along the thick leading edge
+          // no fill well inside the body: its lower part showed through the (not quite opaque) body as a faint rectangle
+          float hb = bodyH(t), hide = t < 0.875 ? (1.0 - smoothstep(hb - 0.02, hb - 0.008, abs(y))) * (1.0 - smoothstep(SHARK_FADE.x, SHARK_FADE.y, t)) : 0.0;
+          return vec4(c, inside * (1.0 - hide) * mix(0.92, 0.72, f.z * f.y) * smoothstep(0.04, 0.22, abs(n.z)));
+        }
+        vec4 tf = K(1), ey = K(9);
+        float h = bodyH(t), yr = clamp(y / max(h, 1e-3), -1.0, 1.0), tail = smoothstep(SHARK_FADE.x, SHARK_FADE.y, t);
+        float dE = n.z / max(fwidth(n.z), 1e-4) * LP_;
+        float on = smoothstep(0.0, 3.0 * w, dE) * (1.0 - tail);
+        // two-tone like the real one: dark blue-violet back, pale lavender belly, split by a ragged, mottled line
+        // (only long, gentle waves: fine jags were squeezed and stretched by the travelling bend of each tail stroke and
+        // seemed to crawl along the body; user: "the line moves weird")
+        float cs = y + 0.022 - 0.024 * smoothstep(0.1, 0.8, t) - 0.02 * (vn(vec2(t * 7.0 + SD_ * 9.0, 2.0)) - 0.5) - 0.007 * (vn(vec2(t * 15.0 + 4.0, 5.0)) - 0.5);
+        float mot = fbm(vec2(t * 26.0, y * 30.0));
+        float bel = clamp(0.5 - (cs + 0.006 * (mot - 0.5)) / (2.0 * LP_ + 0.002), 0.0, 1.0);
+        float streak = fbm(vec2(t * 5.0, y * 46.0));    // faint skin streaks along the body
+        vec3 back = hsl(hue + sh, 0.72, 0.1) * (0.85 + 0.3 * streak), belly = hsl(hue + sh + 15.0, 0.45, 0.27) * (0.94 + 0.12 * mot);
+        vec3 c = mix(back, belly, bel) * (0.5 + 0.7 * lit);
+        vec3 pale = vec3(0.62, 0.7, 1.0);              // the belly glows softly, like the clownfish's white bands
+        EM += pale * bel * 0.07 * on;
+        // gill slits: dark grooves, each with a lit rear lip, tapering at both ends
+        for (int i = 0; i < 5; i++) {
+          float tg = ey.w + 0.019 * float(i), len = 0.62 - 0.04 * float(i);
+          float g = t - tg - 0.012 * (1.0 - yr * yr), taper = smoothstep(len, len - 0.25, abs(yr + 0.08));
+          c *= 1.0 - 0.6 * taper * smoothstep(0.004, 0.0, abs(g + 0.001));
+          glow(wht, g - 0.003, w * 0.55 * (0.4 + 0.6 * taper), 0.5 * on * taper);
+        }
+        float er = length(vec2(t, y) - ey.xy);          // eye: one plain glowing dot, as on the clownfish
+        EM += wht * clamp((ey.z * 0.8 - er) / LP_ + 0.5, 0.0, 1.0);
+        // nostril, and the pores of the sensing organs on the snout
+        vec2 ns = (vec2(t, y) - vec2(0.032, -0.012)) / vec2(0.009, 0.0032);
+        c *= 1.0 - 0.7 * clamp((1.0 - length(ns)) * 0.0032 / LP_ + 0.5, 0.0, 1.0);
+        glow(col, (length(ns) - 1.0) * 0.0032, w * 0.35, 0.3);
+        vec2 pc = vec2(t, y) * 70.0, pi = floor(pc), pf = fract(pc) - 0.5 - 0.3 * (vec2(h21(pi), h21(pi + 3.1)) - 0.5);
+        float pore = clamp((0.09 - length(pf)) / (70.0 * LP_) + 0.5, 0.0, 1.0) * step(0.45, h21(pi + 7.7)) * smoothstep(0.15, 0.06, t) * smoothstep(0.95, 0.5, abs(yr));
+        EM += wht * pore * 0.3 * on;
+        // outline, the soft rim of a rounded body (as on the jellies' bells), the faint line where back meets belly, lateral line
+        glow(col, dE - w * 1.2, w, 0.8 * (1.0 - tail));
+        EM += col * fr * 0.45 * (1.0 - tail);
+        glow(pale, cs, w * 0.6, 0.45 * on * smoothstep(0.1, 0.18, t) * smoothstep(0.85, 0.7, t));   // a tube along the ragged line, like the bands' edges
+        glow(col, y - 0.012 + 0.016 * t, w * 0.3, 0.09 * on * smoothstep(0.3, 0.4, t) * smoothstep(0.85, 0.7, t));
+        vec3 inner, m = sharkMouth(vec2(t, y), col, w, inner);   // m: gap, teeth, opacity of the inside
+        c = mix(c, inner, m.x);
+        float A = smoothstep(0.0, 1.5 * max(fwidth(n.z), 1e-4), n.z) * (1.0 - tail) * 0.96;
+        A = mix(A, m.z * A, m.x);                       // the inside is darker and a little see-through toward the front
+        return vec4(c, A);
+      }
+      void main() {
+        float kind = vE.x, hue = vE.y, br = vE.z, rip = vE.w, t = vT.x, y = vT.y;
+        SD_ = fract(hue * 7.13);
+        vec3 n = normalize(vN);
+        float pl = K(11).w;
+        LP_ = max(length(vec2(dFdx(y), dFdy(y))), 1e-5) * (kind > 1.5 ? K(13).y : 1.0);   // pectoral: y runs -1..1 across its half width
+        DET_ = smoothstep(70.0, 170.0, 1.0 / LP_);   // from pixels per fish length
+        vec4 c = pl > 1.5 ? neonShark(kind, hue, rip, t, y, n) : pl > 0.5 ? neonPleco(kind, hue, rip, t, y, n) : neonClown(kind, hue, rip, t, y, n);
+        float A = c.a;
+        if (A < 0.004 && max(EM.r, max(EM.g, EM.b)) < 0.03) discard;     // no depth for empty parts of the fin plane
+        if (uPass == 1) { o = vec4(EM * br * uBright, 0.0); return; }   // bloom source: only what glows
+        o = vec4((c.rgb * A + EM) * br * uBright, A * min(br, 1.0));
+      }`;
+
+    // ---- fish bloom: the fish's emitted light (uPass 1) drawn at half size, blurred twice (narrow at half size, wide at a
+    // quarter) and added on top: the neon tubes glow out past the fish's outline
+    const BLURFS = `#version 300 es
+      precision highp float; uniform sampler2D uTex; uniform vec2 uDir, uOut; out vec4 o;   // uDir: one step, in uv
+      void main() {
+        vec2 uv = gl_FragCoord.xy / uOut;
+        vec3 s = texture(uTex, uv).rgb * 0.227027;
+        s += (texture(uTex, uv + uDir * 1.384615).rgb + texture(uTex, uv - uDir * 1.384615).rgb) * 0.316216;
+        s += (texture(uTex, uv + uDir * 3.230769).rgb + texture(uTex, uv - uDir * 3.230769).rgb) * 0.070270;
+        o = vec4(s, 1.0);
+      }`;
+    const COMPFS = `#version 300 es
+      precision highp float; uniform sampler2D uA, uB, uC; uniform vec2 uRes; uniform float uK; out vec4 o;
+      void main() { vec2 uv = gl_FragCoord.xy / uRes; vec3 g = texture(uA, uv).rgb * 0.7 + texture(uB, uv).rgb * 0.7 + texture(uC, uv).rgb * 0.8; o = vec4(g / (1.0 + 0.6 * g) * uK, 1.0); }   // soft limit: overlapping fish don't blow out`;
+
+    const compile = (vs, fs, tf) => {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      if (tf) gl.transformFeedbackVaryings(p, tf, gl.INTERLEAVED_ATTRIBS);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    };
+    const uniforms = (p, names) => { const u = {}; for (const n of names) u[n] = gl.getUniformLocation(p, n); return u; };
+    const FIELD_U = ['uVort', 'uNV', 'uJ', 'uJV', 'uNJ', 'uPl', 'uNP', 'uTop', 'uDt', 'uTime', 'uUnit', 'uVL', 'uRes', 'uCur'];
+
+    let ok = false;
+    const R = {}, AP = {}, EP = {};
+    function pool(P, n, data) {                         // two state buffers (ping-pong) + their vertex arrays
+      P.buf = [gl.createBuffer(), gl.createBuffer()]; P.vao = [];
+      for (const b of P.buf) {
+        const v = gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, data || n * 32, gl.DYNAMIC_COPY);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+        P.vao.push(v);
+      }
+      gl.bindVertexArray(null);
+      P.n = n; P.cur = 0;
+    }
+    function geoVAO(attrs, stride) {
+      const v = gl.createVertexArray(); gl.bindVertexArray(v);
+      const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      let off = 0;
+      attrs.forEach((size, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride * 4, off); off += size * 4; });
+      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bindVertexArray(null);
+      return { v, b, ib };
+    }
+    function setup() {
+      R.au = compile(AUVS, NOFS, ['oA', 'oB']); R.auU = uniforms(R.au, [...FIELD_U, 'uMix']);
+      R.eu = compile(EUVS, NOFS, ['oA', 'oB']); R.euU = uniforms(R.eu, FIELD_U);
+      R.ar = compile(ARVS, PFS); R.arU = uniforms(R.ar, ['uRes', 'uSize', 'uTime', 'uBright', 'uPB']);
+      R.er = compile(ERVS, PFS); R.erU = uniforms(R.er, ['uRes', 'uSize', 'uTime', 'uBright', 'uVB']);
+      if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('no float render targets');
+      const JU = ['uJT', 'uRib', 'uHist', 'uChain', 'uT', 'uWob', 'uRes', 'uBright', 'uK', 'uArm'];
+      R.tc = compile(FULLVS, TCFS); R.tcU = uniforms(R.tc, JU);
+      R.ac = compile(FULLVS, ACFS); R.acU = uniforms(R.ac, JU);
+      R.r = compile(RVS, LFS); R.rU = uniforms(R.r, JU);
+      R.h = compile(HVS, LFS); R.hU = uniforms(R.h, JU);
+      R.ev = gl.createVertexArray();                    // the ribbons have no vertex buffers
+      const tex = (fmt, w, h) => {
+        const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        return t;
+      };
+      R.jt = tex(gl.RGBA32F, JT_W, MAX_J); R.ht = tex(gl.R32F, HN, 2 * MAX_J);
+      R.rt = tex(gl.RGBA32F, 3, MAX_J * (NT + NA)); R.ct = tex(gl.RGBA32F, NP, MAX_J * (NT + NA));
+      R.cf = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, R.cf);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.ct, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      ribsDirty = true;
+      R.b = compile(BVS, BFS); R.bU = uniforms(R.b, ['uRes', 'uBright', 'uGlow', 'uWob']); R.bG = geoVAO([2, 2, 4, 4, 4], BSTRIDE);
+      R.f = compile(FVS, FFS); R.fU = uniforms(R.f, ['uRes', 'uBright', 'uKinds', 'uPass']);
+      R.bl = compile(FULLVS, BLURFS); R.blU = uniforms(R.bl, ['uTex', 'uDir', 'uOut']);
+      R.cp = compile(FULLVS, COMPFS); R.cpU = uniforms(R.cp, ['uA', 'uB', 'uC', 'uRes', 'uK']);
+      R.gw = 0; R.gt = []; R.gf = [];
+      const M = fishMesh();                            // the shared fish mesh + a buffer of instances
+      R.fV = gl.createVertexArray(); gl.bindVertexArray(R.fV); R.fN = M.i.length;
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, M.v, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 16);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, M.i, gl.STATIC_DRAW);
+      R.fI = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, R.fI); gl.bufferData(gl.ARRAY_BUFFER, MAX_F * FINST * 4, gl.DYNAMIC_DRAW);
+      for (let i = 2; i < 6; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+      gl.bindVertexArray(null);
+      R.kt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, R.kt);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, KTEX_W, 2 * KINDS.length, 0, gl.RGBA, gl.FLOAT, kindsTexture());
+      R.tf = gl.createTransformFeedback();
+      R.vt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, R.vt);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_V, 2, 0, gl.RGBA, gl.FLOAT, null);
+      AP.n = -1; AP.buf = null;                         // ambient particles are (re)seeded on the next frame
+      pool(EP, E_MAX, new Float32Array(E_MAX * 8)); EP.w = 0;
+      ok = true;
+    }
+    function seedAmbient(n, w, h) {
+      if (AP.buf) { AP.buf.forEach(b => gl.deleteBuffer(b)); AP.vao.forEach(v => gl.deleteVertexArray(v)); }
+      const d = new Float32Array(Math.max(1, n) * 8);
+      for (let i = 0; i < n; i++) {
+        const o = i * 8, a = Math.random() * TAU;
+        d[o] = Math.random() * w; d[o + 1] = Math.random() * h;
+        d[o + 5] = Math.cos(a); d[o + 6] = Math.sin(a); d[o + 7] = Math.random();
+      }
+      pool(AP, n, d); AP.w = w; AP.h = h;
+    }
+    // 0, 1: half size; 2, 3: quarter; 4, 5: eighth (RGBA16F, linear); 6: full size, where the glow is drawn (R11F_G11F_B10F).
+    // Drawn at full size because at half size the cleaner fish's small spots and thin lines blinked in and out of the
+    // coarse pixels as it moved (the user saw flickering; up to 7% brightness change per frame, now 2%)
+    function glowTargets() {
+      const w2 = Math.max(1, cv.width >> 1), h2 = Math.max(1, cv.height >> 1);
+      if (R.gw === cv.width && R.gh === cv.height) return;
+      R.gt.forEach(t => gl.deleteTexture(t)); R.gf.forEach(f => gl.deleteFramebuffer(f)); R.gt = []; R.gf = [];
+      for (let i = 0; i < 7; i++) {
+        const full = i === 6, w = full ? cv.width : Math.max(1, w2 >> (i >> 1)), h = full ? cv.height : Math.max(1, h2 >> (i >> 1));
+        const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, full ? gl.R11F_G11F_B10F : gl.RGBA16F, w, h);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        R.gt.push(t); R.gf.push(fb); t.w = w; t.h = h;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      R.gw = cv.width; R.gh = cv.height;
+    }
+    // the fish's glow: emitted light at full size -> half size, blurred (narrow) -> quarter (medium) -> eighth (wide) ->
+    // all three added to the screen
+    function fishBloom(f, n) {
+      glowTargets();
+      const [A, B, C, D, E, F, G] = R.gt, [fa, fb, fc, fd, fe, ff, fg] = R.gf;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fg); gl.viewport(0, 0, G.w, G.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(R.f); gl.uniform1i(R.fU.uPass, 1);
+      gl.bindVertexArray(R.fV); gl.bindBuffer(gl.ARRAY_BUFFER, R.fI);
+      for (let i = 0; i < 4; i++) gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, FINST * 4, i * 16);
+      gl.blendFunc(gl.ONE, gl.ONE); gl.drawElementsInstanced(gl.TRIANGLES, R.fN, gl.UNSIGNED_SHORT, 0, n);
+      gl.uniform1i(R.fU.uPass, 0); gl.bindVertexArray(null);
+      gl.disable(gl.BLEND); gl.useProgram(R.bl); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(R.blU.uTex, 0);
+      const blur = (src, dst, fbo, dx, dy) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, dst.w, dst.h);
+        gl.bindTexture(gl.TEXTURE_2D, src); gl.uniform2f(R.blU.uDir, dx / src.w, dy / src.h); gl.uniform2f(R.blU.uOut, dst.w, dst.h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      };
+      // steps of at most ~1.5 texels (wider ones leave stripes); each level halves the size, so the glow widens with the
+      // screen. Narrow in A, medium in C, wide in E
+      const k = Math.min(1.5, Math.max(0.6, Math.min(cv.width, cv.height) / 1440));
+      blur(G, B, fb, k, 0); blur(B, A, fa, 0, k);
+      blur(A, D, fd, k, 0); blur(D, C, fc, 0, k);
+      blur(C, F, ff, k, 0); blur(F, E, fe, 0, k); blur(E, F, ff, k, 0); blur(F, E, fe, 0, k);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+      gl.useProgram(R.cp); gl.uniform1i(R.cpU.uA, 0); gl.uniform1i(R.cpU.uB, 6);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, C); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, E);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A); gl.uniform1i(R.cpU.uC, 7);
+      gl.uniform2f(R.cpU.uRes, cv.width, cv.height); gl.uniform1f(R.cpU.uK, S.fishGlow / 100);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindTexture(gl.TEXTURE_2D, R.vt);              // unit 0 holds the vortex texture during the frame
+    }
+    function fieldUniforms(u, f) {
+      gl.uniform1i(u.uVort, 0); gl.uniform1i(u.uNV, f.nv);
+      if (f.nj) { gl.uniform4fv(u.uJ, f.J.subarray(0, f.nj * 4)); gl.uniform4fv(u.uJV, f.JV.subarray(0, f.nj * 4)); }
+      gl.uniform1i(u.uNP, f.np); if (f.np) { gl.uniform4fv(u.uPl, f.plecos.subarray(0, f.np * 12)); gl.uniform1fv(u.uTop, TOP); }
+      gl.uniform1i(u.uNJ, f.nj); gl.uniform1f(u.uDt, f.dt); gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uUnit, f.unit);
+      gl.uniform1f(u.uVL, S.vortexBright / 100); gl.uniform2f(u.uRes, cv.width, cv.height);
+      gl.uniform3f(u.uCur, Math.max(W, 1), Math.max(H, 1), curSpeed());
+    }
+    function simulate(P, prog) {                        // one transform-feedback step: P.cur -> the other buffer
+      const src = P.cur, dst = 1 - src;
+      gl.useProgram(prog);
+      gl.enable(gl.RASTERIZER_DISCARD);
+      gl.bindVertexArray(P.vao[src]);
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, R.tf);
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, P.buf[dst]);
+      gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, P.n); gl.endTransformFeedback();
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+      gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+      gl.disable(gl.RASTERIZER_DISCARD);
+      gl.bindVertexArray(null);
+      P.cur = dst;
+    }
+    const JTEX = [['uJT', 2, 'jt'], ['uHist', 3, 'ht'], ['uRib', 4, 'rt'], ['uChain', 5, 'ct']];   // texture units
+    function jellyUniforms(u, f) {
+      for (const [n, i] of JTEX) if (u[n]) gl.uniform1i(u[n], i);
+      gl.uniform1f(u.uT, f.time); if (u.uWob) gl.uniform1f(u.uWob, wobClock(f.time));
+      if (u.uRes) { gl.uniform2f(u.uRes, cv.width, cv.height); gl.uniform1f(u.uBright, S.brightness / 100); }
+    }
+    function chainPass(f) {                             // upload the poses, then work out every point of every tentacle and arm
+      const n = f.jn;
+      for (const [, i, t] of JTEX) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t === 'ct' ? null : R[t]); }
+      gl.activeTexture(gl.TEXTURE2); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, JT_W, n, gl.RGBA, gl.FLOAT, f.jt);
+      gl.activeTexture(gl.TEXTURE3); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HN, 2 * n, gl.RED, gl.FLOAT, f.hist);
+      if (ribsDirty) { gl.activeTexture(gl.TEXTURE4); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 3, MAX_J * (NT + NA), gl.RGBA, gl.FLOAT, packRibs()); ribsDirty = false; }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.cf); gl.disable(gl.BLEND); gl.bindVertexArray(R.ev);
+      gl.viewport(0, 0, NP, n * NT); gl.useProgram(R.tc); jellyUniforms(R.tcU, f); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.viewport(0, ARM0, 16, n * NA); gl.useProgram(R.ac); jellyUniforms(R.acU, f); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.enable(gl.BLEND); gl.bindVertexArray(null);
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, R.ct); gl.activeTexture(gl.TEXTURE0);
+    }
+    function drawLines(f) {
+      gl.bindVertexArray(R.ev);
+      gl.useProgram(R.r); jellyUniforms(R.rU, f);
+      const strip = (arm, n, k) => { gl.uniform1i(R.rU.uArm, arm); gl.uniform1i(R.rU.uK, k); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * ((arm ? 15 : NP - 1) * k + 1), n); };
+      strip(0, f.jn * NT, f.segMax > 24 ? 4 : 2); strip(1, f.jn * NA, 4);
+      gl.useProgram(R.h); jellyUniforms(R.hU, f); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 6, f.jn * HAIRS);
+      gl.bindVertexArray(null);
+    }
+    function drawGeo(G, P, g) {
+      gl.bindVertexArray(G.v);
+      gl.bindBuffer(gl.ARRAY_BUFFER, G.b); gl.bufferData(gl.ARRAY_BUFFER, g.v.subarray(0, g.n * g.s), gl.STREAM_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.i.subarray(0, g.ni), gl.STREAM_DRAW);
+      gl.drawElements(gl.TRIANGLES, g.ni, gl.UNSIGNED_INT, 0);
+      gl.bindVertexArray(null);
+    }
+
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); ok = false; });
+    cv.addEventListener('webglcontextrestored', () => { try { setup(); } catch (e) { console.warn(e); } });
+    try { setup(); } catch (e) { console.warn('WebGL disabled:', e); return null; }
+
+    return {
+      get ok() { return ok && !gl.isContextLost(); },
+      resize(w, h) { cv.width = w; cv.height = h; },
+      chain(j, k, arm) {                                // for tests: the points of jelly j's tentacle (or arm) k, [x, y, 0, 1] each
+        const d = new Float32Array(NP * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, R.cf);
+        gl.readPixels(0, arm ? ARM0 + j * NA + k : j * NT + k, NP, 1, gl.RGBA, gl.FLOAT, d); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return d;
+      },
+      particleState(which) {                            // for tests: read particle state back from the GPU
+        const P = which === 'e' ? EP : AP, d = new Float32Array(P.n * 8);
+        gl.bindBuffer(gl.ARRAY_BUFFER, P.buf[P.cur]); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, d);
+        return d;
+      },
+      draw(f) {
+        chainPass(f);
+        gl.viewport(0, 0, cv.width, cv.height);
+        gl.clearColor(0, 0, 0, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE);   // everything is light: additive
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.vt);
+        if (f.nv) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_V, 2, gl.RGBA, gl.FLOAT, f.vort);
+        // released particles: new ones are written straight into the current state buffer (ring)
+        if (f.ns) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, EP.buf[EP.cur]);
+          let off = 0;
+          while (off < f.ns) {
+            const k = Math.min(f.ns - off, E_MAX - EP.w);
+            gl.bufferSubData(gl.ARRAY_BUFFER, EP.w * 32, f.spawn, off * 8, k * 8);
+            EP.w = (EP.w + k) % E_MAX; off += k;
+          }
+        }
+        if (f.dt > 0) { gl.useProgram(R.eu); fieldUniforms(R.euU, f); simulate(EP, R.eu); }
+        if (f.na > 0) {
+          if (AP.n !== f.na || AP.w !== cv.width || AP.h !== cv.height) seedAmbient(f.na, cv.width, cv.height);
+          if (f.dt > 0) { gl.useProgram(R.au); fieldUniforms(R.auU, f); gl.uniform1f(R.auU.uMix, f.unit * 0.0002 * S.particleMix); simulate(AP, R.au); }
+          gl.useProgram(R.ar);
+          gl.uniform2f(R.arU.uRes, cv.width, cv.height); gl.uniform1f(R.arU.uSize, f.size); gl.uniform1f(R.arU.uTime, f.time);
+          gl.uniform1f(R.arU.uBright, S.brightness / 100); gl.uniform1f(R.arU.uPB, S.particleBright / 100);
+          gl.bindVertexArray(AP.vao[AP.cur]); gl.drawArrays(gl.POINTS, 0, AP.n); gl.bindVertexArray(null);
+        }
+        gl.useProgram(R.er);
+        gl.uniform2f(R.erU.uRes, cv.width, cv.height); gl.uniform1f(R.erU.uSize, f.size); gl.uniform1f(R.erU.uTime, f.time);
+        gl.uniform1f(R.erU.uBright, S.brightness / 100); gl.uniform1f(R.erU.uVB, S.vortexBright / 100);
+        gl.bindVertexArray(EP.vao[EP.cur]); gl.drawArrays(gl.POINTS, 0, EP.n); gl.bindVertexArray(null);
+        // fish: partly covering (premultiplied), far ones behind the jellies, near ones in front of them. One instanced
+        // draw each, whatever the number of fish and kinds (instances are sorted far to near).
+        if (f.nFar + f.nNear) { gl.bindBuffer(gl.ARRAY_BUFFER, R.fI); gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.fish, 0, (f.nFar + f.nNear) * FINST); }
+        const fish = (first, n) => {
+          if (!n) return;
+          gl.useProgram(R.f); gl.uniform2f(R.fU.uRes, cv.width, cv.height); gl.uniform1f(R.fU.uBright, S.brightness / 100);
+          gl.uniform1i(R.fU.uPass, 0);
+          gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, R.kt); gl.uniform1i(R.fU.uKinds, 1);
+          gl.bindVertexArray(R.fV); gl.bindBuffer(gl.ARRAY_BUFFER, R.fI);
+          for (let i = 0; i < 4; i++) gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, FINST * 4, first * FINST * 4 + i * 16);
+          gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);   // only the fish use depth (a folded body hides itself)
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.drawElementsInstanced(gl.TRIANGLES, R.fN, gl.UNSIGNED_SHORT, 0, n);
+          gl.blendFunc(gl.ONE, gl.ONE); gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(null);
+        };
+        fish(0, f.nFar);
+        drawLines(f);
+        if (f.bells.ni) {
+          gl.useProgram(R.b); gl.uniform2f(R.bU.uRes, cv.width, cv.height); gl.uniform1f(R.bU.uBright, S.brightness / 100);
+          gl.uniform1f(R.bU.uGlow, S.glow / 100); gl.uniform1f(R.bU.uWob, wobClock(f.time));
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);   // bells: light plus partial cover (black stays black)
+          drawGeo(R.bG, R.b, f.bells);
+          gl.blendFunc(gl.ONE, gl.ONE);
+        }
+        fish(f.nFar, f.nNear);
+        if (S.fishGlow > 0 && f.nFar + f.nNear) fishBloom(f, f.nFar + f.nNear);
+      }
+    };
+  }
+
+  const canvas = document.getElementById('gl');
+  const GL = createGL(canvas);
+  if (!GL) console.warn('Neon Aquarium needs WebGL2');
+
+  let W = 0, H = 0, unit = 1;
+  let ready = false;
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = Math.max(1, Math.round(window.innerWidth * dpr)); H = Math.max(1, Math.round(window.innerHeight * dpr));
+    unit = Math.min(W, H);
+    if (GL) GL.resize(W, H);
+    if (ready) { for (const j of jellies) j.keepInside(); for (const fi of fishes) fi.keepInside(); render(); }   // resizing clears the canvas: redraw at once
+  }
+
+  // ---------------- the water: slow current + vortices (same formulas as the particle shaders) ----------------
+  let partTime = 0, partDt = 0, hueShift = 0;
+  const F = { x: 0, y: 0 };
+  // the loop current's top speed: at 100% 3% of the screen's short side per second
+  const curSpeed = () => S.current / 100 * 0.03 * unit;
+  function flowAt(x, y, out) {
+    const qx = x / unit, qy = y / unit, k = 0.004 * unit, U = curSpeed(), cx = Math.PI * x / W, cy = Math.PI * y / H;
+    out.x = Math.sin(qy * 2.3 + partTime * 0.05) * k + U * Math.sin(cx) * Math.cos(cy);
+    out.y = (Math.cos(qx * 1.9 - partTime * 0.04) * 0.6 + 0.25) * k - U * H / W * Math.cos(cx) * Math.sin(cy);
+  }
+  // A vortex: position, circulation G (signed), core radius. Shed in counter-rotating pairs (a 2D slice of a
+  // vortex ring), which carry each other along and slowly spread out and fade.
+  const vortices = [];
+  const vortG = v => v.G0 * Math.min(1, v.age / 0.15) * Math.exp(-v.age / (v.life * 0.45)) * clamp((v.life - v.age) / (v.life * 0.25), 0, 1) * v.fade;
+  const vortRc2 = v => v.rc0 * v.rc0 * (1 + 0.5 * v.age);
+  // owner: the creature that shed it (null: the cursor), for its fair share (shareVortices)
+  function pushVortex(x, y, G, rc, hue, owner = null) {
+    const h = hue * Math.PI / 180;
+    vortices.push({ x, y, G0: G, rc0: rc, age: 0, life: S.vortexLife, hc: Math.cos(h), hs: Math.sin(h), G: 0, rc2: rc * rc, ux: 0, uy: 0, fresh: true, owner, fade: 1, out: false });
+    while (vortices.length > MAX_V) vortices.shift();   // a safety net only: shareVortices keeps it from getting here
+  }
+  // a pair centred on (cx, cy), half a span r apart, that drives the water between them along (dx, dy) at speed Uc
+  function addPair(cx, cy, dx, dy, r, Uc, rc, hue, owner) {
+    const nx = -dy, ny = dx, G = Uc * Math.PI * (r * r + rc * rc) / r;
+    pushVortex(cx + nx * r, cy + ny * r, G, rc, hue, owner);
+    pushVortex(cx - nx * r, cy - ny * r, -G, rc, hue, owner);
+  }
+  // The velocity every vortex gets from all others, each pair once, on flat arrays (n² / 2 pairs; ~5x faster than
+  // going through the objects). Recomputed at most ~40 times a second (VSTEP): positions still move every frame, and a
+  // vortex's velocity changes slowly. A new vortex gets its own at once.
+  const VSTEP = 1 / 45, VX = new Float64Array(MAX_V), VY = new Float64Array(MAX_V), VGk = new Float64Array(MAX_V), VR = new Float64Array(MAX_V);
+  const VUx = new Float64Array(MAX_V), VUy = new Float64Array(MAX_V), VU = { x: 0, y: 0 };
+  let vClock = 0;
+  function vortexVelocities(all) {
+    const n = vortices.length;
+    for (let i = 0; i < n; i++) { const v = vortices[i]; VX[i] = v.x; VY[i] = v.y; VGk[i] = v.G * 0.15915494; VR[i] = v.rc2; VUx[i] = VUy[i] = 0; }
+    for (let i = 0; i < n; i++) {
+      if (!all && !vortices[i].fresh) continue;
+      const x = VX[i], y = VY[i], gi = VGk[i], ri = VR[i]; let ux = 0, uy = 0;
+      if (all) for (let j = i + 1; j < n; j++) {
+        const dx = x - VX[j], dy = y - VY[j], d2 = dx * dx + dy * dy, a = VGk[j] / (d2 + VR[j]), b = gi / (d2 + ri);
+        ux -= dy * a; uy += dx * a; VUx[j] += dy * b; VUy[j] -= dx * b;
+      } else for (let j = 0; j < n; j++) {
+        if (j === i) continue;
+        const dx = x - VX[j], dy = y - VY[j], a = VGk[j] / (dx * dx + dy * dy + VR[j]);
+        ux -= dy * a; uy += dx * a;
+      }
+      VUx[i] += ux; VUy[i] += uy;
+    }
+    for (let i = 0; i < n; i++) {
+      const v = vortices[i]; if (!all && !v.fresh) continue;
+      flowAt(v.x, v.y, VU); v.ux = VU.x + VUx[i]; v.uy = VU.y + VUy[i]; v.fresh = false;
+    }
+  }
+  // Fair shares: when the slots run short, every creature may keep a share of them (a jelly, with its few big rings,
+  // three times a fish's), and the oldest beyond that fade out within ~0.4 s. Nothing ever pops, and one busy creature
+  // can't push out another's wake. With few creatures nobody reaches the limit.
+  const VSOFT = Math.round(MAX_V * 0.8), held = new Map();
+  function shareVortices() {
+    const live = vortices.length; if (live < VSOFT * 0.9) return;
+    const share = VSOFT / (3 * jellies.length + fishes.length + (mouse.active > 0 ? 6 : 0));
+    held.clear();
+    for (let i = live - 1; i >= 0; i--) {               // newest first
+      const v = vortices[i]; if (v.out) continue;
+      const h = (held.get(v.owner) || 0) + 1; held.set(v.owner, h);
+      if (h > Math.max(2, share * (v.owner === null ? 6 : v.owner instanceof Jelly ? 3 : 1))) v.out = true;
+    }
+  }
+  function updateVortices(dt) {
+    let fresh = false, m = 0;
+    shareVortices();
+    for (const v of vortices) { if (v.out) v.fade = Math.max(0, v.fade - dt / 0.4); v.G = vortG(v); v.rc2 = vortRc2(v); fresh = fresh || v.fresh; }
+    const all = (vClock += dt) >= VSTEP; if (all) vClock = 0;
+    if (all || fresh) vortexVelocities(all);
+    for (const v of vortices) {
+      v.x += v.ux * dt; v.y += v.uy * dt; v.age += dt;
+      if (v.age < v.life && v.fade > 0) vortices[m++] = v;
+    }
+    vortices.length = m;
+  }
+
+  // ---- released particles: queued here, written into the GPU ring buffer on the next render ----
+  const spawn = new Float32Array(E_MAX * 8); let ns = 0;
+  function release(x, y, hue, life, vx = 0, vy = 0, sand = false) {   // sand: a dull grain that sinks (see EUVS)
+    if (ns >= E_MAX) return;
+    const o = ns++ * 8;
+    spawn[o] = x; spawn[o + 1] = y; spawn[o + 2] = vx; spawn[o + 3] = vy;
+    spawn[o + 4] = 0; spawn[o + 5] = life; spawn[o + 6] = Math.floor(mod360(hue)) + (sand ? 360 : 0) + Math.random() * 0.99; spawn[o + 7] = 0;
+  }
+  const gauss = () => { let u = 0; for (let i = 0; i < 3; i++) u += Math.random(); return (u - 1.5) * 2; };   // ~N(0,1)
+
+  // ---------------- tentacles and oral arms: procedural, no physics ----------------
+  // Each is a chain of equal segments hung from the bell. Segment i points where the bell's "trailing
+  // direction" pointed lag(i) seconds ago (lag grows toward the tip), so tentacles stream out behind a
+  // swimming jelly, droop when it drifts and follow its turns with a delay. On top: a travelling sway wave, a
+  // ripple that runs down after each pulse, and the splay: tentacles fan out while the bell is open and are pulled
+  // inward on each pump. The splay follows the margin's contraction with a delay growing toward the tip, so the
+  // inward pull runs down each tentacle as a wave. The jelly keeps a short history of the trailing direction and
+  // of the margin's contraction (HN samples, HDT apart).
+  const wobClock = t => (t % 60) / 60 * TAU;            // the margin waves' clock (shader uWob), seamless over the hourly wrap
+  // One pulse, p in [0, 1): 0 = fully open, PEAK = fully contracted. A quick eased contraction, then a relaxation
+  // (1-x)^3 (1+3x): fastest early on, then easing gently into fully open, with no second burst before the next
+  // contraction (a warped cosine once did that: it read as a short extra expansion). Smooth (C1) at every turn.
+  // The margin runs MARGIN_LEAD ahead of the cap, so the brim starts moving inward before the cap has finished
+  // widening.
+  const PEAK = 0.22, MARGIN_LEAD = 0.07;
+  const NETTLE_SQUEEZE = 0.22;                          // how much a sea nettle's bell narrows when fully contracted
+  const pulseShape = p => {
+    p -= Math.floor(p);
+    if (p < PEAK) return 0.5 - 0.5 * Math.cos(Math.PI * p / PEAK);
+    const x = (p - PEAK) / (1 - PEAK), u = 1 - x;
+    return u * u * u * (1 + 3 * x);
+  };
+  // what the GPU needs (Jelly.pack, packRibs): poses and histories every frame, the fixed values of each tentacle and
+  // arm only when a jelly is (re)built
+  const jellyData = new Float32Array(MAX_J * JT_W * 4), histData = new Float32Array(MAX_J * 2 * HN), ribData = new Float32Array(MAX_J * (NT + NA) * 12);
+  function packRibs() {
+    ribData.fill(0);
+    jellies.forEach((j, i) => {
+      j.tents.forEach((T, k) => ribData.set([T.phi, T.len, T.lag, T.ph, T.tau, T.dv, T.fw, T.fk, T.fa], (i * NT + k) * 12));
+      j.arms.forEach((T, k) => ribData.set([T.phi, T.len, T.lag, T.ph], (MAX_J * NT + i * NA + k) * 12));
+    });
+    return ribData;
+  }
+
+  // ---------------- jellyfish ----------------
+  // Seen from the side. (x, y) is the centre of the bell's margin; theta is the heading of the bell's axis
+  // (0 = straight up); tilt tips the bell toward (+) or away from (-) the viewer. Swimming is jet propulsion:
+  // a quick contraction pushes it forward and sheds a pair of vortices at the margin; the slower relaxation lets it
+  // coast. Life cycle (mode): 'up' = swim up; at the top 'sink' = weak, slow pulses while it floats down; near the
+  // bottom it swims up again. The bell stays close to upright (user: sideways headings look wrong).
+  let jellies = [], tiltSign = 1;
+  // tents / arms hold only fixed values and the arms' springs; their shapes live on the GPU
+  class Jelly {
+    constructor(moon) {
+      this.moon = moon;
+      this.z = rand(); this.sv = 0.8 + 0.4 * rand(); this.seed = rand(); this.hv = rand() * 2 - 1;
+      // pulse, measured on the reference video (bell width/height every 0.1 s over 15 s): a sea nettle pulses every
+      // ~2.4 s (2.2-2.6)
+      this.period = moon ? 1.2 + 0.6 * rand() : 2.2 + 0.5 * rand();
+      this.side = rand() < 0.5 ? -1 : 1; this.lean = 0;
+      this.ph = rand(); this.con = pulseShape(this.ph); this.cm = pulseShape(this.ph + MARGIN_LEAD); this.amp = 1; this.kick = 1;
+      this.mode = 'up'; this.modeT = 0; this.bumps = 0; this.bumpN = 2; this.atTop = false; this.bottomWait = 2;
+      this.theta = (rand() - 0.5) * 0.6; this.wish = this.theta; this.t = rand() * 100;
+      // tipped a little toward or away from the viewer, alternating per jelly so both are equally common
+      // (user: keep them close to upright)
+      this.tilt0 = (tiltSign = -tiltSign) * (moon ? 0.1 + 0.3 * rand() : 0.04 + 0.2 * rand());
+      this.tilt = this.tilt0;
+      this.vx = 0; this.vy = 0; this.tdx = 0; this.tdy = 0; this.pt = 9; this.pt2 = 9; this.rush = false; this.rf = 1; this.rx = 1;
+      this.hist = new Float32Array(HN); this.cHist = new Float32Array(HN); this.hT = 0; this.trail = Math.PI / 2;
+      this.place();
+      this.pose();
+      this.build();
+    }
+    get a() { return unit * (this.moon ? 0.065 : 0.085) * S.jellySize / 100 * this.sv * (1 - 0.35 * this.z); }
+    get hue() { return mod360(S.hue + this.hv * S.hueVar * 0.6 + hueShift + (this.moon ? -8 : 0)); }
+    place() {                                            // best of 20 random spots: farthest from the others
+      const a = this.a; let bd = -1;
+      for (let k = 0; k < 20; k++) {
+        const x = 2 * a + rand() * Math.max(1, W - 4 * a), y = H * (0.25 + 0.6 * rand());
+        let d = Infinity;
+        for (const o of jellies) if (o !== this) d = Math.min(d, Math.hypot(o.x - x, o.y - y));
+        if (d > bd) { bd = d; this.x = x; this.y = y; }
+      }
+    }
+    keepInside() { const a = this.a; this.x = clamp(this.x, a, W - a); this.y = clamp(this.y, a, H); }
+    pose() {
+      const a = this.a, c = this.con, cm = this.cm;      // c: the cap; cm: the margin (leads the cap)
+      let ae, he, k = 2, fl = 0;
+      if (this.moon) { ae = a * (1 - 0.12 * (c + cm) * 0.5); he = a * 0.3 * (1 + 0.45 * c); }
+      else {   // sea nettle: relaxed = low dome, margin flared out a little; contracted = tall helmet, margin tucked in
+        ae = a * (1 - NETTLE_SQUEEZE * c); he = a * (0.56 + 0.3 * c); k = 2 + 0.1 * c; fl = 0.035 - 0.14 * cm;   // contracted: a round ball
+      }
+      const th = this.theta + this.lean, ux = Math.sin(th), uy = -Math.cos(th);
+      this.g = { a, ae, he, k, fl, rm: ae * (1 + fl), ux, uy, nx: -uy, ny: ux, ct: Math.cos(this.tilt), st: Math.sin(this.tilt) };
+      return this.g;
+    }
+    build() {
+      const a = this.a, L = a * 2.6 * S.tentacleLen / 100;
+      this.builtA = a; this.builtL = S.tentacleLen;
+      this.tents = []; this.arms = []; ribsDirty = true;
+      if (!this.moon) for (let k = 0; k < NT; k++)
+        this.tents.push({ phi: (k + this.seed) / NT * TAU, len: L * (0.7 + 0.6 * rand()), lag: 1.0 + 0.4 * rand(), ph: rand() * TAU,
+                         tau: 0.7 + 0.4 * rand(), dv: 0.7 + 0.6 * rand(), fw: hourly(2 + 1.2 * rand(), 10), fk: 13 + 7 * rand(), fa: 0.7 + 0.6 * rand() });
+      for (let k = 0; k < NA; k++)
+        this.arms.push({ phi: (k + 0.5) / NA * TAU + rand() * 0.4, len: this.moon ? a * 0.65 : a * 2.4 * (0.85 + 0.3 * rand()) * S.tentacleLen / 100,
+                         lag: 0.9 + 0.3 * rand(), ph: rand() * TAU, sw: 0, swv: 0 });
+      if (!this.hInit) { this.hist.fill(this.trail); this.cHist.fill(this.cm); this.hInit = true; }
+    }
+    // this jelly's pose and history for the GPU, row i. What the chain shaders (TCFS, ACFS) make of it:
+    // A sea nettle tentacle (as in the video; user's description) leaves the rim, curves inward over its top 35-55%
+    // (ease-out: toward the centre right at the rim, settling in gently below) and hangs straight down for the rest, at
+    // a radius a little smaller than the rim's at full compression (rHang; con = cm = 1 gives ae = (1 - NETTLE_SQUEEZE) a,
+    // flare -0.105). While the margin is contracting, the upper part is briefly flung outward beyond the rim: the start
+    // of a shockwave that then travels down the tentacle (each its own speed, tau), shrinking as it goes, and has
+    // faded by the time the bell has reopened. On top, every tentacle flutters (short travelling waves, also the ones
+    // at the front and back), strongest near the top and livelier after a pump, plus a small sway. Built as a straight
+    // hanging line (following the trailing direction) plus sideways offsets: bending angles would swing it like a rod.
+    pack(i) {
+      const g = this.g, a = g.a, v = jellyData; let o = i * JT_W * 4;
+      const put = (x, y, z, w) => { v[o] = x; v[o + 1] = y; v[o + 2] = z; v[o + 3] = w; o += 4; };
+      put(this.x, this.y, g.nx, g.ny);
+      put(g.ux, g.uy, g.ct, g.st);
+      put(a, g.ae, g.he, g.fl);
+      put(this.cm, this.con, this.trail, this.hT);
+      put(this.seed, this.hue, S.jellyBright / 100 * (1 - 0.45 * this.z), this.moon ? 1 : 0);
+      put(this.pt, this.pt2, this.amp, this.period * 2 * PEAK / Math.PI / (S.pulseRate / 100 || 1) / 0.1);   // w: margin contraction speed -> 0..1
+      // shockwave size: a full pump only a little stronger (~1.3x) than the weak pumps while floating down (amp 0.4)
+      put(this.tdx, this.tdy, 0.72 * (0.34 + 0.18 * this.amp) / Math.max(this.amp, 0.1) * g.rm, 0.85 * a * (1 - NETTLE_SQUEEZE) * (1 + 0.035 - 0.14) - g.rm);
+      put(this.arms[0].sw, this.arms[1].sw, this.arms[2].sw, this.arms[3].sw);
+      histData.set(this.hist, 2 * i * HN); histData.set(this.cHist, (2 * i + 1) * HN);
+    }
+    goUp() { this.mode = 'up'; this.modeT = 0; this.bumps = 0; this.bumpN = 1 + Math.floor(rand() * 3); this.bottomWait = 1 + 3 * rand(); }
+    startle() {                                       // pulse right away: rush through the rest of the relaxation (no jump)
+      if (this.ph <= PEAK || this.rush) return;
+      this.rush = true; if (this.mode !== 'up') this.goUp();
+    }
+    shed(stop) {
+      const g = this.g, a = g.a, sp = S.swimSpeed / 100, vs = S.vortexStrength / 100;
+      if (vs <= 0) return;
+      const hue = this.hue;
+      if (!stop) {                                     // starting vortex: drives a jet backward out of the bell
+        const cx = this.x - g.ux * a * 0.12, cy = this.y - g.uy * a * 0.12, r = g.rm * 0.92, rc = a * 0.22;
+        addPair(cx, cy, -g.ux, -g.uy, r, 1.5 * a * sp * vs * this.kick * this.amp, rc, hue, this);
+        for (const A of this.arms) A.swv += (rand() - 0.5) * 1.4 * this.amp;   // each pulse sets the oral arms swinging
+        // particles: in the shear layer at each margin (they roll up into the cores) and in the jet between
+        const K = Math.round(S.vortexParticles / 100 * 260 * a / (unit * 0.06) * this.amp), life = S.vortexLife;
+        for (const side of [1, -1]) {
+          const vx = cx + g.nx * r * side, vy = cy + g.ny * r * side;
+          for (let i = 0; i < K; i++) {
+            const u = Math.random();
+            let x, y;
+            if (u < 0.45) { x = vx + gauss() * rc * 0.9; y = vy + gauss() * rc * 0.9; }
+            else if (u < 0.8) {                         // sheet trailing from the margin up the bell's side
+              const s = Math.random(), j = gauss() * rc * 0.15;
+              x = vx + g.ux * s * a * 0.5 + g.nx * side * (s * a * 0.1 + j); y = vy + g.uy * s * a * 0.5 + g.ny * side * (s * a * 0.1 + j);
+            } else {                                    // in the jet, between the two cores
+              const s = Math.random() * side, j = gauss() * rc * 0.3;
+              x = cx + g.nx * r * s - g.ux * j; y = cy + g.ny * r * s - g.uy * j;
+            }
+            release(x, y, hue + gauss() * 8, life * (0.7 + 0.5 * Math.random()));
+          }
+        }
+      } else {                                         // stopping vortex: weaker, under the bell, turning the other way
+        const cx = this.x - g.ux * a * 0.35, cy = this.y - g.uy * a * 0.35, r = g.rm * 0.55;
+        addPair(cx, cy, g.ux, g.uy, r, 0.35 * a * sp * vs * this.amp, a * 0.18, hue, this);
+      }
+    }
+    update(dt) {
+      const sp = S.swimSpeed / 100, a = this.a;
+      if (a !== this.builtA || this.builtL !== S.tentacleLen) this.build();
+      this.t += dt;
+      // ---- life cycle (user's design): swim up until the bell hits the top, bump it 1-3 times (each pump that
+      // pushes it into the edge), then sink. While sinking, the chance to start swimming up again grows with depth
+      // (hazard per screen height 3 ln2 · f², f = depth / H), so about half of those leaving the top reach the
+      // bottom. There the margin goes nearly to the bottom edge; it drifts 1-4 s, then swims all the way up. ----
+      const x = this.x, y = this.y, m = a * 3;
+      this.modeT += dt;
+      if (this.mode === 'up' && (this.bumps >= this.bumpN || (this.topT > 8 && this.bumps > 0))) {
+        this.mode = 'sink'; this.modeT = 0; this.bottomT = 0; this.deep = y;
+      } else if (this.mode === 'sink') {
+        const f = y / H, dy = Math.max(0, y - this.deep) / H;   // only new depth counts (it bobs with each pulse)
+        this.deep = Math.max(this.deep, y);
+        if (rand() < 3 * Math.LN2 * f * f * dy) this.goUp();
+        else if (y > H - a * 0.3 && (this.bottomT += dt) > this.bottomWait) this.goUp();
+      }
+      const sink = this.mode === 'sink';
+      this.amp += ((sink ? 0.4 : 1) - this.amp) * Math.min(1, dt * 0.8);   // floating down: weak, slow pulses
+      // ---- pulse cycle: the margin runs ahead of the cap (see pulseShape) ----
+      const p0 = this.ph;
+      this.rf += ((sink ? 0.65 : 1) - this.rf) * Math.min(1, dt * 0.8);
+      this.rx += ((this.rush ? 2.5 : 1) - this.rx) * Math.min(1, dt * 5);   // touched: fast-forward, eased in and out
+      this.ph += S.pulseRate / 100 / this.period * this.rf * this.rx * dt;
+      if (this.ph >= 1) {
+        this.ph -= 1; this.kick = this.rush ? 1.7 : 1; this.pt2 = this.pt; this.pt = 0;
+        this.rush = false;
+      }
+      const p = this.ph, cc = pulseShape(p), base = 0.15 * (1 - this.amp);
+      const con = base + this.amp * cc, cm = base + this.amp * pulseShape(p + MARGIN_LEAD);
+      const dcon = dt > 0 ? (con + cm - this.con - this.cm) * 0.5 / dt : 0;
+      this.con = con; this.cm = cm;
+      const g = this.pose();
+      const PS = PEAK - MARGIN_LEAD * 0.5;              // the margin has closed: the jet leaves
+      if (p0 < PS && p >= PS) this.shed(false);
+      if (p0 < PS + 0.22 && p >= PS + 0.22) this.shed(true);
+      // ---- steering: a slow wander around the mode's heading, away from the walls and from other jellies ----
+      const s = this.seed * 50, t = this.t;
+      const wa = (Math.sin(t * 0.13 + s) * 0.6 + Math.sin(t * 0.071 + s * 1.7) * 0.4) * (this.moon ? 0.25 : 0.15);
+      const head = sink ? wa * 0.5 : wa;
+      let dx = Math.sin(head), dy = -Math.cos(head);
+      if (x < m) dx += (m - x) / m * 1.5;
+      if (x > W - m) dx -= (x - (W - m)) / m * 1.5;
+      for (const o of jellies) {
+        if (o === this) continue;
+        const ex = x - o.x, ey = y - o.y, d = Math.hypot(ex, ey) || 1, R = (a + o.a) * 1.6;
+        if (d < R) { const f = (1 - d / R) * 1.5; dx += ex / d * f; dy += ey / d * f; }
+      }
+      const lim = this.moon ? 0.35 : 0.22, tgt = clamp(Math.atan2(dx, Math.max(-dy, 0.3 * Math.hypot(dx, dy))), -lim, lim);
+      // (plain atan2(dx, -dy) flips between -lim and +lim when avoidance points the wish downward: a heading jump)
+      this.wish += (tgt - this.wish) * Math.min(1, 3 * dt);   // eased: avoidance can swing the raw target across in 0.2 s
+      this.theta += wrapAngle(this.wish - this.theta) * Math.min(1, (0.12 + 0.9 * Math.max(0, dcon)) * dt);
+      this.tilt = this.tilt0 + 0.08 * Math.sin(t * 0.09 + s * 3);
+      // lean (video): while relaxing the bell rolls steadily to one side (~15 deg), then rights itself as it contracts
+      this.lean = this.side * (this.moon ? 0.04 : 0.07) * Math.pow(1 - cc, 1.5) * (0.4 + 0.6 * this.amp);
+      if (p0 < PEAK && p >= PEAK && rand() < 0.15) this.side = -this.side;   // now and then it leans the other way (at the peak, where lean = 0)
+      // ---- motion ----
+      // video: the nettle surges during the contraction and ~0.3 s after, then all but stops; net ~0.2 bell widths
+      // per pulse (relative to the drifting particles). Moon jellies coast longer.
+      const thrust = Math.max(0, dcon) * (this.moon ? 1.25 : 1.6) * a * sp * this.kick;
+      this.vx += g.ux * thrust * dt; this.vy += g.uy * thrust * dt;
+      const drag = this.moon ? 1.2 : 2.8;
+      this.vy += (0.02 + 0.38 * clamp((1 - this.amp) / 0.6, 0, 1)) * a * sp * drag * dt;   // slightly heavier than water; floats down at ~0.3 a/s
+      const dr = Math.exp(-drag * dt); this.vx *= dr; this.vy *= dr;
+      flowAt(x, y, F);
+      this.x += (this.vx + F.x) * dt; this.y += (this.vy + F.y) * dt;
+      // EXPERIMENT (TIP_DRIFT): where the loose tentacle ends drift: with the current, and against the jelly's own
+      // motion. Eased slowly (lazy ends); at most 0.6 a.
+      let ddx = F.x * 2.5 - this.vx * 0.8, ddy = (F.y * 2.5 - this.vy * 0.8) * 0.5;
+      const dl = Math.hypot(ddx, ddy), dm = 0.6 * a; if (dl > dm) { ddx *= dm / dl; ddy *= dm / dl; }
+      const de = Math.min(1, dt * 0.7); this.tdx += (ddx - this.tdx) * de; this.tdy += (ddy - this.tdy) * de;
+      if (this.x < a) { this.x = a; this.vx = Math.max(0, this.vx); }
+      if (this.x > W - a) { this.x = W - a; this.vx = Math.min(0, this.vx); }
+      // the top edge: the bell's top stops there; a push into it is a bump (it bounces back a little)
+      const topH = g.he * Math.abs(g.ct) + 1, touch = this.y < topH;
+      if (touch) {          // a bump: pushed into the edge with some speed (at most one per 0.8 s)
+        if (this.mode === 'up' && this.vy < -0.1 * a && this.t - (this.bumpT || -9) > 0.8) { this.bumps++; this.bumpT = this.t; }
+        this.y = topH; this.vy = Math.max(0.25 * Math.abs(this.vy), this.vy);
+      }
+      this.atTop = touch || (this.atTop && this.y < topH + a * 0.3);
+      this.topT = this.atTop && this.mode === 'up' ? (this.topT || 0) + dt : 0;   // time spent at the top
+      if (this.y > H - a * 0.2) { this.y = H - a * 0.2; this.vy = Math.min(0, this.vy); }
+      this.pose();
+      // ---- the cursor: touching the bell makes it pulse at once ----
+      if (mouse.active > 0.5) {
+        const bx = this.x + g.ux * g.he * 0.45 * g.ct, by = this.y + g.uy * g.he * 0.45 * g.ct;
+        if (Math.hypot(mouse.x - bx, mouse.y - by) < a * 1.1) this.startle();
+      }
+      // ---- trailing direction for the tentacles: mostly down, behind the motion, away from the bell ----
+      this.pt += dt; this.pt2 += dt;
+      const tx = -this.vx / (a * 0.5) - g.ux * 0.5, ty = 1 - this.vy / (a * 0.5) - g.uy * 0.5;
+      this.trail += wrapAngle(Math.atan2(ty, tx) - this.trail) * Math.min(1, dt * 3);   // kept unwrapped
+      // oral arms: one damped spring each for their swing (the middle road between rigid and simulated)
+      for (const A of this.arms) { A.swv += (-5 * A.sw - 0.9 * A.swv) * dt; A.sw += A.swv * dt; }
+      for (this.hT += dt; this.hT >= HDT; this.hT -= HDT) { this.hist.copyWithin(1, 0, HN - 1); this.hist[0] = this.trail; this.cHist.copyWithin(1, 0, HN - 1); this.cHist[0] = this.cm; }
+    }
+    // ---- drawing: the bell's quad (tentacles, arms and fringe: pack() and the GPU) ----
+    draw(BG) {
+      const g = this.g, a = g.a, hue = this.hue, br = S.jellyBright / 100 * (1 - 0.45 * this.z);
+      // the bell: one quad; the shader ray-traces it
+      const rmx = g.ae * (1 + Math.max(g.fl, 0)), ast = Math.abs(g.st), yc = 0.5 * (g.he * g.ct - rmx * ast), rx = 1.6 * rmx, ry = 0.5 * (g.he * g.ct + rmx * ast) + 0.6 * rmx;
+      BG.ensure(4, 6);
+      const b = BG.n;
+      for (const [X, Y] of [[-rx, yc - ry], [rx, yc - ry], [-rx, yc + ry], [rx, yc + ry]]) {
+        const o = BG.n++ * BSTRIDE, v = BG.v;
+        v[o] = this.x + g.nx * X + g.ux * Y; v[o + 1] = this.y + g.ny * X + g.uy * Y; v[o + 2] = X; v[o + 3] = Y;
+        v[o + 4] = g.ae; v[o + 5] = g.he; v[o + 6] = this.tilt; v[o + 7] = this.moon ? 1 : 0;
+        v[o + 8] = hue; v[o + 9] = this.con; v[o + 10] = br; v[o + 11] = this.seed;
+        v[o + 12] = g.k; v[o + 13] = g.fl; v[o + 14] = a * 0.17; v[o + 15] = a * 0.045;   // jelly thickness: top, margin
+      }
+      const I = BG.i; I[BG.ni++] = b; I[BG.ni++] = b + 1; I[BG.ni++] = b + 2; I[BG.ni++] = b + 1; I[BG.ni++] = b + 3; I[BG.ni++] = b + 2;
+    }
+  }
+
+  // ---------------- fish ----------------
+  // One class for every kind; what differs is data (KINDS). Drawn by the GPU from 16 floats per fish (pack).
+  // Seen from the side, swimming back and forth across the tank. (x, y) is the middle of the body. The body is a
+  // flexible spine (FN samples, t = 0 snout .. 1 tail-fin tip) whose heading psi(t) is the fish's yaw plus a
+  // travelling wave (the tail beat: the body swings side to side, i.e. toward and away from the viewer) plus, in a
+  // turn, a head-led U-turn: the head turns first and the turn runs down the body (FLAG), so mid-turn the fish is
+  // folded, head facing the new way and tail the old, until the tail whips round. pitch tips it in the screen plane.
+  // Swimming: bursts of tail beats, glides, and now and then a hover on sculling pectoral fins. The wake: every tail
+  // stroke during a burst sheds one vortex at the tail tip, on alternating sides, so a burst leaves a zigzag street of
+  // small glowing orange spirals (a reverse Karman street, the way real fish push water back); the tail whip at the
+  // end of each turn throws off a bigger swirl. Hovering, the pectorals shed a few slow sparks.
+  let fishes = [];
+  // Neighbour lookup: a coarse grid over the tank. Each creature is listed in every cell its reach touches, so a fish
+  // only looks at the list of its own cell instead of at everyone. Rebuilt at the start of every step.
+  class Grid {
+    constructor() { this.cells = []; this.nx = this.ny = 0; this.c = 1; }
+    reset(cell) {
+      const nx = Math.ceil(W / cell) || 1, ny = Math.ceil(H / cell) || 1;
+      if (nx !== this.nx || ny !== this.ny) { this.cells = Array.from({ length: nx * ny }, () => []); this.nx = nx; this.ny = ny; }
+      else for (const l of this.cells) l.length = 0;
+      this.c = cell;
+    }
+    cell(v, n) { return clamp(Math.floor(v / this.c), 0, n - 1); }
+    add(o, x, y, r) {
+      const x1 = this.cell(x + r, this.nx), y1 = this.cell(y + r, this.ny);
+      for (let j = this.cell(y - r, this.ny); j <= y1; j++) for (let i = this.cell(x - r, this.nx); i <= x1; i++) this.cells[j * this.nx + i].push(o);
+    }
+    at(x, y) { return this.cells[this.cell(y, this.ny) * this.nx + this.cell(x, this.nx)]; }
+  }
+  const fishGrid = new Grid(), jellyGrid = new Grid();
+  function buildGrids() {                               // reaches as in Fish.update, plus room for moves within the step
+    let Lm = 0; for (const fi of fishes) Lm = Math.max(Lm, fi.L);
+    const cell = Math.max(unit / 12, Lm), pad = 0.2 * Lm;
+    fishGrid.reset(cell); jellyGrid.reset(cell);
+    for (const fi of fishes) fishGrid.add(fi, fi.x, fi.y, (fi.L + Lm) * 0.7 + pad);
+    for (const j of jellies) { const g = j.g; jellyGrid.add(j, j.x + g.ux * g.he * 0.5, j.y + g.uy * g.he * 0.5, (j.a * 1.3 + Lm * 0.6) * 1.6 + pad); }
+  }
+  const FU = { x: 0, y: 0 }, FQ = { x: 0, y: 0, z: 0 }, FQ2 = { x: 0, y: 0, z: 0 };
+  const S16 = new Float32Array(FN).map((_, i) => Math.pow(i / (FN - 1), 1.6));   // the tail beat's growth along the spine
+  class Fish {
+    constructor(kind = 0) {
+      this.kind = kind; this.K = KINDS[kind];
+      this.z = rand(); this.sv = 0.85 + 0.3 * rand(); this.pace = 0.85 + 0.3 * rand(); this.hueV = (rand() - 0.5) * this.K.hueVar;
+      this.yaw = rand() < 0.5 ? 0 : Math.PI; this.turning = false; this.turnT = 0; this.turnDur = 1; this.turnSide = 1; this.lastTurn = -9;
+      this.vx = 0; this.vy = 0; this.pitch = 0; this.t = rand() * 100;
+      this.bp = rand() * TAU; this.beat = 0; this.kick = 1; this.pecPh = rand() * TAU; this.rip = 0; this.sparkT = 0; this.scareT = -9;
+      this.mode = 'glide'; this.modeT = 0; this.modeDur = 0.5 + rand();
+      this.ps = new Float32Array(FN); this.px = new Float32Array(FN); this.pz = new Float32Array(FN); this.rc = 1; this.rs = 0;
+      this.place(); this.ty = this.y; this.tyT = 2 + 4 * rand();
+      this.stale = true;                               // the JS spine: only built when a point on it is needed (at)
+    }
+    get L() { return unit * this.K.size * S.fishSize / 100 * this.sv * (1 - 0.3 * this.z); }
+    get f() { return Math.cos(this.yaw); }              // +1 facing right, -1 facing left (the front half's heading)
+    get hue() { return this.K.hue + this.hueV; }
+    // what another class of fish may do differently (see Pleco): rotation and bend in the screen plane, pace, brightness
+    get roll() { return this.pitch * Math.cos(this.yaw); }
+    get bend() { return 0; }
+    get sp() { return S.fishSpeed / 100; }
+    get bright() { return S.jellyBright / 100 * (1 - 0.4 * this.z); }
+    get light() { return 0.3 * (1 - 0.4 * this.z); }    // how much it lights the particles around it
+    get reach() { return this.L * (0.2 + 0.25 * Math.abs(this.f)); }   // how far it pushes them, px (lights: 1.8 times that)
+    place() {                                            // best of 20 spots: away from the other fish and the jellies
+      const L = this.L; let bd = -1;
+      for (let k = 0; k < 20; k++) {
+        const x = L + rand() * Math.max(1, W - 2 * L), y = H * (0.15 + 0.7 * rand());
+        let d = Infinity;
+        for (const o of fishes) if (o !== this) d = Math.min(d, Math.hypot(o.x - x, o.y - y));
+        for (const j of jellies) d = Math.min(d, Math.hypot(j.x - x, j.y - y) * 1.5);
+        if (d > bd) { bd = d; this.x = x; this.y = y; }
+      }
+    }
+    keepInside() { const L = this.L; this.x = clamp(this.x, L * 0.5, W - L * 0.5); this.y = clamp(this.y, L * 0.5, H - L * 0.5); this.ty = clamp(this.ty, H * 0.1, H * 0.9); }
+    setMode(m) {
+      this.mode = m; this.modeT = 0;
+      const d = this.K.swim[m]; this.modeDur = d[0] + d[1] * rand();
+    }
+    // how far the turn has got at body position s (0 head .. 1 tail): the head leads, the tail follows
+    turnAt(s) { return smooth(0, 1, clamp(this.turnT / this.turnDur, 0, 1) * (1 + FLAG) - FLAG * s); }
+    // heading of the spine at sample i (s = i / (FN - 1)): yaw (+ the turn) + the tail beat, a wave running back and
+    // growing toward the tail. Same formula as psi() in FVS.
+    psiAt(i) {
+      const s = i / (FN - 1);
+      const base = this.turning ? this.yaw0 + Math.PI * this.turnSide * this.turnAt(s) : this.yaw;
+      return base + (0.12 + 0.5 * this.beat) * S16[i] * Math.sin(this.bp - 6 * s) - 0.04 * this.beat * Math.sin(this.bp + 1) * (1 - s);
+    }
+    // the spine in the fish's own 3D frame (x right, z toward the viewer, centred on t = 0.42): walk from the snout back
+    spine() {
+      this.stale = false;
+      const L = this.L, ds = 1 / (FN - 1), ps = this.ps, px = this.px, pz = this.pz;
+      let x = 0, z = 0;
+      for (let i = 0; i < FN; i++) {
+        ps[i] = this.psiAt(i);
+        if (i > 0) { const pm = 0.5 * (ps[i] + ps[i - 1]); x -= Math.cos(pm) * ds * L; z -= Math.sin(pm) * ds * L; }
+        px[i] = x; pz[i] = z;
+      }
+      const fc = 0.42 * (FN - 1), ic = fc | 0, uc = fc - ic;
+      const cx = px[ic] + (px[ic + 1] - px[ic]) * uc, cz = pz[ic] + (pz[ic + 1] - pz[ic]) * uc;
+      for (let i = 0; i < FN; i++) { px[i] -= cx; pz[i] -= cz; }
+      const rot = this.roll; this.rc = Math.cos(rot); this.rs = Math.sin(rot);
+    }
+    // a point of the fish's frame (x right, y up, z toward the viewer) on screen; nearer parts slightly larger
+    toScreen(x, y, z, out) {
+      const k = 1 + 0.12 * z / this.L, b = this.bend / this.L;
+      if (Math.abs(b) * this.L > 1e-4) { const a = b * x, s = Math.sin(a), c = Math.cos(a); x = s / b - y * s; y = (1 - c) / b + y * c; }
+      const X = (x * this.rc - y * this.rs) * k, Y = (x * this.rs + y * this.rc) * k;
+      out.x = this.x + X; out.y = this.y - Y; out.z = z;
+      return out;
+    }
+    // a point on the midline plane (t: 0 snout .. 1 tail tip, yb up, both in lengths) on screen
+    at(t, yb, out) {
+      if (this.stale) this.spine();
+      const f = clamp(t, 0, 1) * (FN - 1), i = Math.min(f | 0, FN - 2), u = f - i;
+      return this.toScreen(this.px[i] + (this.px[i + 1] - this.px[i]) * u, yb * this.L, this.pz[i] + (this.pz[i + 1] - this.pz[i]) * u, out);
+    }
+    startTurn(fast) {
+      if (this.turning) return;
+      this.turning = true; this.turnT = 0; this.turnDur = (fast ? 0.6 : this.K.swim.turn[0] + this.K.swim.turn[1] * rand()) / Math.sqrt(this.sp);
+      this.yaw0 = this.yaw; this.turnSide = rand() < 0.5 ? -1 : 1;   // head swings toward the viewer or away
+      this.lastTurn = this.t; this.whipped = false;
+    }
+    startle(mx, my) {                                   // the cursor: dart away (turning first if it came from ahead)
+      if (this.t - this.scareT < 1.2) return;
+      this.scareT = this.t;
+      const ahead = (mx - this.x) * (this.f < 0 ? -1 : 1) > 0;
+      if (ahead) this.startTurn(true);
+      this.setMode('burst'); this.modeDur = 0.9; this.kick = 1.9;
+      this.vy += Math.sign(this.y - my || 1) * this.L * 1.2;
+      this.ty = clamp(this.y + Math.sign(this.y - my || 1) * H * 0.15, H * 0.1, H * 0.9);
+    }
+    // the shark: dart away from the nearest point of its body, turning first if that is ahead, and head for the far
+    // side of its path (up if it passes below, down if above)
+    flee(x, y) {
+      if (this.t - this.scareT < 0.9) return;
+      this.scareT = this.t;
+      if ((x - this.x) * (this.f < 0 ? -1 : 1) > 0) this.startTurn(true);
+      this.setMode('burst'); this.modeDur = 1.4; this.kick = 2.2;
+      const s = Math.sign(this.y - y || 1);
+      this.vy += s * this.L * 2; this.ty = clamp(this.y + s * H * 0.3, H * 0.08, H * 0.92); this.tyT = 3 + 2 * rand();
+    }
+    // the tail's direction on screen (backward), falling back to "behind the nose" when it points at the viewer
+    tailDir(out) {
+      const tip = this.at(1, 0, FQ), pre = this.at(0.85, 0, FQ2);
+      let dx = tip.x - pre.x, dy = tip.y - pre.y; const l = Math.hypot(dx, dy);
+      if (l < this.L * 0.04) { dx = this.f < 0 ? 1 : -1; dy = 0; } else { dx /= l; dy /= l; }
+      out.x = dx; out.y = dy; return tip;
+    }
+    // one vortex at the tail tip; side alternates with each stroke. Placed like one half of addPair() driving
+    // the water backward, so neighbours pair up into a street that drifts away behind the fish.
+    shedStroke(side) {
+      const k = S.fishWake / 100; if (k <= 0) return;
+      const L = this.L, sp = S.fishSpeed / 100, D = { x: 0, y: 0 }, tip = this.tailDir(D);
+      const nx = -D.y, ny = D.x, r = L * 0.08, rc = L * 0.06;
+      const Uc = L * 0.7 * sp * this.beat * this.kick * k, G = Uc * Math.PI * (r * r + rc * rc) / r;
+      const vx = tip.x + nx * r * side, vy = tip.y + ny * r * side;
+      pushVortex(vx, vy, side * G, rc, this.hue + 4, this);
+      const K = Math.round(26 * k * S.vortexParticles / 50 * this.beat);
+      for (let i = 0; i < K; i++) release(vx + gauss() * rc * 0.8, vy + gauss() * rc * 0.8, this.hue + 4 + gauss() * 6, S.vortexLife * (0.45 + 0.35 * Math.random()));
+    }
+    shedTurn() {                                        // the tail whip at the end of a turn: a bigger swirl and a ring of sparks
+      const k = S.fishWake / 100; if (k <= 0) return;
+      const L = this.L, sp = S.fishSpeed / 100, d = Math.cos(this.yaw0) < 0 ? -1 : 1, tip = this.at(0.9, 0, FQ);
+      const cx = tip.x, cy = tip.y, r = L * 0.2, rc = L * 0.09;
+      addPair(cx, cy, d, 0, r, L * 0.9 * sp * k, rc, this.hue, this);
+      const K = Math.round(40 * k * S.vortexParticles / 50);
+      for (let i = 0; i < K; i++) {
+        const a = Math.random() * TAU, rr = r * (0.7 + 0.5 * Math.random());
+        release(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.8, this.hue + gauss() * 8, S.vortexLife * (0.5 + 0.4 * Math.random()));
+      }
+    }
+    update(dt) {
+      const L = this.L, sp = S.fishSpeed / 100 * this.pace, sw = this.K.swim;
+      this.stale = true;
+      this.t += dt; this.modeT += dt;
+      // ---- burst / glide / hover ----
+      if (this.modeT > this.modeDur && !this.turning) {
+        if (this.mode === 'burst') this.setMode('glide');
+        else if (this.mode === 'glide') this.setMode(rand() < 1 - sw.hoverChance ? 'burst' : 'hover');
+        else this.setMode('burst');
+      }
+      const want = this.turning ? 0.25 : this.mode === 'burst' ? 1 : this.mode === 'glide' ? 0.12 : 0.04;
+      this.beat += (want - this.beat) * Math.min(1, dt * 6);
+      this.kick += (1 - this.kick) * Math.min(1, dt * 1.5);
+      // tail beats: faster and wider in a burst; every stroke (sin crossing 0) sheds a vortex while it's strong
+      const b0 = Math.floor(this.bp / Math.PI);
+      this.bp += TAU * (sw.beatRate + sw.beatGain * this.beat) * (0.75 + 0.25 * sp) * dt;
+      const b1 = Math.floor(this.bp / Math.PI);
+      if (b1 !== b0 && this.beat > 0.45 && !this.turning) this.shedStroke(b1 % 2 ? 1 : -1);
+      if (this.bp > 1e4) this.bp -= 2000 * Math.PI;       // keep the phase small (stroke parity is kept: even multiple)
+      // pectoral fins: quick sculling when hovering, a lazy paddle otherwise
+      this.pecPh += TAU * (this.mode === 'hover' ? 3.0 : 1.6) * dt;
+      this.rip += dt * (3 + 5 * this.beat);
+      // ---- turning: the front half's heading drives the swimming; the tail whip throws off the swirl ----
+      if (this.turning) {
+        this.turnT += dt;
+        this.yaw = this.yaw0 + Math.PI * this.turnSide * this.turnAt(0.2);
+        if (!this.whipped && this.turnAt(1) > 0.5) { this.whipped = true; this.shedTurn(); }
+        if (this.turnT >= this.turnDur) { this.turning = false; this.yaw = wrapAngle(this.yaw0 + Math.PI * this.turnSide); this.setMode('burst'); }
+      }
+      const f = this.f, sgn = f < 0 ? -1 : 1;
+      // walls ahead (allowing for its speed): turn round; now and then it turns on its own
+      const ahead = this.x + sgn * (L * 0.9 + Math.abs(this.vx) * 0.8);
+      if (!this.turning && this.t - this.lastTurn > 0.8) {
+        if ((sgn > 0 && ahead > W - L * 0.4) || (sgn < 0 && ahead < L * 0.4)) this.startTurn(false);
+        else if (this.mode !== 'burst' && rand() < 0.025 * dt) this.startTurn(false);
+      }
+      // ---- depth: a target that wanders; steer around jelly bells ahead and away from other fish ----
+      if ((this.tyT -= dt) <= 0) { this.ty = clamp(this.y + (rand() - 0.5) * H * 0.5, H * 0.12, H * 0.88); this.tyT = 3 + 6 * rand(); }
+      let ay = (this.ty - this.y) * 0.9 - this.vy * 1.8;
+      const px = this.x + sgn * L * 0.7;
+      for (const j of jellyGrid.at(px, this.y)) {
+        const g = j.g, bx = j.x + g.ux * g.he * 0.5, by = j.y + g.uy * g.he * 0.5, R = j.a * 1.3 + L * 0.6;
+        const ex = px - bx, ey = this.y - by, d = Math.hypot(ex, ey);
+        if (d < R * 1.6) ay += ey / (Math.abs(ey) + 0.25 * R) * (1 - d / (R * 1.6)) * L * 6;   // soft sign: no flip straight across
+      }
+      for (const o of fishGrid.at(this.x, this.y)) {
+        if (o === this) continue;
+        const ex = this.x - o.x, ey = this.y - o.y, d = Math.hypot(ex, ey), R = (L + o.L) * 0.7;
+        if (d < R) ay += ey / (Math.abs(ey) + 0.25 * R) * (1 - d / R) * L * 4;
+      }
+      if (shark.active) {                                // the shark: a strong push out of its path, a dash if it is close
+        const T = shark.threat(this.x, this.y), R = shark.L * 0.32 + L;
+        if (T.d < 2 * R) ay += Math.sign(this.y - T.y || 1) * (1 - T.d / (2 * R)) * L * 16;
+        if (T.d < R) this.flee(T.x, T.y);
+      }
+      const em = L * 1.2;                                // top and bottom: a soft push long before the hard stop
+      if (this.y < em) ay += (em - this.y) / em * L * 8; else if (this.y > H - em) ay -= (this.y - (H - em)) / em * L * 8;
+      if (this.mode === 'hover') ay += Math.sin(this.pecPh) * L * 0.6;   // a little bob with each pectoral stroke
+      this.vy += ay * dt;
+      // ---- thrust along the nose (weak mid-turn), drag: it coasts through a glide, stops quickly in a hover ----
+      const thrust = f * this.beat * (0.7 + 0.6 * Math.abs(Math.sin(this.bp))) * sw.thrust * L * sp * this.kick;
+      this.vx += thrust * dt;
+      const drag = this.turning ? sw.dragTurn : this.mode === 'hover' ? sw.dragHover : sw.drag;
+      this.vx *= Math.exp(-drag * dt); this.vy *= Math.exp(-0.6 * dt);
+      flowAt(this.x, this.y, FU);
+      this.x += (this.vx + FU.x * 0.5) * dt; this.y += (this.vy + FU.y * 0.5) * dt;
+      if (this.y < L * 0.5) { this.y = L * 0.5; this.vy = Math.max(0, this.vy); }
+      if (this.y > H - L * 0.5) { this.y = H - L * 0.5; this.vy = Math.min(0, this.vy); }
+      if (this.x < L * 0.3) { this.x = L * 0.3; this.vx = Math.max(0, this.vx); }
+      if (this.x > W - L * 0.3) { this.x = W - L * 0.3; this.vx = Math.min(0, this.vx); }
+      // ---- pitch: the nose follows the climb a little; a turn dips or lifts the head ----
+      const climb = Math.atan2(-this.vy, Math.abs(this.vx) + L * 0.6) * 0.7;
+      const bank = this.turning ? 0.18 * this.turnSide * Math.sin(Math.PI * clamp(this.turnT / this.turnDur, 0, 1)) : 0;
+      this.pitch += (clamp(climb, -0.4, 0.4) + bank - this.pitch) * Math.min(1, dt * 4);
+      this.stale = true;
+      // ---- the cursor ----
+      if (mouse.active > 0.5 && Math.hypot(mouse.x - this.x, mouse.y - this.y) < L * 0.75) this.startle(mouse.x, mouse.y);
+      // ---- hovering: the sculling pectorals shed a few slow sparks ----
+      if (this.mode === 'hover' && S.fishWake > 0 && (this.sparkT -= dt) <= 0) {
+        this.sparkT = 0.12 + 0.2 * Math.random();
+        const P = this.at(0.38, -0.06, FQ);
+        release(P.x + gauss() * L * 0.03, P.y + gauss() * L * 0.03, this.hue + 12, S.vortexLife * 0.4);
+      }
+    }
+    // this fish's instance for the GPU (see FINST, FVS). dm, dh: its slice of the depth range (nearer fish get smaller
+    // depths). Phases are wrapped (float32): the ripple's waves run at 1 and 1.3 times rip, so it wraps at 20 pi.
+    pack(v, o, dm, dh) {
+      const turn = this.turning ? this.turnSide * clamp(this.turnT / this.turnDur, 0, 1) * (1 + FLAG) : 0;
+      v[o] = this.x; v[o + 1] = this.y; v[o + 2] = this.L; v[o + 3] = dm;
+      v[o + 4] = this.turning ? this.yaw0 : this.yaw; v[o + 5] = turn; v[o + 6] = this.beat; v[o + 7] = this.bp % TAU;
+      v[o + 8] = this.roll; v[o + 9] = this.pecPh % TAU; v[o + 10] = this.rip % (10 * TAU); v[o + 11] = this.kind;
+      v[o + 12] = this.hue; v[o + 13] = this.bright; v[o + 14] = dh; v[o + 15] = this.bend;
+    }
+  }
+  // Cleaner fish: always on the glass, belly to the edge of the screen. Its place is one number, u = how far round the
+  // tank it is (0..1 along a rounded rectangle, anticlockwise from the bottom left), so it creeps round all four edges
+  // and no stretch of them is lit more than another. In a corner it bends along the curve. It mostly just sits there,
+  // creeping very slowly in little shoves; now and then it digs (nose down, wriggling, puffs of sand) or glides on a bit
+  // ('dash', fast only when startled). It never stops completely.
+  const PP = { x: 0, y: 0, a: 0 }, PP1 = { x: 0, y: 0, a: 0 }, PP2 = { x: 0, y: 0, a: 0 };
+  class Pleco extends Fish {
+    constructor() { super(1); this.mode = 'graze'; this.modeDur = 1 + 4 * rand(); }
+    get L() { return Math.min(unit * this.K.size * S.plecoSize / 100 * this.sv, 0.45 * unit); }
+    get roll() { return this.wall + this.pitch * Math.cos(this.yaw); }
+    get bend() { return this.curve; }
+    get sp() { return 1; }
+    get bright() { return S.plecoBright / 100; }
+    body(v, o) {                                         // its outline for the particles (uPl in FIELD)
+      const r = this.roll;
+      v[o] = this.x; v[o + 1] = this.y; v[o + 2] = Math.cos(r); v[o + 3] = Math.sin(r);
+      v[o + 4] = this.L; v[o + 5] = this.f; v[o + 6] = this.curve; v[o + 7] = this.hue; v[o + 8] = this.vx; v[o + 9] = this.vy;
+    }
+    get round() { const L = this.L, m = this.K.belly * L + 1, R = 0.75 * L; return 2 * (W + H - 4 * m - 4 * R) + TAU * R; }   // once round the tank, px
+    // the point s px along the way round, and the direction there (a, anticlockwise; keeps counting past a full round)
+    path(s, out) {
+      const L = this.L, m = this.K.belly * L + 1, R = 0.75 * L, a = W - 2 * (m + R), b = H - 2 * (m + R), q = R * Math.PI / 2, P = 2 * (a + b) + 4 * q;
+      const k = Math.floor(s / P); s -= k * P;
+      let i = 0; for (; i < 3; i++) { const l = (i % 2 ? b : a) + q; if (s < l) break; s -= l; }
+      const l = i % 2 ? b : a, cx = i === 0 || i === 1 ? W - m - R : m + R, cy = i === 0 || i === 3 ? H - m - R : m + R;   // the corner at the end of side i
+      const th = i * Math.PI / 2 + Math.max(0, s - l) / R, d = Math.min(0, s - l);
+      out.x = cx + R * Math.sin(th) + d * Math.cos(th); out.y = cy + R * Math.cos(th) - d * Math.sin(th); out.a = th + k * TAU;
+      return out;
+    }
+    pose() {                                             // lay the body along the edge: direction and bend from the path at both ends
+      const L = this.L, s = this.u * this.round, A = this.path(s + 0.4 * L, PP1), B = this.path(s - 0.4 * L, PP2), C = this.path(s, PP);
+      this.wall = (A.a + B.a) / 2; this.curve = (A.a - B.a) / 0.8;
+      const c = this.curve / L, sag = c > 1e-6 / L ? (1 - Math.cos(0.4 * this.curve)) / c : 0;
+      this.x = (C.x + (A.x + B.x) / 2 + Math.sin(this.wall) * sag) / 2; this.y = (C.y + (A.y + B.y) / 2 + Math.cos(this.wall) * sag) / 2;
+      this.stale = true;
+    }
+    gap(u) { return (u - this.u - Math.round(u - this.u)) * this.round; }   // signed way along the edge to u, px
+    place() {
+      this.z = 0.15 + 0.25 * rand(); this.v = 0; let bd = -1, bu = 0;
+      for (let k = 0; k < 20; k++) {
+        this.u = rand(); let d = 1e9;
+        for (const o of fishes) if (o instanceof Pleco) d = Math.min(d, Math.abs(this.gap(o.u)));
+        if (d > bd) { bd = d; bu = this.u; }
+      }
+      this.u = bu; this.pose();
+    }
+    keepInside() { this.pose(); }
+    startle(mx, my) {
+      if (this.t - this.scareT < 1.2) return;
+      this.scareT = this.t;
+      if (((mx - this.x) * Math.cos(this.wall) - (my - this.y) * Math.sin(this.wall)) * this.f > 0) this.startTurn(true);
+      this.setMode('dash'); this.modeDur = 1.5; this.kick = 1.6;
+    }
+    shedStroke(side) {                                   // a dash: weak swirls and a little dust, nothing glowing
+      const L = this.L, D = { x: 0, y: 0 }, tip = this.tailDir(D), r = L * 0.06, rc = L * 0.05, Uc = L * 0.22 * this.beat * this.kick;
+      pushVortex(tip.x - D.y * r * side, tip.y + D.x * r * side, side * Uc * Math.PI * (r * r + rc * rc) / r, rc, this.hue, this);
+      this.sand(tip.x, tip.y, 5, 0.12, rc);
+    }
+    sand(x, y, n, speed, spread) {                       // n grains from (x, y), thrown away from the edge
+      const L = this.L, K = Math.round(n * S.vortexParticles / 50);
+      for (let i = 0; i < K; i++) {
+        const a = this.wall + (Math.random() - 0.5) * 2.4, v = L * speed * (0.3 + 1.2 * Math.random());
+        release(clamp(x + gauss() * spread, 1, W - 1), clamp(y + gauss() * spread, 1, H - 1), this.hue + gauss() * 5, S.vortexLife * (0.4 + 0.4 * Math.random()), -Math.sin(a) * v, -Math.cos(a) * v, true);
+      }
+    }
+    puff() {                                             // the snout stirs up the ground: a small rolling cloud
+      const L = this.L, P = this.at(0.03, -0.01, FQ), a = this.wall + (Math.random() - 0.5) * 1.2;
+      addPair(P.x - Math.sin(a) * L * 0.1, P.y - Math.cos(a) * L * 0.1, -Math.sin(a), -Math.cos(a), L * 0.06, L * 0.2, L * 0.06, this.hue, this);
+      this.sand(P.x, P.y, 22, 0.5, L * 0.05);
+    }
+    update(dt) {
+      const L = this.L, sw = this.K.swim;
+      this.t += dt; this.modeT += dt; this.stale = true;
+      if (this.modeT > this.modeDur && !this.turning) {
+        const r = rand();
+        if (this.mode !== 'graze') this.setMode('graze');
+        else { this.setMode(r < 0.55 ? 'dig' : r < 0.8 ? 'dash' : 'graze'); if (r > 0.97) this.startTurn(false); }
+        this.sparkT = 0.4;
+      }
+      if (this.turning) {
+        this.turnT += dt;
+        this.yaw = this.yaw0 + Math.PI * this.turnSide * this.turnAt(0.2);
+        if (this.turnT >= this.turnDur) { this.turning = false; this.yaw = wrapAngle(this.yaw0 + Math.PI * this.turnSide); }
+      }
+      const sgn = this.f < 0 ? -1 : 1, dash = this.mode === 'dash', dig = this.mode === 'dig', flee = dash && this.t - this.scareT < 2;
+      // another pleco ahead: turn round; until it can, hold back
+      let hold = 1;
+      for (const o of fishes) if (o !== this && o instanceof Pleco) {
+        const d = this.gap(o.u) * sgn, R = 0.8 * (L + o.L) + 0.5 * Math.abs(this.v);
+        if (d > 0 && d < R) {
+          hold = Math.min(hold, smooth(0.6 * R, R, d));
+          if (!this.turning && this.t - this.lastTurn > 2.5) { this.startTurn(false); if (dig) this.setMode('graze'); }
+        }
+      }
+      const shove = Math.pow(0.5 + 0.5 * Math.sin(this.t * 1.1 + 1.3 * Math.sin(this.t * 0.37)), 3);   // grazing: little shoves
+      const want = flee ? 0.8 : this.turning ? 0.2 : dash ? 0.3 : dig ? 0.3 : 0.1 * shove;
+      this.beat += (want - this.beat) * Math.min(1, dt * 5);
+      this.kick += (1 - this.kick) * Math.min(1, dt * 1.2);
+      const b0 = Math.floor(this.bp / Math.PI);
+      this.bp += TAU * (sw.beatRate + sw.beatGain * this.beat) * dt;
+      const b1 = Math.floor(this.bp / Math.PI);
+      if (b1 !== b0 && dash && this.beat > 0.5 && !this.turning) this.shedStroke(b1 % 2 ? 1 : -1);
+      if (this.bp > 1e4) this.bp -= 2000 * Math.PI;
+      this.pecPh += TAU * (dig ? 2 : 0.25) * dt;
+      this.rip += dt * (2 + 5 * this.beat);
+      // along the edge
+      const go = L * (flee ? 0.9 * this.kick : dash ? 0.28 : dig ? 0.02 : 0.015 + 0.07 * shove) * this.pace * hold * this.f;
+      this.v += (go - this.v) * Math.min(1, dt * (flee ? 4 : 1.5));
+      this.u += this.v * dt / this.round; this.u -= Math.floor(this.u);
+      const nose = dig && !this.turning ? -0.06 + 0.035 * Math.sin(this.t * 9) : 0;   // nose down, rooting about
+      this.pitch += (nose - this.pitch) * Math.min(1, dt * 5);
+      this.pose();
+      this.vx = this.v * Math.cos(this.wall); this.vy = -this.v * Math.sin(this.wall);
+      if (dig && !this.turning && (this.sparkT -= dt) <= 0) { this.sparkT = 0.25 + 0.35 * rand(); this.puff(); }
+      if (mouse.active > 0.5 && Math.hypot(mouse.x - this.x, mouse.y - this.y) < L * 0.5) this.startle(mouse.x, mouse.y);
+      if (shark.active) { const T = shark.threat(this.x, this.y); if (T.d < shark.L * 0.3 + L) this.startle(T.x, T.y); }   // dash off along the glass
+    }
+  }
+  // Great white shark: now and then (about every "sharkEvery" seconds) it cruises once across the tank, from one side
+  // out of the other, slow and steady, much bigger than everything else. The fish scatter out of its way (Fish.flee,
+  // see threat). Not in `fishes` (no grids, no avoidance of it by itself); drawn with them when it's out.
+  const TH = { d: 0, x: 0, y: 0 };
+  class Shark extends Fish {
+    constructor() {
+      super(2); this.active = false; this.speed = 0;
+      this.wait = params.has('shark') ? 0.5 : S.sharkEvery * (0.3 + 0.5 * rand());   // the first one comes a bit sooner
+    }
+    get L() { return unit * this.K.size * S.sharkSize / 100; }
+    get sp() { return 1; }
+    get bright() { return 1 - 0.35 * this.z; }
+    get light() { return 0.3 * (1 - 0.4 * this.z); }
+    get reach() { return this.L * 0.06; }
+    place() { this.x = -1e5; this.y = H / 2; }
+    launch() {
+      const L = this.L, fromLeft = rand() < 0.5;
+      this.yaw = fromLeft ? 0 : Math.PI; this.x = fromLeft ? -0.62 * L : W + 0.62 * L;
+      this.y = this.ty = H * (0.3 + 0.4 * rand()); this.vy = 0; this.pitch = 0; this.tyT = 3 + 4 * rand();
+      this.z = rand() < 0.5 ? 0.15 + 0.2 * rand() : 0.6 + 0.25 * rand();   // in front of the jellies or behind them
+      this.speed = (W + 1.25 * L) / (13 + 7 * rand());  // across in 13-20 s
+      this.vx = this.f * this.speed; this.beat = 0.3; this.active = true; this.stale = true;
+    }
+    // where the body is, for the fish that flee: distance from (x, y) to its midline, from the tail to a bit ahead of
+    // the snout (they see it coming), and the nearest point on it
+    threat(x, y) {
+      const L = this.L, c = Math.cos(this.roll), s = Math.sin(this.roll), f = this.f;
+      const hx = this.x + f * 0.75 * L * c, hy = this.y - f * 0.75 * L * s, tx = this.x - f * 0.58 * L * c, ty = this.y + f * 0.58 * L * s;
+      const ex = hx - tx, ey = hy - ty, u = clamp(((x - tx) * ex + (y - ty) * ey) / (ex * ex + ey * ey), 0, 1);
+      TH.x = tx + ex * u; TH.y = ty + ey * u; TH.d = Math.hypot(x - TH.x, y - TH.y);
+      return TH;
+    }
+    shedStroke(side) {                                   // lazy strokes: wide, slow swirls behind the tail
+      const k = S.fishWake / 100; if (k <= 0) return;
+      const L = this.L, D = { x: 0, y: 0 }, tip = this.tailDir(D), r = L * 0.035, rc = L * 0.028;
+      const Uc = L * 0.3 * this.beat * k, G = Uc * Math.PI * (r * r + rc * rc) / r;
+      const vx = tip.x - D.y * r * side, vy = tip.y + D.x * r * side;
+      pushVortex(vx, vy, side * G, rc, this.hue + 30, this);
+      const K = Math.round(30 * k * S.vortexParticles / 50);
+      for (let i = 0; i < K; i++) release(vx + gauss() * rc * 0.8, vy + gauss() * rc * 0.8, this.hue + 30 + gauss() * 8, S.vortexLife * (0.5 + 0.3 * Math.random()));
+    }
+    update(dt) {
+      if (!this.active) {
+        if ((this.wait -= dt) <= 0) { if (S.shark && W > 0) this.launch(); else this.wait = 5; }
+        return;
+      }
+      const L = this.L, sw = this.K.swim;
+      this.t += dt; this.stale = true;
+      this.beat += (0.3 + 0.08 * Math.sin(this.t * 0.4) - this.beat) * Math.min(1, dt * 2);
+      const b0 = Math.floor(this.bp / Math.PI);
+      this.bp += TAU * (sw.beatRate + sw.beatGain * this.beat) * dt;
+      const b1 = Math.floor(this.bp / Math.PI);
+      if (b1 !== b0) this.shedStroke(b1 % 2 ? 1 : -1);
+      if (this.bp > 1e4) this.bp -= 2000 * Math.PI;
+      this.pecPh += TAU * 0.3 * dt; this.rip += dt * 2;
+      // depth: a slow wander inside the middle of the tank
+      if ((this.tyT -= dt) <= 0) { this.ty = clamp(this.y + (rand() - 0.5) * H * 0.3, H * 0.25, H * 0.75); this.tyT = 4 + 5 * rand(); }
+      this.vy += ((this.ty - this.y) * 0.12 - this.vy * 0.9) * dt;
+      this.vx += (this.f * this.speed - this.vx) * Math.min(1, dt);
+      flowAt(this.x, this.y, FU);
+      this.x += (this.vx + FU.x * 0.3) * dt; this.y += (this.vy + FU.y * 0.3) * dt;
+      const climb = Math.atan2(-this.vy, Math.abs(this.vx) + L * 0.3) * 0.8;
+      this.pitch += (clamp(climb, -0.15, 0.15) - this.pitch) * Math.min(1, dt * 2);
+      if ((this.f > 0 && this.x > W + 0.65 * L) || (this.f < 0 && this.x < -0.65 * L)) {   // gone: wait for the next pass
+        this.active = false; this.wait = S.sharkEvery * (0.6 + 0.8 * rand()); this.x = -1e5;
+      }
+    }
+  }
+  const shark = new Shark();
+
+  function syncFish() {                                  // as many of each kind as the settings say
+    const np = clamp(S.plecoCount | 0, 0, MAX_P), want = [clamp(S.fishCount | 0, 0, MAX_F - 1 - np), np];   // one slot for the shark
+    want.forEach((n, kind) => {
+      let have = 0; for (const fi of fishes) if (fi.kind === kind) have++;
+      for (let i = fishes.length - 1; i >= 0 && have > n; i--) if (fishes[i].kind === kind) { fishes.splice(i, 1); have--; }
+      for (; have < n; have++) fishes.push(kind === 1 ? new Pleco() : new Fish(kind));
+    });
+  }
+
+  function syncJellies() {
+    const n = clamp(S.jellyCount | 0, 1, MAX_J), nm = Math.round(n * S.moonShare / 100);
+    while (jellies.length > n) jellies.pop();
+    while (jellies.length < n) jellies.push(new Jelly(jellies.filter(j => j.moon).length < nm));
+    let m = jellies.filter(j => j.moon).length;
+    for (let i = jellies.length - 1; i >= 0 && m !== nm; i--) {
+      const j = jellies[i];
+      if (m > nm && j.moon) { jellies[i] = new Jelly(false); m--; }
+      else if (m < nm && !j.moon) { jellies[i] = new Jelly(true); m++; }
+    }
+    ribsDirty = true;
+  }
+
+  // ---------------- mouse: a moving cursor stirs the water; touching a bell makes it pulse ----------------
+  const mouse = { x: 0, y: 0, px: 0, py: 0, last: -1e9, active: 0, ex: 0, ey: 0, et: 0 };
+  window.addEventListener('mousemove', e => {
+    const dpr = window.devicePixelRatio || 1;
+    mouse.x = e.clientX * dpr; mouse.y = e.clientY * dpr; mouse.last = performance.now();
+  });
+  document.addEventListener('mouseleave', () => { mouse.last = -1e9; });
+  window.addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.target.closest('#panel, #gear')) return;
+    const dpr = window.devicePixelRatio || 1, x = e.clientX * dpr, y = e.clientY * dpr;
+    for (const j of jellies) if (Math.hypot(j.x - x, j.y - y) < unit * 0.25) j.startle();
+    for (const fi of fishes) if (Math.hypot(fi.x - x, fi.y - y) < unit * 0.2) fi.startle(x, y);
+  });
+  function stirWater(dt) {
+    const dx = mouse.x - mouse.ex, dy = mouse.y - mouse.ey, d = Math.hypot(dx, dy);
+    mouse.et += dt;
+    if (!S.stir || mouse.active < 1) { mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0; return; }
+    if (d < unit * 0.03) return;
+    const speed = d / Math.max(mouse.et, 1 / 120);
+    if (speed > unit * 0.15) {                         // a finger drawn through the water leaves a small vortex pair
+      const r = unit * 0.012, Uc = Math.min(speed * 0.35, unit * 0.25);
+      addPair(mouse.x, mouse.y, dx / d, dy / d, r, Uc, r * 0.6, mod360(S.hue + hueShift - 60));
+      const K = Math.round(S.vortexParticles / 100 * 40);
+      for (let i = 0; i < K; i++) release(mouse.x + gauss() * r, mouse.y + gauss() * r, S.hue + hueShift - 60, S.vortexLife * 0.6);
+    }
+    mouse.ex = mouse.x; mouse.ey = mouse.y; mouse.et = 0;
+  }
+
+  function step(dt) {
+    dt = Math.max(0, dt);   // the first animation frame can be timestamped before start(): never step back
+    partDt += dt; partTime = (partTime + dt) % 3600;   // GPU clock wraps hourly (float32 precision)
+    hueShift = (hueShift + dt * S.hueDrift * 0.03) % 360;
+    mouse.active = clamp(2.5 - (performance.now() - mouse.last) / 1000, 0, 1);
+    stirWater(dt);
+    for (const j of jellies) j.update(dt);
+    shark.update(dt);
+    if (fishes.length) { buildGrids(); for (const fi of fishes) fi.update(dt); }
+    updateVortices(dt);
+  }
+
+  // ---------------- per-frame data for the GPU ----------------
+  const SHARK_PTS = [0.36, 0.2, 0.04, -0.12, -0.28, -0.42];   // where the shark pushes particles, along its body (lengths)
+  const BG = new Geo(BSTRIDE), fishData = new Float32Array(MAX_F * FINST), drawOrder = [], fishOrder = [];
+  const vortData = new Float32Array(MAX_V * 2 * 4), Jd = new Float32Array(MAX_B * 4), JVd = new Float32Array(MAX_B * 4), plecoData = new Float32Array(MAX_P * 12);
+  function render() {
+    if (!GL || !GL.ok) return;
+    BG.reset();
+    let nj = 0;
+    drawOrder.length = 0; for (const j of jellies) drawOrder.push(j);
+    drawOrder.sort((p, q) => q.z - p.z);                 // far to near: the bells partly cover what is behind
+    for (const j of drawOrder) {
+      j.draw(BG);
+      const g = j.g, o = nj++ * 4;
+      Jd[o] = j.x + g.ux * g.he * 0.5 * g.ct; Jd[o + 1] = j.y + g.uy * g.he * 0.5 * g.ct; Jd[o + 2] = g.ae * 0.95; Jd[o + 3] = j.hue;
+      JVd[o] = j.vx; JVd[o + 1] = j.vy; JVd[o + 2] = 0; JVd[o + 3] = 0.35 * S.jellyBright / 100 * (1 - 0.45 * j.z);
+    }
+    // fish: far ones (z > 0.5) behind the jellies, near ones in front; each body pushes and lights particles at two
+    // points (front and back half)
+    fishOrder.length = 0; for (const fi of fishes) fishOrder.push(fi);
+    if (shark.active) fishOrder.push(shark);
+    fishOrder.sort((p, q) => q.z - p.z);
+    const nfo = fishOrder.length; let nFar = 0, np = 0;
+    for (let k = 0; k < nfo; k++) {
+      const fi = fishOrder[k];
+      fi.pack(fishData, k * FINST, 1 - (k + 0.5) / (nfo + 1), 0.45 / (nfo + 1));   // its own slice of the depth range
+      if (fi.z > 0.5) nFar++;
+      if (fi instanceof Pleco) { fi.body(plecoData, 12 * np++); continue; }
+      // two points (front and back half), as rigid offsets: the bend hardly matters here, and the JS spine isn't needed
+      const L = fi.L, f1 = Math.cos(fi.turning ? fi.yaw0 + Math.PI * fi.turnSide * fi.turnAt(0.5) : fi.yaw);
+      const rot = fi.roll, c = Math.cos(rot), s = Math.sin(rot);
+      for (const d of fi === shark ? SHARK_PTS.map(u => u * L * fi.f) : [0.14 * L * fi.f, -0.18 * L * f1]) {
+        const o = nj++ * 4;
+        Jd[o] = fi.x + d * c; Jd[o + 1] = fi.y - d * s; Jd[o + 2] = fi.reach; Jd[o + 3] = fi.hue + 4;
+        JVd[o] = fi.vx; JVd[o + 1] = fi.vy; JVd[o + 2] = 0; JVd[o + 3] = fi.light;
+      }
+    }
+    let segMax = 0;                                     // longest tentacle segment, px: sets how finely the curves are drawn
+    jellies.forEach((j, i) => { j.pack(i); for (const T of j.tents) segMax = Math.max(segMax, T.len / (NP - 1)); });
+    const nv = vortices.length;
+    for (let i = 0; i < nv; i++) {
+      const v = vortices[i], o = i * 4, o2 = (MAX_V + i) * 4;
+      vortData[o] = v.x; vortData[o + 1] = v.y; vortData[o + 2] = v.G; vortData[o + 3] = v.rc2;
+      vortData[o2] = v.hc; vortData[o2 + 1] = v.hs; vortData[o2 + 2] = Math.abs(v.G) / Math.max(1e-6, Math.abs(v.G0)); vortData[o2 + 3] = 0;
+    }
+    const dt = Math.min(partDt, 0.1); partDt = 0;
+    GL.draw({
+      jt: jellyData, hist: histData, jn: jellies.length, segMax, bells: BG, fish: fishData, nFar, nNear: nfo - nFar, vort: vortData, nv, J: Jd, JV: JVd, nj, plecos: plecoData, np, dt, time: partTime, unit,
+      na: S.particles ? Math.round(S.particleDensity / 100 * 4000 * W * H / 1e6) : 0,
+      size: Math.max(0.9, unit * 0.0006), spawn, ns
+    });
+    ns = 0;
+  }
+
+  const weActions = {};                                 // last value of each action's checkbox in Wallpaper Engine
+  function action(key) {
+    if (key === 'sharkNow' && !shark.active && W > 0) shark.launch();
+  }
+  function applySetting(key) {
+    if (key === 'jellyCount' || key === 'moonShare') syncJellies();
+    else if (key === 'fishCount' || key === 'plecoCount') syncFish();
+    else if (key === 'showPanel') updateGear();
+  }
+
+  // ---------------- settings panel ----------------
+  let inWE = false;
+  const gear = document.getElementById('gear'), panel = document.getElementById('panel');
+  const inputs = {};
+  function buildPanel() {
+    let html = '<h3>Neon Aquarium <span style="color:#666;font-weight:400">H to hide</span></h3>';
+    for (const d of DEFS) {
+      if (d.g) { html += `<h4>${d.g}</h4>`; continue; }
+      if (d.weOnly) continue;
+      if (d.action) { html += `<div class="btns"><button data-act="${d.key}">${d.label.replace(/ \(.*\)$/, '')}</button></div>`; continue; }
+      if (d.type === 'bool') html += `<label class="chk"><input type="checkbox" data-k="${d.key}"> ${d.label}</label>`;
+      else html += `<div class="row"><label>${d.label}<span id="v_${d.key}"></span></label>
+        <input type="range" data-k="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}"></div>`;
+    }
+    html += '<div class="btns"><button id="b_reset">Reset</button><button id="b_copy">Copy values</button></div>';
+    html += '<div class="hint">Settings are remembered in this browser. In Wallpaper Engine the same sliders are in the wallpaper\'s properties panel.</div>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('button[data-act]').forEach(el => { el.onclick = () => action(el.dataset.act); });
+    panel.querySelectorAll('input').forEach(el => {
+      const k = el.dataset.k; inputs[k] = el;
+      el.addEventListener('input', () => {
+        S[k] = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+        refreshLabels(); applySetting(k); save();
+      });
+    });
+    document.getElementById('b_reset').onclick = () => {
+      DEFS.forEach(d => { if (d.key && !d.weOnly && !d.action) { S[d.key] = d.def; applySetting(d.key); } });
+      syncInputs(); save();
+    };
+    document.getElementById('b_copy').onclick = () => {
+      const txt = DEFS.filter(d => d.key && !d.weOnly && !d.action).map(d => `${d.label}: ${S[d.key]}${d.unit || ''}`).join('\n');
+      try { navigator.clipboard.writeText(txt); } catch (e) {}
+      document.getElementById('b_copy').textContent = 'Copied';
+      setTimeout(() => document.getElementById('b_copy').textContent = 'Copy values', 1200);
+    };
+    syncInputs();
+  }
+  function syncInputs() {
+    for (const k in inputs) { const el = inputs[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
+    refreshLabels();
+  }
+  function refreshLabels() {
+    for (const d of DEFS) {
+      const el = d.key && document.getElementById('v_' + d.key);
+      if (el) el.textContent = S[d.key] + (d.unit || '');
+    }
+  }
+  const gearAllowed = () => !inWE || S.showPanel;
+  let idleT = 0;
+  function updateGear() {
+    if (!gearAllowed()) { gear.style.display = 'none'; panel.classList.remove('open'); return; }
+    gear.style.display = 'block';
+  }
+  window.addEventListener('mousemove', () => {          // gear only shows while the mouse moves (OLED)
+    if (!gearAllowed()) return;
+    gear.classList.add('show'); clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!panel.classList.contains('open')) gear.classList.remove('show'); }, 2500);
+  });
+  gear.addEventListener('click', () => { panel.classList.toggle('open'); });
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'h' || e.key === 'H') && gearAllowed()) { panel.classList.toggle('open'); gear.classList.toggle('show', panel.classList.contains('open')); }
+  });
+
+  // ---------------- Wallpaper Engine hooks ----------------
+  window.wallpaperPropertyListener = {
+    applyUserProperties(p) {
+      if (!inWE && !params.has('fps')) setStats(false);   // dev counter: browser only
+      inWE = true;
+      for (const d of DEFS) {
+        if (!d.key || !p[d.we]) continue;
+        if (d.action) {                                 // a click on its checkbox (either way) runs it; not the values sent on load
+          const v = !!p[d.we].value;
+          if (weActions[d.key] !== undefined && v !== weActions[d.key]) action(d.key);
+          weActions[d.key] = v; continue;
+        }
+        S[d.key] = d.type === 'bool' ? !!p[d.we].value : p[d.we].value;
+        applySetting(d.key);
+      }
+      syncInputs(); updateGear();
+    },
+    applyGeneralProperties(p) { if (p.fps !== undefined) fpsLimit = p.fps; },
+    setPaused(paused) { running = !paused; if (running) start(); }
+  };
+
+  // ---------------- main loop ----------------
+  // Exactly one animation loop: start() is a no-op while a frame is requested (Wallpaper Engine may call
+  // setPaused(false) repeatedly). Frame cap: draw on every k-th screen refresh, so frames stay evenly spaced.
+  let last = performance.now(), prevRaf = 0, vsyncMs = 1000 / 60, tick = 0, running = true, rafId = 0;
+  function start() {
+    if (rafId || !running || params.has('still')) return;
+    last = prevRaf = performance.now(); tick = 0;
+    rafId = requestAnimationFrame(loop);
+  }
+  function loop(now) {
+    rafId = 0;
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    const d = now - prevRaf; prevRaf = now;
+    if (d > 2 && d < 50) vsyncMs += (d - vsyncMs) * 0.05;
+    const cap = fpsLimit > 0 && !S.ownFps ? Math.min(S.fpsCap, fpsLimit) : S.fpsCap;
+    const k = Math.max(1, Math.floor(1000 / vsyncMs / cap + 0.4));
+    if (++tick < k) return;
+    tick = 0;
+    const elapsed = (now - last) / 1000; last = now;
+    const t0 = statsOn ? performance.now() : 0;
+    step(Math.min(elapsed, 0.05));
+    render();
+    if (statsOn) stats(now, performance.now() - t0);
+  }
+
+  const fpsEl = document.getElementById('fps');
+  let statsOn = false, sFrames = 0, sJs = 0, sT0 = 0;
+  function setStats(on) { statsOn = on; fpsEl.style.display = on ? 'block' : 'none'; sFrames = sJs = 0; sT0 = performance.now(); }
+  function stats(now, js) {
+    sFrames++; sJs += js;
+    if (now - sT0 < 500) return;
+    fpsEl.textContent = `${(sFrames * 1000 / (now - sT0)).toFixed(0)} fps (refresh ${(1000 / vsyncMs).toFixed(0)} Hz)\n` +
+      `js ${(sJs / sFrames).toFixed(2)} ms/frame, ${vortices.length} vortices`;
+    sFrames = sJs = 0; sT0 = now;
+  }
+  window.addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && gearAllowed()) setStats(!statsOn); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(rafId); rafId = 0; start(); } });
+
+  window.addEventListener('resize', resize);
+  resize();
+  if (params.get('jellies')) S.jellyCount = parseInt(params.get('jellies'), 10);
+  syncJellies();
+  if (params.get('fish')) S.fishCount = parseInt(params.get('fish'), 10);
+  if (params.get('plecos')) S.plecoCount = parseInt(params.get('plecos'), 10);
+  syncFish();
+  ready = true;
+  buildPanel(); updateGear();
+  // warmup: simulate S seconds first. Particles only move when rendered, so render every few steps.
+  const warm = parseFloat(params.get('warmup') || '0');
+  for (let t = 0, i = 0; t < warm; t += 1 / 60, i++) { step(1 / 60); if (i % 4 === 3) { partDt = Math.min(partDt, 1 / 15); render(); } }
+  render();
+  window.__aq = { step, render, S, applySetting, jellies: () => jellies, fish: () => fishes, shark: () => shark, vortices, mouse, gl: GL };
+  setStats(true);
+  start();
+})();
+</script>
+</body>
+</html>

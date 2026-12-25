@@ -4,6 +4,7 @@ A side view into a dark aquarium. Inhabitants so far: jellyfish (sea nettles and
 Built as a Wallpaper Engine **web wallpaper**: `index.html` (one self-contained file, no dependencies) + `project.json`. Started from `rainbow-kois`; the settings list, panel, frame cap, loop and Wallpaper Engine hooks work the same way (see `../rainbow-kois/CLAUDE.md` for their rules).
 
 ## Relation to `../jellyfish`
+- On 2026-12-22 this folder was also copied to `../aquarium-neon` ("Neon Aquarium (OLED)"): the same tank with the fish redrawn as neon signs. Independent copy, same rule as below for shared fixes.
 - On 2026-12-15 the user copied this folder to `../jellyfish` ("Night Jellyfish (OLED)"), to keep the finished jellyfish as their own wallpaper. **This folder is the one that grows** into a mixed aquarium; `../jellyfish` stays jellyfish only.
 - The two are independent copies. A fix to shared code (jelly animation, particles, vortices, water current, loop) is not carried over automatically: ask the user whether to port it to the other folder too.
 - Settings keys differ (`nightaquarium.*` here, `nightjellyfish.*` there), so the two don't overwrite each other's saved settings. Both expose `window.__aq` for tests.

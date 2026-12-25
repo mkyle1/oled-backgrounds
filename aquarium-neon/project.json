@@ -1,0 +1,402 @@
+{
+	"contentrating": "Everyone",
+	"description": "A side view into a dark aquarium: translucent jellyfish pulse through pure black, and every pulse sheds glowing vortex rings of drifting particles. Neon clownfish dart between them, leaving zigzag trails of glowing orange swirls, and dim neon cleaner fish creep along the edges, whirling up sand. Now and then a huge neon great white cruises through and every fish scatters out of its way. Real-time WebGL, OLED-friendly (true #000 background, no static elements), sharp at any resolution including 4K.",
+	"file": "index.html",
+	"preview": "preview.jpg",
+	"tags": [
+		"Abstract",
+		"Animal",
+		"Relaxing"
+	],
+	"title": "Neon Aquarium (OLED)",
+	"type": "web",
+	"visibility": "private",
+	"general": {
+		"supportsaudioprocessing": false,
+		"properties": {
+			"schemecolor": {
+				"order": 0,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
+			"jellycount": {
+				"order": 1,
+				"text": "Number of jellyfish",
+				"type": "slider",
+				"min": 1,
+				"max": 32,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 7
+			},
+			"moonshare": {
+				"order": 2,
+				"text": "Share of moon jellies (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 40
+			},
+			"jellysize": {
+				"order": 3,
+				"text": "Jellyfish size (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"swimspeed": {
+				"order": 4,
+				"text": "Swim speed (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"pulserate": {
+				"order": 5,
+				"text": "Pulse rate (%)",
+				"type": "slider",
+				"min": 30,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"tentaclelen": {
+				"order": 6,
+				"text": "Tentacle length (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"hue": {
+				"order": 7,
+				"text": "Colour (hue) (°)",
+				"type": "slider",
+				"min": 0,
+				"max": 360,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 205
+			},
+			"huevar": {
+				"order": 8,
+				"text": "Colour variety (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 20
+			},
+			"huedrift": {
+				"order": 9,
+				"text": "Colour drift (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 10
+			},
+			"jellybright": {
+				"order": 10,
+				"text": "Jellyfish brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"glow": {
+				"order": 11,
+				"text": "Glow (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"fishcount": {
+				"order": 12,
+				"text": "Number of clownfish",
+				"type": "slider",
+				"min": 0,
+				"max": 12,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 3
+			},
+			"fishsize": {
+				"order": 13,
+				"text": "Clownfish size (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"fishspeed": {
+				"order": 14,
+				"text": "Clownfish speed (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"fishwake": {
+				"order": 15,
+				"text": "Clownfish wake (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"fishglow": {
+				"order": 16,
+				"text": "Neon glow of all fish (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"plecocount": {
+				"order": 17,
+				"text": "Number of cleaner fish",
+				"type": "slider",
+				"min": 0,
+				"max": 3,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 2
+			},
+			"plecosize": {
+				"order": 18,
+				"text": "Cleaner fish size (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"plecobright": {
+				"order": 19,
+				"text": "Cleaner fish brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 200,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"shark": {
+				"order": 20,
+				"text": "Great white shark passes by",
+				"type": "bool",
+				"value": true
+			},
+			"sharkevery": {
+				"order": 21,
+				"text": "Shark comes about every (s)",
+				"type": "slider",
+				"min": 20,
+				"max": 600,
+				"step": 5,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"sharksize": {
+				"order": 22,
+				"text": "Shark size (%)",
+				"type": "slider",
+				"min": 40,
+				"max": 150,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"sharknow": {
+				"order": 23,
+				"text": "Send the shark now (click to toggle)",
+				"type": "bool",
+				"value": false
+			},
+			"vortexstrength": {
+				"order": 24,
+				"text": "Vortex strength (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 250,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"vortexlife": {
+				"order": 25,
+				"text": "Vortex life (s)",
+				"type": "slider",
+				"min": 2,
+				"max": 15,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 6
+			},
+			"vortexparticles": {
+				"order": 26,
+				"text": "Vortex particles (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 50
+			},
+			"vortexbright": {
+				"order": 27,
+				"text": "Vortex brightness (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 100
+			},
+			"stir": {
+				"order": 28,
+				"text": "Cursor stirs the water",
+				"type": "bool",
+				"value": true
+			},
+			"current": {
+				"order": 29,
+				"text": "Water current (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 40
+			},
+			"particles": {
+				"order": 30,
+				"text": "Floating particles",
+				"type": "bool",
+				"value": true
+			},
+			"particledensity": {
+				"order": 31,
+				"text": "Particle density (%)",
+				"type": "slider",
+				"min": 5,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 30
+			},
+			"particlebright": {
+				"order": 32,
+				"text": "Particle brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 300,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 130
+			},
+			"particlemix": {
+				"order": 33,
+				"text": "Particle wander (%)",
+				"type": "slider",
+				"min": 0,
+				"max": 100,
+				"step": 0.5,
+				"fraction": true,
+				"precision": 1,
+				"value": 12.5
+			},
+			"brightness": {
+				"order": 34,
+				"text": "Overall brightness (%)",
+				"type": "slider",
+				"min": 20,
+				"max": 100,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 90
+			},
+			"fpscap": {
+				"order": 35,
+				"text": "Frame rate limit (fps)",
+				"type": "slider",
+				"min": 15,
+				"max": 240,
+				"step": 1,
+				"fraction": false,
+				"precision": 0,
+				"value": 60
+			},
+			"ownfps": {
+				"order": 36,
+				"text": "Ignore Wallpaper Engine FPS limit (use the limit above)",
+				"type": "bool",
+				"value": false
+			},
+			"showpanel": {
+				"order": 37,
+				"text": "Show settings button in wallpaper",
+				"type": "bool",
+				"value": false
+			}
+		}
+	}
+}
