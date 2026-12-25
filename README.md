@@ -1,6 +1,8 @@
 # oled-backgrounds
 Collection of custom OLED desktop backgrounds created using Claude
 
+Watch them live and download them: **https://mkyle1.github.io/oled-backgrounds/**
+
 Each wallpaper lives in its own folder (for example `rainbow-kois/`) as a Wallpaper Engine **web wallpaper**: an `index.html` page plus a `project.json` that describes it to Wallpaper Engine. All backgrounds are pure black (`#000`) with nothing static on screen, so they're safe for OLED displays.
 
 | Folder | Wallpaper |
@@ -71,3 +73,12 @@ Make a new folder with:
 
 Then build it with `node build-wallpaper.js <folder>`.
 
+## The gallery website
+The gallery at https://mkyle1.github.io/oled-backgrounds/ is built from this repo by [site/build-site.js](site/build-site.js). GitHub Actions ([.github/workflows/pages.yml](.github/workflows/pages.yml)) runs it on every push to `main` and publishes the result, so pushing is all it takes to update the site. It lists the wallpapers in [site/wallpapers.json](site/wallpapers.json).
+
+To add a wallpaper to the gallery:
+1. Add it to `site/wallpapers.json`.
+2. Record its preview clip and poster: `node site/capture-previews.js <folder>`. They are saved to `site/previews/`. This needs Playwright and ffmpeg.
+3. Commit both and push.
+
+To check the site locally before pushing: `node site/build-site.js --out _site`, then open `_site/index.html`.

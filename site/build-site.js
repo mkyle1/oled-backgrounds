@@ -1,16 +1,17 @@
 #!/usr/bin/env node
-// Builds the gallery site (mkyle1.github.io) from this repo into a folder, normally a checkout of the site repo:
+// Builds the gallery site (https://mkyle1.github.io/oled-backgrounds/) from this repo into a folder:
 //
 //   node site/build-site.js --out <folder>
 //
 //   <folder>/index.html            the gallery (generated from site/wallpapers.json + each wallpaper's project.json)
 //   <folder>/<id>/index.html       each wallpaper, live
 //   <folder>/downloads/<id>.zip    each wallpaper packaged for Wallpaper Engine (build-wallpaper.js + the poster as preview.jpg)
-//   <folder>/previews/<id>.mp4|jpg preview clip and poster: made by site/capture-previews.js --out <folder>/previews
+//   <folder>/previews/<id>.mp4|jpg preview clip and poster, copied from site/previews/ (recorded by site/capture-previews.js)
 //   <folder>/favicon.svg
 //
+// GitHub Actions runs this on every push to main and publishes the result (.github/workflows/pages.yml).
 // To add a wallpaper to the gallery: add it to site/wallpapers.json, record its preview
-// (node site/capture-previews.js --out <folder>/previews <id>), then run this.
+// (node site/capture-previews.js <id>, which writes to site/previews/), commit both and push.
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
@@ -21,6 +22,13 @@ const OUT = path.resolve(args[oi + 1]);
 const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'wallpapers.json'), 'utf8'));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const kb = n => n < 1024 * 1024 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const SITE = 'https://mkyle1.github.io/oled-backgrounds/';
+
+// ---- preview clips and posters, recorded into site/previews/ ----
+const PREV = path.join(__dirname, 'previews');
+fs.mkdirSync(path.join(OUT, 'previews'), { recursive: true });
+if (fs.existsSync(PREV) && PREV !== path.join(OUT, 'previews'))
+  for (const f of fs.readdirSync(PREV)) fs.copyFileSync(path.join(PREV, f), path.join(OUT, 'previews', f));
 
 // ---- wallpapers and downloads ----
 fs.mkdirSync(path.join(OUT, 'downloads'), { recursive: true });
@@ -80,7 +88,8 @@ const html = `<!DOCTYPE html>
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="OLED Backgrounds">
 <meta property="og:description" content="Live wallpapers on true black, for OLED screens and Wallpaper Engine.">
-<meta property="og:image" content="https://mkyle1.github.io/previews/${feat.id}.jpg">
+<meta property="og:image" content="${SITE}previews/${feat.id}.jpg">
+<link rel="canonical" href="${SITE}">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -157,7 +166,7 @@ const html = `<!DOCTYPE html>
   code { font: 13px/1.4 ui-monospace, Consolas, monospace; background: #111; border: 1px solid #222; padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
   kbd { font: 600 12px/1 ui-monospace, Consolas, monospace; border: 1px solid #333; border-bottom-width: 2px; padding: 2px 6px; border-radius: 5px; }
 
-  footer { margin-top: clamp(64px, 8vw, 110px); padding-top: 26px; padding-bottom: 40px; border-top: 1px solid #161616; color: #777; font-size: 14px;
+  footer.wrap { margin-top: clamp(64px, 8vw, 110px); padding-top: 26px; padding-bottom: 40px; border-top: 1px solid #161616; color: #777; font-size: 14px;
     display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 
   @media (max-width: 900px) {
@@ -171,7 +180,7 @@ const html = `<!DOCTYPE html>
 <body>
   <header class="top wrap">
     <a class="mark" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#000" stroke="#2a2a2a"/><circle cx="12" cy="13" r="4.5" fill="#5ec8ff"/><circle cx="21" cy="19" r="3" fill="#ff8a3d"/><circle cx="22" cy="10" r="1.6" fill="#c78bff"/></svg>OLED Backgrounds</a>
-    <nav><a href="#wallpapers">Wallpapers</a><a href="#use">How to use</a></nav>
+    <nav><a href="#wallpapers">Wallpapers</a><a href="#use">How to use</a><a href="/">More projects</a></nav>
   </header>
 
   <main>
@@ -221,7 +230,7 @@ const html = `<!DOCTYPE html>
     </section>
   </main>
 
-  <footer class="wrap"><span>OLED Backgrounds by mkyle1</span><span>Made with Claude</span></footer>
+  <footer class="wrap"><span>OLED Backgrounds by <a href="/">mkyle1</a></span><span>Made with Claude</span></footer>
 
 <script>
 {

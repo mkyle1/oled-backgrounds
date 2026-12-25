@@ -4,7 +4,9 @@
 // is smooth however slow the browser renders, then encoded with ffmpeg; the last second crossfades into the first,
 // so the loop has no seam.
 //
-//   node site/capture-previews.js --out <folder> [id ...]
+//   node site/capture-previews.js [--out <folder>] [id ...]
+//
+// The default folder is site/previews/, which site/build-site.js copies into the site. Commit the new files there.
 //
 // Needs Playwright (with a Chromium) and ffmpeg on the PATH.
 'use strict';
@@ -15,8 +17,9 @@ const W = 960, H = 540, FPS = 30, FADE = 1;      // length: capture.seconds in w
 
 async function main() {
   const args = process.argv.slice(2);
-  const oi = args.indexOf('--out'); if (oi < 0) throw new Error('--out <folder> is required');
-  const out = path.resolve(args[oi + 1]); args.splice(oi, 2);
+  const oi = args.indexOf('--out');
+  const out = oi < 0 ? path.join(__dirname, 'previews') : path.resolve(args[oi + 1]);
+  if (oi >= 0) args.splice(oi, 2);
   const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'wallpapers.json'), 'utf8')).filter(w => !args.length || args.includes(w.id));
   const { chromium } = require('playwright');
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
