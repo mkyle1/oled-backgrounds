@@ -60,7 +60,39 @@ Background exactly `#000` (dithering never lifts black); nothing static; no sudd
 Resting sand dims to 30%; the plate turns once in 10 min (direction reverses smoothly every 4-9 min); its centre pans every 2-3 min to the farthest of 12 random spots (`nextSpot`, 75-s pan) within the screen, plus a slow sine drift; held figures creep (above); every grain jitters.
 
 ## Settings
-One `DEFS` list drives the panel (key H) and Wallpaper Engine. Stored in the browser under `cymatics.settings.v1`. `combo` lists arrive from Wallpaper Engine as text, hence `Number()`. Amount of sand is in thousands of grains at 4K; the count scales with the short side squared (the plate's area), so a 1080p screen gets a quarter.
+One `DEFS` list drives the panel (key H) and Wallpaper Engine. Stored in the browser under `cymatics.settings.v1`. `combo` lists arrive from Wallpaper Engine as text, hence `Number()`. Amount of sand is in thousands of grains at 4K at the default size; the count scales with the short side squared (the plate's area), so a 1080p screen gets a quarter.
+- **How much of the screen the sand covers** (`size`, user request after the first version; 30-400%, default 60%): the plate's width as a share of the screen's short side. The sand spans about that much of the height (measured: 60% → 57-60%, 120% → all of the height); 210% fills a 16:9 screen, 400% a 32:9 one. The figure is enlarged, so a bigger setting gives larger curves, not more of them.
+  - The grain count grows with the covered area (`wanted()` = amount × (size/60)²), so the lines stay as dense; at most the "Amount of sand" slider's top (3000 thousand at 4K, reached at about 190%). Past that, each grain is drawn brighter by the shortfall, so the lines stay as bright but get grainier.
+  - Above the default, everything measured on the plate shrinks by 60/size (`zoom()`): the jitter (so the lines stay as thin on the screen), jolts, taps and the click, and the cursor's reach. Taps land closer to the centre, where they can be seen.
+  - The pan needs room: when the plate is larger than the screen it may still move by 20% of its radius (× "Slow drift").
+  - Cost and wear grow with the covered area (see Measurements).
+
+## Open issues (where the music handling stands)
+This is the **first music version** again: pitches choose the figure, the beat jolts the plate, stand-out sounds tap it. A rework into sound categories (Dec 21-22 2026) was tried and **reverted on the user's request**: "the first try of implementation was better, it barely reacts at all anymore". Still open:
+- **What a sound does looks random to the user.** Every chord change and every melody step redraws the figure, so the pattern means "harmony" and changes often. Beat jolts and taps both mean "something loud", and a tap lands at a random point unrelated to the sound.
+- **What the user asked for** (keep as the goal): high single notes (e.g. single piano notes) → a drop-like distortion of the sand; deep sounds → vibration; a new section of the song (or one that ends and repeats) → change of pattern; a change of tone, volume or mood → change of brightness and colour.
+- **What the rework did, and why it failed** (the code is not in the repo; notes for the next attempt):
+  - It gave each category exactly one effect:
+    - Pattern changes: only on new sections. Novelty of 6 pooled log ranges plus onset rate, a 2-s against a 12-s average; a crash rule for repeats; the pattern chosen 0.6 s after detection.
+    - Drops: a crater impulse plus a ripple that bends the drawn sand.
+    - Vibration: the drawn grains tremble.
+    - Colour and brightness: chord → hue ±28°, loudness against its 20-s level → brightness.
+  - With real music it barely reacted, even with every slider at the top. A follow-up added pattern changes on intense hits and about 3× stronger bass vibration, including physics jitter; the user still found it barely reacting.
+  - Likely causes:
+    - All thresholds were tuned on synthetic tracks only, and real Wallpaper Engine audio (its band levels and smoothing) probably rarely passes them: the novelty threshold, the single-note test (one band > 28% of the rise), the crash rule.
+    - Taking chord changes away from the pattern removed the main source of motion.
+  - Details that worked on the synthetic tracks and are worth reusing:
+    - The drop's ripple must be drawn, not simulated. In the physics, a ring strong enough to see ploughed the sand off half the plate, because the pushed sand moved as fast as the ring.
+    - The vibration should be drawn (plus a little jitter), so the figure isn't shaken apart.
+    - A plain kick at a slow bass level vibrated all the time, so kicks need short bursts.
+- **Next attempt**:
+  - First, record real Wallpaper Engine audio frames from the listener (several songs) and tune on those, not on synthetic tracks.
+  - Add the category effects on top of this version's reactions rather than replacing them, and only then take reactions away step by step, with the user judging.
+- **Also still open from this version**:
+  - Untested with real music in Wallpaper Engine (see Not tested).
+  - A piano melody can still change the figure every 1.8 s.
+  - Coverage above ~120% exceeds the 2 ms GPU aim at 4K.
+  - At 210% only 81.6% of the pixels are switched off over 2 h (aim 85%).
 
 ## For development
 - Skip buttons and keys 1-8 (`SKIPS`, `PLAN`, `skipTo`): silence, held chord, chord change (mid-migration), beat, big drop, piano taps, high lace, long silence. The sand is scattered afresh and the seconds before the moment are simulated with the test track (the big drop from 70 s of the track, because a drop is only recognised when the bass was there before). Afterwards the track runs 12 s more (silence: 20 s), then the normal source returns.
@@ -94,6 +126,8 @@ Headless Chrome (ANGLE / D3D11) on an RTX 5080, default settings unless stated.
 | Burn-in, 2 h demo looping (every 2 s, 480x270 map from 1920x1080, linear light, brightest channel) | most-used 5x5 spot **1.73%** (aim ≤ 3.7%), centre 1.38%, average 0.24%, steepest step over 8 px 0.85%, switched-off pixels **95.3%** |
 | Burn-in, 2 h one chord held (worst case) | most-used spot **0.61%**, centre 0.40%, average 0.09%, switched off 98.1%. The held figure rests (30%) and creeps; the same two voices for the whole time |
 | Burn-in, 2 h silence | most-used spot 1.54%, centre 0.88%, average 0.15%, switched off 95.9% |
+| Burn-in, 2 h demo, sand covering all of a 16:9 screen (210%) | most-used spot 2.35%, centre 1.72%, average 1.20%, steepest step 1.27%, switched-off pixels **81.6%** (below the 85% aim: the sand now lies all over the screen) |
+| GPU + CPU per frame at 4K, larger coverage, forced finish | 120% (1.2 M grains): median 1.6-1.8 ms, 95th percentile 3.5-4.1. 210% (3 M grains, the cap): median 2.7-3.3 ms, 95th percentile 3.4-5.7: above the 2 ms aim |
 | Wear map | one soft patch over the screen's middle, no rings, no square, no hot centre |
 | Screen shapes 21:9, 32:9, portrait, 4:3 | sand always fully on screen, also while the plate wanders (30 simulated min) |
 | Extreme settings (all minimum, all maximum, round) | no invalid numbers, no grain outside the plate |

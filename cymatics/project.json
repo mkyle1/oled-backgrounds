@@ -148,10 +148,10 @@
 			},
 			"size": {
 				"order": 12,
-				"text": "Size of the figure (share of the screen height) (%)",
+				"text": "How much of the screen the sand covers (100% = the screen's height, 210% = all of a 16:9 screen, 400% = all of 32:9) (%)",
 				"type": "slider",
 				"min": 30,
-				"max": 95,
+				"max": 400,
 				"step": 1,
 				"fraction": false,
 				"precision": 0,

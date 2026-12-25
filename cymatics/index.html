@@ -60,7 +60,7 @@
     { key: 'pitches',    we: 'pitches',    label: 'Notes drawn at once',        min: 1,  max: 3, step: 1, def: 2, unit: '' },
     { g: 'Plate' },
     { key: 'shape',      we: 'shape',      label: 'Shape of the plate', type: 'combo', def: 0, options: ['Square', 'Round'] },
-    { key: 'size',       we: 'size',       label: 'Size of the figure (share of the screen height)', min: 30, max: 95, step: 1, def: 60, unit: '%' },
+    { key: 'size',       we: 'size',       label: 'How much of the screen the sand covers (100% = the screen\'s height, 210% = all of a 16:9 screen, 400% = all of 32:9)', min: 30, max: 400, step: 1, def: 60, unit: '%' },
     { key: 'turn',       we: 'turn',       label: 'Turning speed',              min: 0,  max: 300, step: 1, def: 100, unit: '%' },
     { key: 'hum',        we: 'hum',        label: 'Movement in silence',        min: 20, max: 200, step: 1, def: 100, unit: '%' },
     { g: 'Colour' },
@@ -486,7 +486,10 @@
   }
   const GL = createGL(cv, { scatter, restored: () => { GL.grains(grainCount(), true); } });
   if (!GL) console.warn('Cymatics: WebGL2 with float render targets is not available, the wallpaper stays black.');
-  const grainCount = () => params.has('grains') ? Math.max(1000, +params.get('grains')) : Math.max(2000, Math.round(S.amount * 1000 * (unit / 2160) ** 2));
+  // "Amount of sand" counts at the default size; more of the screen covered = more grains, so the lines stay as dense (at most the slider's top)
+  const wanted = () => S.amount * (S.size / 60) ** 2;        // thousand grains at 4K
+  const grainCount = () => params.has('grains') ? Math.max(1000, +params.get('grains')) : Math.max(2000, Math.round(Math.min(3000, wanted()) * 1000 * (unit / 2160) ** 2));
+  const zoom = () => Math.min(1, 60 / S.size);              // above the default size, things measured on the plate shrink, so on the screen they stay the same: line width, taps, jolts
   function resize() {
     const dpr = window.devicePixelRatio || 1;
     W = cv.width = Math.max(1, Math.round(window.innerWidth * dpr)); H = cv.height = Math.max(1, Math.round(window.innerHeight * dpr));
@@ -502,9 +505,9 @@
     rand,
     jolt(k, big) {                                         // a big drop's kick is spread over 0.1 s: a heavy hop, not a flash
       if (S.beat <= 0) return; const id = Math.floor(rand() * 1e6);
-      if (big) for (let i = 0; i < 6; i++) later.push({ at: time + i * 0.02, imp: [id, 0, 0, 1.7 / 6 * S.beat / 100] }); else imps.push([id, 0, 0, 0.55 * k * S.beat / 100]);
+      if (big) for (let i = 0; i < 6; i++) later.push({ at: time + i * 0.02, imp: [id, 0, 0, 1.7 / 6 * S.beat / 100 * zoom()] }); else imps.push([id, 0, 0, 0.55 * k * S.beat / 100 * zoom()]);
     },
-    tap(k) { const a = rand() * TAU, r = 0.62 * Math.sqrt(rand()); imps.push([r * Math.cos(a), r * Math.sin(a), 0.28, 1.15 * Math.min(k, 1.6)]); }
+    tap(k) { const a = rand() * TAU, r = 0.62 * Math.sqrt(rand()) * Math.max(0.5, zoom()); imps.push([r * Math.cos(a), r * Math.sin(a), 0.28 * zoom(), 1.15 * Math.min(k, 1.6) * zoom()]); }
   };
   const newMusic = () => { M = makeMusic(S, musicHooks); };
   newMusic();
@@ -557,7 +560,7 @@
     pan.t = Math.min(1, pan.t + dt / 75); const k = smooth(0, 1, pan.t), s = spots[spots.length - 1]; pan.x = mix(pan.fx, s[0], k); pan.y = mix(pan.fy, s[1], k);
   }
   function view() {                                          // plate -> screen (device pixels, y up)
-    const w = S.wander / 100, R = plate.R = S.size / 100 * unit / 2, mx = Math.max(0, W / 2 - R * 1.02) * w, my = Math.max(0, H / 2 - R * 1.02) * w, d = 0.02 * unit * w;
+    const w = S.wander / 100, R = plate.R = S.size / 100 * unit / 2, mx = Math.max(0.2 * R, W / 2 - R * 1.02) * w, my = Math.max(0.2 * R, H / 2 - R * 1.02) * w, d = 0.02 * unit * w;
     plate.cx = W / 2 + pan.x * mx + d * Math.sin(time * TAU / 173); plate.cy = H / 2 + pan.y * my + d * Math.sin(time * TAU / 131 + 1);
   }
 
@@ -590,7 +593,7 @@
     hand.x = x; hand.y = y; hand.t = now;
   });
   document.addEventListener('mouseleave', () => { hand.t = -9; });
-  window.addEventListener('mousedown', e => { if (S.click && e.button === 0 && !onUi(e)) { const [x, y] = toPlate(e); imps.push([x, y, 0.26, 2.4]); } });
+  window.addEventListener('mousedown', e => { if (S.click && e.button === 0 && !onUi(e)) { const [x, y] = toPlate(e); imps.push([x, y, 0.26 * zoom(), 2.4 * zoom()]); } });
 
   // ---------------- one step ----------------
   let time = 0, stepNo = 0;
@@ -607,7 +610,7 @@
     for (let i = later.length - 1; i >= 0; i--) if (later[i].at <= time) { imps.push(later[i].imp); later.splice(i, 1); }
     if (!GL || !GL.ok) { imps.length = 0; return; }
     packVoices();
-    F.drive = M.m.drive; F.shape = plate.shape; F.asp = plate.asp;
+    F.jit = 0.06 * zoom(); F.drive = M.m.drive; F.shape = plate.shape; F.asp = plate.asp;
     const since = performance.now() / 1000 - hand.t, act = since < 1.2 ? 1 : Math.max(0, 1 - (since - 1.2) / 0.8);
     F.mouse.set([hand.x, hand.y, 0.075 * 60 / S.size, S.push / 100 * act]); F.mouseV.set([hand.vx * act, hand.vy * act]);
     const ns = Math.max(1, Math.ceil(dt * 100 - 1e-6)); F.h = dt / ns;
@@ -626,7 +629,7 @@
     view();
     const c = Math.cos(plate.th), s = Math.sin(plate.th), R = plate.R, k = unit / 2160, [c1, c2] = colours();
     mat.set([R * c, R * s, -R * s, R * c]);
-    GL.draw({ cx: plate.cx, cy: plate.cy, mat, sig: Math.max(0.55, 0.62 * S.grain / 100 * k), e: 1.0 * S.sandBright / 100 * Math.pow(300 / S.amount, 0.35), rest: S.restDim / 100,
+    GL.draw({ cx: plate.cx, cy: plate.cy, mat, sig: Math.max(0.55, 0.62 * S.grain / 100 * k), e: 1.0 * S.sandBright / 100 * Math.pow(300 / S.amount, 0.35) * Math.max(1, wanted() / 3000) /* past the cap: fewer grains than wanted, each brighter */, rest: S.restDim / 100,
       blur: 1 / 40, maxL: 30 * k, shape: plate.shape, c1, c2, seed: gpuSeed, br: S.brightness / 100, glow: 0.3 * S.glow / 100, frame: frameNo++ });
   }
 
@@ -644,7 +647,7 @@
 
   function applySetting(key) {
     if (key === 'showPanel') updateGear(); if (!ready) return;
-    if (key === 'amount' && GL && GL.ok) GL.grains(grainCount());
+    if ((key === 'amount' || key === 'size') && GL && GL.ok) GL.grains(grainCount());
   }
 
   // ---------------- settings panel ----------------
